@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+.AppleDouble
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Local tooling and previews
+_render/
+_site/
+node_modules/
+.venv/
+*.log
+
+# OS metadata
+Thumbs.db
+desktop.ini

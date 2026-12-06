@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cadenceaofficial.github.io/cadux/sitemap.xml
