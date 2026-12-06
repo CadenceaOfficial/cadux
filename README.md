@@ -54,7 +54,7 @@ Then visit <http://localhost:4174/cadux/404.html>.
 | Theme, navigation, chat demo, OS detection | `js/main.js` |
 | Download destinations | `href` values on `.download-card` in `index.html` |
 | Social preview image | `assets/og.png` (1200 × 630) |
-| App icons | `assets/icon-192.png`, `assets/icon-512.png`, `assets/apple-touch-icon.png` |
+| App icons | `assets/icon-192.png`, `assets/icon-512.png`, the maskable variants, `assets/apple-touch-icon.png` |
 | Canonical/OG URLs | `<head>` of `index.html` |
 | GitHub Pages path | `base` in `404.html`, `start_url`/`scope` in `site.webmanifest` |
 | Deployment | `.github/workflows/pages.yml` |
