@@ -160,3 +160,63 @@ With the user's explicit approval to update GitHub Pages and publish, the featur
 - Live Chrome verification confirmed the promotional CTA navigates to `https://cadenceaofficial.github.io/cadux/app/login`, the page renders the Cadux login screen, and the Google sign-in button is enabled.
 - A direct visit to a dynamic `/cadux/app/chat/...` URL loaded the Pages fallback and redirected to `/cadux/app/login`. At 375px viewport width the login page had no horizontal overflow, and the browser reported no runtime exceptions.
 - This verifies route delivery and client initialization, not completion of a Google OAuth session. Firestore Rules/indexes and Firebase Hosting configuration remain undeployed.
+
+---
+
+## Username, profile and account-controls audit — 2026-12-07
+
+### Verified baseline
+
+- The worktree was clean before this task. Work is isolated on `feature/cadux-username-account-controls`, based on the existing authentication-fix branch. No production branch or deployment settings were changed.
+- The repository is a React 19 / TypeScript / Vite client application with Firebase Authentication and Firestore client SDKs. `firebase.json` configures Auth, Firestore and Hosting emulators, but does not configure Cloud Functions.
+- Firestore collections currently include `profiles/{uid}` (display name only), `user_private/{uid}`, `user_settings/{uid}` (theme), `user_policy_acceptances/{id}`, `conversations/{id}`, and message subcollections. There is no username index or deletion workflow collection.
+- The UI identifies users by Firebase UID in the conversation list/sidebar. The account avatar signs out directly, Settings includes service-configuration internals, and Profile only edits display name. User authentication and Terms/age onboarding already have emulator coverage.
+- Cloud Storage and Cloud Functions/KMS are documented as unavailable. Account deletion is explicitly not implemented. No production configuration, data, or Firebase Rules were read or modified during this audit.
+- The supplied 2000×2000 JPEG is present. It is the green Cadux symbol and wordmark on a lime background, despite the filename describing black and white.
+
+### Prioritized findings before this change
+
+- **High — usernames are absent.** No canonical username field, availability check, public lookup index, reservation transaction, or username validation exists. Users are identified using Firebase UIDs.
+- **High — profile avatars are not persisted.** Chat avatars are generated from names, and no profile avatar field is stored or consumed by peer displays.
+- **High — account deletion cannot be securely completed in the browser-only architecture.** Client code has no Admin SDK and must not delete other participants' messages or edit immutable membership on its own. A trusted Functions/Admin workflow must be prepared and deployed before deletion can be offered as completed.
+- **Medium — account controls do not meet the requested interaction.** The left avatar directly signs out, a second sign-out control appears in the top bar, and profile/settings remain in the compact-screen rail.
+- **Medium — chat sidebar has no collapse control and repeats a Cadux eyebrow above Messages.** The bottom of the conversation list identifies the account as “Your Cadux ID” but displays the UID.
+- **Medium — Settings exposes internal service configuration status.** These details belong in project documentation, not routine account preferences.
+- **Low — supplied logo is a square poster-like image.** It can be used without distortion, but its full background and wordmark will be present at small sizes; it should remain contained rather than cropped or stretched.
+
+### Safe implementation boundary
+
+Use normalized lowercase username document IDs with Firestore transactions and rules that enforce create-only ownership and atomic profile/index consistency. Public username lookups must expose only the UID needed to resolve a Cadux identity, never email. Profile avatar and account UI changes are client-implementable under owner/member rules. Prepare deletion as trusted backend work; do not simulate deletion or claim it is available before Cloud Functions/Admin credentials and a retention policy are configured. No paid Firebase services, deployment, commit, push, or merge are authorized by this task.
+
+### Implementation update — 2026-12-07
+
+This task was implemented on `feature/cadux-username-account-controls`. The worktree contained no unrelated user modifications at the start. During implementation, and before the subsequent explicit release authorization, no production Firebase data/settings, Pages configuration, deployment, commit, push, or merge was changed.
+
+#### Findings and controls added
+
+- **High — account identifiers were not suitable for user discovery.** Added one normalized username per profile, create-only `usernames/{normalizedUsername}` records, rules-enforced atomic uniqueness, transaction-based changes, reserved prefixes, live availability states, and explicit suggestion selection. Lookup docs contain only UID and creation time; no email is returned.
+- **High — deleting a user in the browser would corrupt other participants' conversations.** Added a callable Admin workflow and retried Firestore trigger. The job blocks access first, anonymizes historical `senderId` fields to a fixed sentinel before removing membership, updates group ownership, writes one stable notice per conversation, removes profile/private/settings/policy/reservation records, then deletes Firebase Auth. Peers retain history and group membership state. A pending-job callable and UI allow an interrupted request to reauthenticate and resume.
+- **High — no production deletion backend or retention configuration exists.** The Functions source is local and has been exercised in emulators. Production deletion remains disabled until the callable/trigger are deployed and verified. The backend-only job retains the UID to support retries and blocking; its retention period and backup handling remain unresolved.
+- **Medium — user identity and settings could leak through stale UI state.** The app now reads one Firestore emoji avatar and username across UI surfaces, resets app theme on account change, clears theme storage after confirmed deletion, and switches/signs out through the account menu.
+- **Medium — tablet navigation kept a permanent side rail and account-menu placement was incorrect.** At widths through 1024px, Profile and Settings are available from the account popup and the permanent app rail is removed. Desktop retains its rail. E2E checks cover the mobile/tablet/laptop/desktop viewport matrix.
+- **Low — the supplied JPEG is a lime-green square logo artwork, despite the filename.** It is included unchanged and displayed with contained sizing and accessible alt text.
+
+#### Tests executed during implementation
+
+- Preliminary `npm run typecheck`, `npm test`, `npm run test:rules`, and `npm --prefix functions run build` passed after the main changes. Unit suite currently has 17 tests; Firestore Rules suite has 12.
+- `npm run test:deletion` passed with synthetic Auth accounts A/B. It exercised an interrupted `pendingRetry` job, status lookup, resumed callable, retried finalizer, Firebase Auth deletion, profile/private/settings/policy/username removal, UID anonymization in both direct and group history, retained messages, member removal, and system notices.
+- `npm run test:e2e:auth` passed after fixing the collapsed sidebar's hidden toggle and the tablet account-menu position. It exercises Google Auth Emulator onboarding, responsive viewport sizes, account popup routes, switching, sign-out, and refresh persistence.
+- One intermediate unit run exposed a lazy-route loading race in the test assertion; the assertion now waits for the actual account-check UI. Two intermediate browser runs exposed account-menu defects; those were corrected before a passing browser run.
+- `npm run test:all` passed five fresh consecutive runs after the final implementation and Auth Emulator helper adjustment. Each run passed typecheck, 17 unit tests, 12 Firestore Rules tests, the two-account deletion emulator integration, one authenticated responsive browser journey, five Hosting browser tests, two GitHub Pages route tests, and standard plus `/cadux/` builds.
+- A focused `npm run test:e2e:auth` also passed after the helper update. The helper change followed one intermittent Firebase Auth Emulator chooser failure: it now clicks the visible “Add new account” control and retries only while the chooser remains visible.
+- Root and Functions dependency audits each reported 0 vulnerabilities. Functions TypeScript build passed during each deletion emulator run.
+- Builds complete with non-failing warnings: the messaging JavaScript chunk is about 630 kB minified, React Router emits module-level `use client` notices, and the original marketing scripts remain separate non-module scripts.
+
+#### Remaining risks
+
+- Updated Firestore Rules are not deployed, so production username reservation/profile behavior is not active until the owner reviews and deploys them.
+- Functions and App Check are not configured/deployed. Production account deletion remains disabled. No Cloud Storage or KMS integration exists.
+- Account deletion job metadata retains a UID, and backups are outside the function's deletion scope. Owner review of retention periods is required.
+- Username exact lookups have no application-level rate limiter; Firestore denies collection listing, but abuse/rate limiting remains a project risk.
+- Google production OAuth, Firebase production Rules, App Check, TTL cleanup, backup/restore, and live message/account deletion remain unverified.
+- Five emulator-based full-suite passes do not verify production deployment behavior. The new Functions and Firestore Rules remain local and account deletion remains disabled in production until the backend is deployed and reviewed.

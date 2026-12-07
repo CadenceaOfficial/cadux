@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
-import { firebaseConfigError, appCheckStatus, emulatorRequested } from "../firebase/client";
+import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
+import { reauthenticateWithGoogle } from "../firebase/auth";
+import { deleteCaduxAccount } from "../firebase/account-deletion";
 import {
+  changeUsername,
+  checkUsernameAvailability,
   completeOnboarding,
   createDirectConversation,
   createGroupConversation,
   deleteMessage,
   getUserProfile,
+  updateProfileAvatar,
   saveTheme,
   sendMessage,
   subscribeConversations,
@@ -18,6 +23,7 @@ import {
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
 import type { ChatMessage, Conversation, ThemeName, UserProfile } from "../domain/models";
+import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { Icon } from "../components/Icon";
@@ -25,6 +31,7 @@ import { ThemeButton } from "../components/ThemeButton";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Spinner } from "../components/Spinner";
 import { ROUTES } from "../routes";
+import caduxLogo from "../../assets/cadux-logo.jpg";
 
 function errorText(error: unknown, fallback: string): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
@@ -35,7 +42,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 function AuthBrand() {
-  return <Link className="auth-brand" to={ROUTES.home} aria-label="Cadux home"><span className="brand-mark-wrap"><svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9.5" fill="#cdef6f" /><path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" strokeWidth="3.1" strokeLinecap="round" /><circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" /></svg></span><span className="brand-word">cadux</span></Link>;
+  return <Link className="auth-brand" to={ROUTES.home} aria-label="Cadux home"><img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" /></Link>;
 }
 
 function GoogleMark() {
@@ -52,13 +59,16 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const returnPath = safeReturnPath((location.state as { from?: unknown } | null)?.from);
+  const accountDeleted = (location.state as { accountDeleted?: unknown } | null)?.accountDeleted === true;
+  const switchAccountError = (location.state as { switchAccountError?: unknown } | null)?.switchAccountError === true;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(switchAccountError ? "Cadux could not switch accounts. Choose a Google account and try again." : "");
 
   useEffect(() => {
     if (!user || accountStatus === "loading") return;
     if (accountStatus === "active") navigate(returnPath ?? ROUTES.chat, { replace: true });
-    else if (accountStatus === "needs-onboarding") navigate(ROUTES.onboarding, { replace: true, state: { from: returnPath } });
+    else if (accountStatus === "needs-onboarding" || accountStatus === "needs-username") navigate(ROUTES.onboarding, { replace: true, state: { from: returnPath } });
+    else if (accountStatus === "deletion-pending") navigate(ROUTES.chat, { replace: true });
   }, [user, accountStatus, navigate, returnPath]);
 
   if (accountStatus === "loading") return <Spinner label="Restoring your Cadux sign-in" />;
@@ -92,6 +102,7 @@ export function LoginPage() {
         <p className="eyebrow">A quieter way to stay close</p>
         <h1 id="login-title">Welcome to <em>Cadux.</em></h1>
         <p className="auth-lede">Sign in with Google to continue. Cadux requires adult age self-declaration and Terms acceptance before opening messages.</p>
+        {accountDeleted && <p className="success-message" role="status">Cadux confirmed that your account and personal profile were deleted. Historical conversations remain for their other members with your identity removed.</p>}
         <button className="google-sign-in" type="button" onClick={() => void handleSignIn()} disabled={!firebaseAvailable || busy}>
           <GoogleMark /><span>{busy ? "Opening Google sign-in…" : "Continue with Google"}</span>
         </button>
@@ -107,7 +118,7 @@ export function LoginPage() {
   );
 }
 
-export function OnboardingPage() {
+export function OnboardingPage({ usernameOnly = false }: { usernameOnly?: boolean }) {
   const { user, refreshAccount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -115,23 +126,77 @@ export function OnboardingPage() {
   const returnPath = safeReturnPath((location.state as { from?: unknown } | null)?.from);
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const [username, setUsername] = useState("");
+  const [usernameStatus, setUsernameStatus] = useState<"idle" | "invalid" | "checking" | "available" | "taken" | "error">("idle");
+  const [checkedUsername, setCheckedUsername] = useState("");
+  const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ageIsAdult = isAdultOn(dateOfBirth);
   const dateIsValid = isCalendarDate(dateOfBirth);
-  const canContinue = Boolean(user && dateIsValid && ageIsAdult && ageConfirmed && termsAccepted && displayName.trim().length > 0 && displayName.trim().length <= 80 && !busy);
+  const normalizedUsername = normalizeUsername(username);
+  const usernameError = usernameValidationError(username);
+  const usernameReady = usernameStatus === "available" && checkedUsername === normalizedUsername;
+  const canContinue = usernameOnly
+    ? Boolean(user && usernameReady && !busy)
+    : Boolean(user && dateIsValid && ageIsAdult && ageConfirmed && termsAccepted && displayName.trim().length > 0 && displayName.trim().length <= 80 && usernameReady && !busy);
+
+  useEffect(() => {
+    setCheckedUsername("");
+    setUsernameSuggestions([]);
+    if (!username.trim()) {
+      setUsernameStatus("idle");
+      return;
+    }
+    if (usernameError) {
+      setUsernameStatus("invalid");
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus("checking");
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailability(normalizedUsername).then((status) => {
+        if (cancelled) return;
+        setCheckedUsername(normalizedUsername);
+        setUsernameStatus(status);
+        if (status === "taken") setUsernameSuggestions(suggestUsernames(normalizedUsername));
+      }).catch(() => {
+        if (!cancelled) setUsernameStatus("error");
+      });
+    }, 280);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [normalizedUsername, username, usernameError]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     if (!user || !canContinue) return;
-    const parsed = parseBirthDate(dateOfBirth);
-    if (!parsed) return setError("Enter a valid date of birth.");
     setBusy(true);
+    if (usernameOnly) {
+      try {
+        await changeUsername(user.uid, normalizedUsername);
+        const verifiedStatus = await refreshAccount();
+        if (verifiedStatus !== "active") {
+          setError("Cadux could not verify the new username yet. Your account remains protected; check the connection and retry.");
+          return;
+        }
+        navigate(returnPath ?? ROUTES.chat, { replace: true });
+      } catch (caught) {
+        const code = typeof caught === "object" && caught !== null && "code" in caught ? String(caught.code) : "";
+        setError(code.includes("permission-denied")
+          ? "Cadux could not reserve this username. It may have just been claimed; choose another username and retry."
+          : errorText(caught, "Cadux could not save this username. Check your connection and try again."));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const parsed = parseBirthDate(dateOfBirth);
+    if (!parsed) { setBusy(false); return setError("Enter a valid date of birth."); }
     try {
-      await completeOnboarding({ user, displayName, dateOfBirth: parsed, theme });
+      await completeOnboarding({ user, displayName, username: normalizedUsername, dateOfBirth: parsed, theme });
       const verifiedStatus = await refreshAccount();
       if (verifiedStatus !== "active") {
         setError(verifiedStatus === "error"
@@ -141,7 +206,10 @@ export function OnboardingPage() {
       }
       navigate(returnPath ?? ROUTES.chat, { replace: true });
     } catch (caught) {
-      setError(errorText(caught, "Cadux could not complete onboarding. Check your connection and try again."));
+        const code = typeof caught === "object" && caught !== null && "code" in caught ? String(caught.code) : "";
+        setError(code.includes("permission-denied")
+          ? "Cadux could not reserve this username and complete onboarding. It may have just been claimed; choose another username and retry."
+          : errorText(caught, "Cadux could not complete onboarding. Check your connection and try again."));
     } finally {
       setBusy(false);
     }
@@ -152,25 +220,38 @@ export function OnboardingPage() {
       <section className="onboarding-card" aria-labelledby="onboarding-title">
         <div className="auth-card-top"><AuthBrand /><ThemeButton compact /></div>
         <p className="eyebrow">One more step</p>
-        <h1 id="onboarding-title">Set up your <em>account.</em></h1>
-        <p className="auth-lede">Cadux is for adults aged 18 and above. Your date of birth is checked against the eligibility threshold, but Cadux does not independently verify identity or age.</p>
+        <h1 id="onboarding-title">{usernameOnly ? <>Choose your <em>username.</em></> : <>Set up your <em>account.</em></>}</h1>
+        <p className="auth-lede">{usernameOnly ? "Your age check and Terms acceptance are already saved. Choose a unique username before opening Cadux." : "Cadux is for adults aged 18 and above. Your date of birth is checked against the eligibility threshold, but Cadux does not independently verify identity or age."}</p>
 
         <form className="onboarding-form" onSubmit={(event) => void handleSubmit(event)}>
-          <label className="field-label" htmlFor="display-name">Display name</label>
-          <input id="display-name" className="text-input" autoComplete="name" maxLength={80} value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
+          {!usernameOnly && <><label className="field-label" htmlFor="display-name">Display name</label>
+          <input id="display-name" className="text-input" autoComplete="name" maxLength={80} value={displayName} onChange={(event) => setDisplayName(event.target.value)} required /></>}
 
-          <label className="field-label" htmlFor="date-of-birth">Date of birth</label>
+          <label className="field-label" htmlFor="username">Your username</label>
+          <input id="username" className="text-input" autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={20} value={username} onChange={(event) => { setUsername(event.target.value); setError(""); }} aria-describedby="username-guidance username-result" required />
+          <p id="username-guidance" className="small-note">Choose a public username, 3–20 characters. Letters, numbers, _ and @ are supported. It is case-insensitive and will not use your email address.</p>
+          <div id="username-result" className={`username-result${usernameStatus === "invalid" || usernameStatus === "taken" || usernameStatus === "error" ? " is-error" : ""}`} aria-live="polite">
+            {usernameStatus === "idle" && "Your username will be visible to other Cadux users."}
+            {usernameStatus === "invalid" && (usernameError ?? "Invalid username.")}
+            {usernameStatus === "checking" && "Checking availability…"}
+            {usernameStatus === "available" && checkedUsername === normalizedUsername && "Username available."}
+            {usernameStatus === "taken" && "Username already taken. Choose a suggestion or edit your username."}
+            {usernameStatus === "error" && "Could not check username availability. Check your connection and try again."}
+          </div>
+          {usernameSuggestions.length > 0 && <div className="username-suggestions" aria-label="Suggested usernames">{usernameSuggestions.map((suggestion) => <button key={suggestion} className="username-suggestion" type="button" onClick={() => { setUsername(suggestion); setError(""); }}>{suggestion}</button>)}</div>}
+
+          {!usernameOnly && <><label className="field-label" htmlFor="date-of-birth">Date of birth</label>
           <input id="date-of-birth" className="text-input" type="date" max={new Date().toISOString().slice(0, 10)} value={dateOfBirth} onChange={(event) => { setDateOfBirth(event.target.value); setError(""); }} required aria-describedby="age-result" />
           <div id="age-result" className={dateOfBirth && (!dateIsValid || !ageIsAdult) ? "eligibility-message is-error" : "eligibility-message"} aria-live="polite">
             {dateOfBirth && (!dateIsValid || !ageIsAdult) ? "Cadux is only available to people aged 18 and above. You cannot continue with this date." : dateOfBirth && ageIsAdult ? `You meet the 18+ date threshold. (Based on the date you entered.)` : "Enter your date of birth to check the 18+ requirement."}
           </div>
 
           <label className="consent-check"><input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} required /><span>I confirm that I am at least 18 years old.</span></label>
-          <label className="consent-check"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} required /><span>I have read and agree to the Cadux <Link to="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</Link>.</span></label>
+          <label className="consent-check"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} required /><span>I have read and agree to the Cadux <Link to="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</Link>.</span></label></>}
 
-          <div className="setup-notice setup-notice--warning"><strong>Terms placeholder</strong><span>The Terms page is placeholder content supplied for development. Replace it with approved text and update its version and hash before public launch.</span><span>Current version: {TERMS_POLICY_VERSION} · SHA-256: {TERMS_POLICY_HASH.slice(0, 12)}…</span></div>
+          {!usernameOnly && <div className="setup-notice setup-notice--warning"><strong>Terms placeholder</strong><span>The Terms page is placeholder content supplied for development. Replace it with approved text and update its version and hash before public launch.</span><span>Current version: {TERMS_POLICY_VERSION} · SHA-256: {TERMS_POLICY_HASH.slice(0, 12)}…</span></div>}
           {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="btn btn--primary onboarding-continue" type="submit" disabled={!canContinue}>{busy ? "Saving your choices…" : "Continue to Cadux"}</button>
+          <button className="btn btn--primary onboarding-continue" type="submit" disabled={!canContinue}>{busy ? "Saving your choices…" : usernameOnly ? "Save username" : "Continue to Cadux"}</button>
         </form>
         <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>
       </section>
@@ -184,8 +265,18 @@ interface ConversationItem extends Conversation {
 
 function conversationTitle(conversation: ConversationItem, userId: string, profileNames: Record<string, string>): string {
   if (conversation.kind === "group") return conversation.title;
-  const peer = conversation.memberIds.find((member) => member !== userId) ?? "";
+  const peer = conversation.memberIds.find((member) => member !== userId)
+    ?? "";
+  if (!peer && (conversation.deletedParticipantCount ?? 0) > 0) return "Deleted Account";
   return profileNames[peer] ?? "Direct conversation";
+}
+
+function conversationAvatar(conversation: ConversationItem, userId: string, profileAvatars: Record<string, string>): string {
+  if (conversation.kind === "group") return conversation.title.slice(0, 2).toUpperCase();
+  const peer = conversation.memberIds.find((member) => member !== userId)
+    ?? "";
+  if (!peer && (conversation.deletedParticipantCount ?? 0) > 0) return "⚪";
+  return profileAvatars[peer] ?? "🙂";
 }
 
 function formatClock(timestamp: { toDate: () => Date } | null | undefined): string {
@@ -223,46 +314,40 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
       <summary><Icon name="plus" /> New conversation</summary>
       <form onSubmit={(event) => void createDirect(event)}>
         <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
-        <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => setDirectId(event.target.value)} placeholder="Other person's Cadux ID" autoComplete="off" required />
+        <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => setDirectId(event.target.value)} placeholder="Other person's username" autoComplete="off" required />
         <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>{busy ? "Starting…" : "Start chat"}</button>
       </form>
       <form onSubmit={(event) => void createGroup(event)}>
         <label className="field-label" htmlFor="new-group-name">Create a group</label>
         <input id="new-group-name" className="text-input" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Group name" maxLength={80} required />
-        <label className="field-label" htmlFor="new-group-members">Member IDs</label>
-        <textarea id="new-group-members" className="text-input" value={groupIds} onChange={(event) => setGroupIds(event.target.value)} placeholder="Enter IDs separated by commas" rows={2} required />
+        <label className="field-label" htmlFor="new-group-members">Member usernames</label>
+        <textarea id="new-group-members" className="text-input" value={groupIds} onChange={(event) => setGroupIds(event.target.value)} placeholder="Enter usernames separated by commas" rows={2} required />
         <button className="btn btn--ghost btn--sm" type="submit" disabled={busy}>{busy ? "Creating…" : "Create group"}</button>
       </form>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <p className="small-note">A person must share their exact Cadux ID with you before you can start a conversation. There is no public user directory.</p>
+      <p className="small-note">Enter the username a person shared with you. Cadux looks up one username at a time and never shows email addresses.</p>
     </details>
   );
 }
 
-function ConversationSidebar({ conversations, profileNames, userId, selectedId, onCreated }: {
+function ConversationSidebar({ conversations, profileNames, profileAvatars, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
   conversations: ConversationItem[];
   profileNames: Record<string, string>;
+  profileAvatars: Record<string, string>;
+  username: string;
+  profileAvatar: string;
   userId: string;
   selectedId?: string;
   onCreated: (id: string) => void;
+  collapsed: boolean;
+  onToggle: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
   const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames).toLowerCase().includes(search.toLowerCase())), [conversations, profileNames, search, userId]);
 
-  async function copyUserId() {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard is unavailable.");
-      await navigator.clipboard.writeText(userId);
-      setCopyStatus("ID copied.");
-    } catch {
-      setCopyStatus("Select the ID above to copy it.");
-    }
-  }
-
   return (
-    <aside className={`conversation-sidebar${selectedId ? " has-selection" : ""}`} aria-label="Conversations">
-      <div className="conversation-sidebar-head"><div><p className="eyebrow">Cadux</p><h1>Messages</h1></div><AppThemeButton compact /></div>
+    <aside className={`conversation-sidebar${selectedId ? " has-selection" : ""}`} aria-label="Conversations" inert={collapsed}>
+      <div className="conversation-sidebar-head"><button className="icon-button conversation-sidebar-toggle" type="button" onClick={onToggle} aria-label="Hide conversations" title="Hide conversations"><Icon name="arrow-left" /></button><h1>Messages</h1></div>
       <label className="conversation-search"><Icon name="search" /><span className="sr-only">Search conversations</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" /></label>
       <NewConversationForms userId={userId} onCreated={onCreated} />
       <div className="conversation-list" role="list" aria-label="Your conversations">
@@ -271,7 +356,7 @@ function ConversationSidebar({ conversations, profileNames, userId, selectedId, 
           const active = selectedId === conversation.id;
           return (
             <Link className={`conversation-item${active ? " is-active" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} aria-current={active ? "page" : undefined} role="listitem">
-              <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{title.slice(0, 2).toUpperCase()}</span>
+              <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</span>
               <span className="conversation-item-copy"><strong>{title}</strong><span>{conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation")}</span></span>
               <span className="conversation-item-time">{formatClock(conversation.lastMessageAt)}</span>
             </Link>
@@ -279,17 +364,18 @@ function ConversationSidebar({ conversations, profileNames, userId, selectedId, 
         })}
         {!filtered.length && <p className="conversation-empty">{search ? "No conversations match that search." : "Your conversations will appear here."}</p>}
       </div>
-      <div className="conversation-sidebar-user"><span className="app-user-avatar">{userId.slice(0, 1).toUpperCase()}</span><span className="conversation-sidebar-id"><strong>Your Cadux ID</strong><span>{userId}</span>{copyStatus && <small aria-live="polite">{copyStatus}</small>}</span><button className="icon-button conversation-copy-id" type="button" onClick={() => void copyUserId()} aria-label="Copy your Cadux ID" title="Copy your Cadux ID"><Icon name="copy" /></button></div>
+      <div className="conversation-sidebar-user"><span className="app-user-avatar" aria-hidden="true">{profileAvatar}</span><span className="conversation-sidebar-id"><strong>Your username</strong><span>{username ? `@${username}` : "Choose one in Settings"}</span></span></div>
     </aside>
   );
 }
 
-function MessageRow({ message, own, senderName, onDelete }: { message: ChatMessage; own: boolean; senderName: string; onDelete: () => void }) {
+function MessageRow({ message, own, senderName, senderAvatar, onDelete }: { message: ChatMessage; own: boolean; senderName: string; senderAvatar: string; onDelete: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const time = formatClock(message.createdAt);
+  if (message.kind === "system") return <p className="deleted-account-notice" role="status">{message.text}</p>;
   return (
     <article className={`message-row${own ? " is-own" : ""}`}>
-      <div className="message-meta"><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt.toDate().toISOString()}>{time}</time></div>
+      <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt.toDate().toISOString()}>{time}</time></div>
       <div className="message-bubble-wrap">
         <p className="message-bubble">{message.text}</p>
         {own && <button className="message-delete" type="button" onClick={() => setConfirming(true)} aria-label="Delete your message" title="Delete your message"><Icon name="close" /></button>}
@@ -300,23 +386,28 @@ function MessageRow({ message, own, senderName, onDelete }: { message: ChatMessa
   );
 }
 
-function ChatDetails({ conversation, profileNames, open, onClose, onDurationChange }: {
+function ChatDetails({ conversation, profileNames, profileAvatars, userId, open, onClose, onDurationChange }: {
   conversation: ConversationItem;
   profileNames: Record<string, string>;
+  profileAvatars: Record<string, string>;
+  userId: string;
   open: boolean;
   onClose: () => void;
   onDurationChange: (seconds: number) => void;
 }) {
-  const memberNames = conversation.memberIds.map((id) => profileNames[id] ?? (id === conversation.createdBy ? "You" : "Cadux member"));
+  const members = [
+    ...conversation.memberIds.map((id) => ({ id, name: profileNames[id] ?? (id === conversation.createdBy ? "You" : "Cadux member"), avatar: profileAvatars[id] ?? "🙂" })),
+    ...Array.from({ length: conversation.deletedParticipantCount ?? 0 }, (_, index) => ({ id: `deleted-${index}`, name: "Deleted Account", avatar: "⚪" })),
+  ];
   return (
     <>
       {open && <button className="details-backdrop" type="button" aria-label="Close conversation details" onClick={onClose} />}
       <aside className={`chat-details${open ? " is-open" : ""}`} aria-label="Conversation details">
         <div className="details-head"><h2>Details</h2><button className="icon-button details-close" type="button" onClick={onClose} aria-label="Close details"><Icon name="x" /></button></div>
-        <div className="details-conversation-avatar">{conversation.kind === "group" ? conversation.title.slice(0, 2).toUpperCase() : "DM"}</div>
-        <h3>{conversation.kind === "group" ? conversation.title : "Direct conversation"}</h3>
-        <p className="details-member-count">{conversation.memberIds.length} members</p>
-        <section className="details-section"><h4>Members</h4><ul className="details-members">{memberNames.map((name, index) => <li key={`${conversation.memberIds[index]}`}>{name}</li>)}</ul></section>
+        <div className="details-conversation-avatar">{conversationAvatar(conversation, userId, profileAvatars)}</div>
+        <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames)}</h3>
+        <p className="details-member-count">{conversation.memberIds.length} active {conversation.memberIds.length === 1 ? "member" : "members"}{conversation.deletedParticipantCount ? ` · ${conversation.deletedParticipantCount} deleted account${conversation.deletedParticipantCount === 1 ? "" : "s"}` : ""}</p>
+        <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
         <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expired messages become unreadable through Firestore Rules. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
         <div className="encryption-note"><Icon name="lock" /><span><strong>Server-side access</strong><small>No end-to-end encryption. App-managed AES-256-GCM and Cloud KMS are not configured.</small></span></div>
       </aside>
@@ -338,8 +429,10 @@ export function ChatPage() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [durationError, setDurationError] = useState("");
-  const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.displayName])), [profiles]);
+  const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.username ? `@${profile.username}` : profile.displayName])), [profiles]);
+  const profileAvatars = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.profileAvatar ?? "🙂"])), [profiles]);
 
   useEffect(() => {
     if (!user) return;
@@ -348,7 +441,13 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!user) return;
-    const peerIds = Array.from(new Set(conversations.flatMap((conversation) => conversation.memberIds.filter((id) => id !== user.uid)))).filter((id) => !profiles[id]);
+    const peerIds = Array.from(new Set([
+      user.uid,
+      ...conversations.flatMap((conversation) => [
+        ...conversation.memberIds.filter((id) => id !== user.uid),
+      ]),
+      ...messages.map((message) => message.senderId).filter((senderId) => senderId !== "deleted-account"),
+    ])).filter((id) => !profiles[id]);
     if (!peerIds.length) return;
     let cancelled = false;
     void Promise.all(peerIds.map(async (id) => [id, await getUserProfile(id)] as const)).then((results) => {
@@ -356,7 +455,7 @@ export function ChatPage() {
       setProfiles((current) => ({ ...current, ...Object.fromEntries(results.filter((result): result is readonly [string, UserProfile] => result[1] !== null)) }));
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [conversations, profiles, user]);
+  }, [conversations, messages, profiles, user]);
 
   const selected = conversations.find((conversation) => conversation.id === conversationId);
   useEffect(() => {
@@ -386,16 +485,18 @@ export function ChatPage() {
   function goToConversation(id: string) { navigate(`${ROUTES.chat}/${id}`); }
 
   const title = selected && user ? conversationTitle(selected, user.uid, profileNames) : "Choose a conversation";
-  const peerNames = selected?.memberIds.map((id) => profiles[id]?.displayName ?? (id === user?.uid ? "You" : "Cadux member")) ?? [];
+  const peerNames = selected?.memberIds.map((id) => profiles[id]?.username ? `@${profiles[id].username}` : profiles[id]?.displayName ?? (id === user?.uid ? "You" : "Cadux member")) ?? [];
+  const currentProfile = user ? profiles[user.uid] : undefined;
 
   return (
-    <div className="chat-workspace">
-      {user && <ConversationSidebar conversations={conversations} profileNames={profileNames} userId={user.uid} selectedId={conversationId} onCreated={goToConversation} />}
+    <div className={`chat-workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
+      {user && <ConversationSidebar conversations={conversations} profileNames={profileNames} profileAvatars={profileAvatars} username={currentProfile?.username ?? ""} profileAvatar={currentProfile?.profileAvatar ?? "🙂"} userId={user.uid} selectedId={conversationId} onCreated={goToConversation} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed((value) => !value)} />}
       <section className={`chat-panel${conversationId ? " has-selection" : ""}`} aria-label="Conversation">
+        <button className="chat-sidebar-reopen" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show conversations" title="Show conversations"><Icon name="arrow-left" /></button>
         {selected ? <>
           <header className="chat-header">
             <button className="back-to-conversations" type="button" onClick={() => navigate(ROUTES.chat)} aria-label="Back to conversations"><Icon name="arrow-left" /></button>
-            <span className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}>{title.slice(0, 2).toUpperCase()}</span>
+            <span className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(selected, user?.uid ?? "", profileAvatars)}</span>
             <div className="chat-header-copy"><h1>{title}</h1><p>{selected.kind === "group" ? `${selected.memberIds.length} members` : "Direct conversation"}</p></div>
             <button className="icon-button details-open-button" type="button" onClick={() => setDetailsOpen(true)} aria-label="Conversation details"><Icon name="info" /></button>
           </header>
@@ -404,7 +505,7 @@ export function ChatPage() {
               <div className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text">
                 {messageLoading && <Spinner label="Loading messages" />}
                 {!messageLoading && !messages.length && <div className="chat-empty"><span className="empty-chat-icon"><Icon name="message" /></span><h2>Start your conversation.</h2><p>Messages are stored in Firebase and visible to conversation members.</p></div>}
-                {messages.map((message) => <MessageRow key={message.id} message={message} own={message.senderId === user?.uid} senderName={profiles[message.senderId]?.displayName ?? peerNames[0] ?? "Cadux member"} onDelete={() => void deleteMessage(selected.id, message.id).catch((caught) => setMessageError(errorText(caught, "Message could not be deleted.")))} />)}
+                {messages.map((message) => <MessageRow key={message.id} message={message} own={message.senderId === user?.uid} senderName={message.senderId === "deleted-account" ? "Deleted Account" : profiles[message.senderId]?.username ? `@${profiles[message.senderId].username}` : profiles[message.senderId]?.displayName ?? peerNames[0] ?? "Cadux member"} senderAvatar={message.senderId === "deleted-account" ? "⚪" : profiles[message.senderId]?.profileAvatar ?? "🙂"} onDelete={() => void deleteMessage(selected.id, message.id).catch((caught) => setMessageError(errorText(caught, "Message could not be deleted.")))} />)}
               </div>
               {messageError && <p className="inline-error" role="alert">{messageError}</p>}
               <p className="file-sharing-status">File sharing is unavailable until Cloud Storage is enabled and secured.</p>
@@ -413,7 +514,7 @@ export function ChatPage() {
                 <button className="send-message-button" type="submit" disabled={!draft.trim() || sending} aria-label="Send message" title="Send message"><Icon name="send" /></button>
               </form>
             </div>
-            <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", user?.displayName ?? "You"], ...Object.entries(profileNames)])} open={detailsOpen} onClose={() => setDetailsOpen(false)} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />
+            <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)])} profileAvatars={profileAvatars} userId={user?.uid ?? ""} open={detailsOpen} onClose={() => setDetailsOpen(false)} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />
           </div>
           {durationError && <p className="inline-error" role="alert">{durationError}</p>}
         </> : <div className="chat-no-selection"><span className="empty-chat-icon"><Icon name="message" /></span><h1>{loading ? "Loading conversations…" : "Your messages live here."}</h1><p>{loading ? "Checking your membership-protected conversations." : error || "Choose a conversation or start a new one."}</p>{error && <button className="btn btn--ghost" type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
@@ -425,10 +526,23 @@ export function ChatPage() {
 export function ProfilePage() {
   const { user } = useAuth();
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [avatar, setAvatar] = useState<ProfileAvatar>(PROFILE_AVATARS[0]);
   const [saved, setSaved] = useState(false);
+  const [avatarSaved, setAvatarSaved] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => setDisplayName(user?.displayName ?? ""), [user]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) return () => { cancelled = true; };
+    void getUserProfile(user.uid).then((value) => {
+      if (cancelled || !value) return;
+      setProfile(value);
+      setDisplayName(value.displayName);
+      if (PROFILE_AVATARS.includes(value.profileAvatar as ProfileAvatar)) setAvatar(value.profileAvatar as ProfileAvatar);
+    }).catch((caught) => { if (!cancelled) setError(errorText(caught, "Profile could not be loaded.")); });
+    return () => { cancelled = true; };
+  }, [user]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -437,20 +551,105 @@ export function ProfilePage() {
     try {
       await updateUserProfile(user.uid, displayName);
       await updateProfile(user, { displayName: displayName.trim() });
+      setProfile((current) => current ? { ...current, displayName: displayName.trim() } : current);
       setSaved(true);
     } catch (caught) { setError(errorText(caught, "Profile could not be updated.")); }
     finally { setBusy(false); }
   }
 
-  return <section className="settings-page"><p className="eyebrow">Your account</p><h1>Profile</h1><p className="settings-lede">Manage the information shown to other Cadux users.</p><form className="settings-card profile-form" onSubmit={(event) => void submit(event)}><label className="field-label" htmlFor="profile-display-name">Display name</label><input id="profile-display-name" className="text-input" maxLength={80} minLength={1} value={displayName} onChange={(event) => setDisplayName(event.target.value)} required /><label className="field-label" htmlFor="profile-email">Google account</label><input id="profile-email" className="text-input" value={user?.email ?? ""} readOnly /><p className="small-note">Your email and date of birth are not shown in public profiles.</p>{saved && <p className="success-message" role="status">Profile saved.</p>}{error && <p className="form-error" role="alert">{error}</p>}<button className="btn btn--primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button></form></section>;
+  async function saveAvatar() {
+    if (!user) return;
+    setBusy(true); setError(""); setAvatarSaved(false);
+    try {
+      await updateProfileAvatar(user.uid, avatar);
+      setProfile((current) => current ? { ...current, profileAvatar: avatar } : current);
+      setAvatarSaved(true);
+    } catch (caught) { setError(errorText(caught, "Profile picture could not be saved.")); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <section className="settings-page">
+      <p className="eyebrow">Your account</p><h1>Profile</h1><p className="settings-lede">Manage the profile information other Cadux users can see.</p>
+      <section className="settings-card">
+        <h2>Profile picture</h2>
+        <div className="profile-avatar-preview" aria-label={`Selected profile picture ${avatar}`}>{avatar}</div>
+        <div className="emoji-selector" role="group" aria-label="Choose a profile picture emoji">
+          {PROFILE_AVATARS.map((emoji) => <button key={emoji} className={`emoji-choice${avatar === emoji ? " is-selected" : ""}`} type="button" aria-pressed={avatar === emoji} aria-label={`Choose ${emoji}`} onClick={() => { setAvatar(emoji); setAvatarSaved(false); }}><span aria-hidden="true">{emoji}</span></button>)}
+        </div>
+        {avatarSaved && <p className="success-message" role="status">Profile picture saved.</p>}
+        <button className="btn btn--primary" type="button" onClick={() => void saveAvatar()} disabled={busy || avatar === profile?.profileAvatar}>{busy ? "Saving…" : "Save profile picture"}</button>
+      </section>
+      <form className="settings-card profile-form" onSubmit={(event) => void submit(event)}>
+        <h2>Profile information</h2>
+        <p>Your username is how friends and family can find you. Your Google email stays private.</p>
+        <p className="profile-username-value">{profile?.username ? `@${profile.username}` : "Choose a username in Settings."}</p>
+        <label className="field-label" htmlFor="profile-display-name">Display name</label>
+        <input id="profile-display-name" className="text-input" maxLength={80} minLength={1} value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
+        <label className="field-label" htmlFor="profile-email">Google account</label>
+        <input id="profile-email" className="text-input" value={user?.email ?? ""} readOnly />
+        <p className="small-note">Your email and date of birth are not shown in public profiles.</p>
+        {saved && <p className="success-message" role="status">Profile saved.</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn btn--primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+      </form>
+    </section>
+  );
 }
 
 export function SettingsPage() {
-  const { user } = useAuth();
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const [deletionOpen, setDeletionOpen] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [username, setUsername] = useState("");
+  const [usernameStatus, setUsernameStatus] = useState<"idle" | "invalid" | "checking" | "available" | "taken" | "error">("idle");
+  const [usernameCheck, setUsernameCheck] = useState("");
+  const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
+  const [usernameBusy, setUsernameBusy] = useState(false);
+  const [usernameSaved, setUsernameSaved] = useState(false);
+  const [deletionBusy, setDeletionBusy] = useState(false);
+  const [deletionError, setDeletionError] = useState("");
+  const [deletionComplete, setDeletionComplete] = useState(false);
+  const usernameNormalized = normalizeUsername(username);
+  const usernameError = usernameValidationError(username);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) return () => { cancelled = true; };
+    void getUserProfile(user.uid).then((value) => {
+      if (cancelled || !value) return;
+      setProfile(value);
+      setUsername(value.username ?? "");
+    }).catch((caught) => { if (!cancelled) setError(errorText(caught, "Account details could not be loaded.")); });
+    return () => { cancelled = true; };
+  }, [user]);
+
+  useEffect(() => {
+    setUsernameCheck("");
+    setUsernameSuggestions([]);
+    if (!username.trim() || usernameNormalized === profile?.username) {
+      setUsernameStatus("idle");
+      return;
+    }
+    if (usernameError) {
+      setUsernameStatus("invalid");
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus("checking");
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailability(usernameNormalized).then((availability) => {
+        if (cancelled) return;
+        setUsernameCheck(usernameNormalized);
+        setUsernameStatus(availability);
+        if (availability === "taken") setUsernameSuggestions(suggestUsernames(usernameNormalized));
+      }).catch(() => { if (!cancelled) setUsernameStatus("error"); });
+    }, 280);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [username, usernameError, usernameNormalized, profile?.username]);
 
   async function changeTheme(next: ThemeName) {
     setTheme(next); setSaved(false); setError("");
@@ -459,12 +658,67 @@ export function SettingsPage() {
     catch (caught) { setError(errorText(caught, "Theme was saved on this device but not in Firebase.")); }
   }
 
+  async function saveUsername(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!user || usernameStatus !== "available" || usernameCheck !== usernameNormalized || !window.confirm(`Change your username to @${usernameNormalized}?`)) return;
+    setUsernameBusy(true); setError(""); setUsernameSaved(false);
+    try {
+      await changeUsername(user.uid, usernameNormalized);
+      const updated = await getUserProfile(user.uid);
+      setProfile(updated);
+      setUsername(updated?.username ?? usernameNormalized);
+      setUsernameSaved(true);
+    } catch (caught) { setError(errorText(caught, "Username could not be changed. It may have just been claimed by someone else.")); }
+    finally { setUsernameBusy(false); }
+  }
+
+  async function deleteAccount() {
+    if (!user || deletionBusy || !accountDeletionEnabled) return;
+    if (!window.confirm("Permanently delete your Cadux account? Your personal profile and access will be removed. Other people retain the conversation history with your identity removed. This cannot be undone.")) return;
+    setDeletionBusy(true);
+    setDeletionError("");
+    try {
+      await reauthenticateWithGoogle(user);
+      await deleteCaduxAccount();
+      setDeletionComplete(true);
+      try { localStorage.removeItem("cadux-theme"); } catch { /* The account data has already been removed by the backend. */ }
+      await signOut();
+      navigate(ROUTES.login, { replace: true, state: { accountDeleted: true } });
+    } catch (caught) {
+      const code = typeof caught === "object" && caught !== null && "code" in caught ? String(caught.code) : "";
+      setDeletionError(code === "functions/not-found"
+        ? "The trusted account-deletion service is not deployed for this build. Cadux did not receive a deletion confirmation."
+        : errorText(caught, "Cadux did not receive confirmation that account deletion completed. If the request was interrupted, sign in again and retry."));
+    } finally {
+      setDeletionBusy(false);
+    }
+  }
+
   return (
     <section className="settings-page">
-      <p className="eyebrow">Preferences</p><h1>Settings</h1><p className="settings-lede">Choose how Cadux looks and review the services that are available.</p>
+      <p className="eyebrow">Preferences</p><h1>Settings</h1><p className="settings-lede">Manage your account, appearance, and support preferences.</p>
+      <section className="settings-card"><h2>Account</h2><p>Signed in with Google as {user?.displayName ?? "Cadux member"}. Your email is private.</p><Link className="btn btn--ghost" to={ROUTES.profile}>Open profile</Link></section>
+      <form className="settings-card username-settings" onSubmit={(event) => void saveUsername(event)}>
+        <h2>Your Cadux ID</h2><p>Your username is your Cadux ID. Other members can use it to find you.</p>
+        <p className="profile-username-value">{profile?.username ? `@${profile.username}` : "No username selected yet."}</p>
+        <label className="field-label" htmlFor="settings-username">Change username</label>
+        <input id="settings-username" className="text-input" autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={20} value={username} onChange={(event) => { setUsername(event.target.value); setUsernameSaved(false); setError(""); }} aria-describedby="settings-username-result" required />
+        <p id="settings-username-result" className={`username-result${usernameStatus === "invalid" || usernameStatus === "taken" || usernameStatus === "error" ? " is-error" : ""}`} aria-live="polite">
+          {usernameStatus === "idle" && (profile?.username ? "Enter a new username to check availability." : "Choose a username for your account.")}
+          {usernameStatus === "invalid" && (usernameError ?? "Invalid username.")}
+          {usernameStatus === "checking" && "Checking availability…"}
+          {usernameStatus === "available" && usernameCheck === usernameNormalized && "Username available."}
+          {usernameStatus === "taken" && "Username already taken."}
+          {usernameStatus === "error" && "Could not check username availability. Check your connection and try again."}
+        </p>
+        {usernameSuggestions.length > 0 && <div className="username-suggestions" aria-label="Suggested usernames">{usernameSuggestions.map((suggestion) => <button key={suggestion} className="username-suggestion" type="button" onClick={() => { setUsername(suggestion); setUsernameSaved(false); setError(""); }}>{suggestion}</button>)}</div>}
+        {usernameSaved && <p className="success-message" role="status">Username updated.</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn btn--primary" type="submit" disabled={usernameBusy || usernameStatus !== "available" || usernameCheck !== usernameNormalized}>{usernameBusy ? "Changing…" : "Change username"}</button>
+      </form>
       <section className="settings-card"><h2>Appearance</h2><p>Theme preference is saved on this device and in your Cadux settings.</p><div className="theme-choice-row"><button className={`theme-choice${theme === "light" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("light")}>Light</button><button className={`theme-choice${theme === "dark" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("dark")}>Dark</button><AppThemeButton compact /></div>{saved && <p className="success-message" role="status">Theme saved.</p>}{error && <p className="form-error" role="alert">{error}</p>}</section>
-      <section className="settings-card"><h2>Availability</h2><ul className="service-status-list"><li><span>Google Sign-In and Firestore</span><strong>{emulatorRequested ? "Local emulator" : "Configuration required"}</strong></li><li><span>Firebase App Check</span><strong>{appCheckStatus === "initialized" ? "Client initialized; enforcement pending" : "Not configured"}</strong></li><li><span>File uploads</span><strong>Unavailable — Cloud Storage is disabled</strong></li><li><span>KMS encryption</span><strong>Unavailable — Cloud Functions and KMS are not configured</strong></li></ul></section>
-      <section className="settings-card settings-danger"><h2>Account deletion</h2><p>Automated deletion is not available until a trusted server-side cleanup service is configured. Cadux will not pretend that signing out deletes your account or messages.</p><button className="btn btn--ghost" type="button" onClick={() => setDeletionOpen((value) => !value)} aria-expanded={deletionOpen}>View deletion status</button>{deletionOpen && <p className="inline-notice" role="status">Deletion requests are not submitted or processed by this build. Cloud Functions and a retention policy are required first.</p>}</section>
+      <section className="settings-card"><h2>Help and support</h2><p>Find help or review safety and reporting information.</p><Link className="btn btn--ghost" to="/support/help">Open Help</Link></section>
+      <section className="settings-card settings-danger"><h2>Account deletion</h2><p>Delete your Cadux account and personal profile. Historical messages will remain for other participants with your identity removed.</p><p className="small-note">You will need to reauthenticate with Google. This operation is permanent.</p>{!accountDeletionEnabled && <p className="inline-notice" role="status">Account deletion is disabled in this build. Deploy and verify the trusted deletion service before enabling it.</p>}{deletionComplete && <p className="success-message" role="status">Account deletion completed.</p>}{deletionError && <p className="form-error" role="alert">{deletionError}</p>}<button className="btn btn--danger" type="button" onClick={() => void deleteAccount()} disabled={!accountDeletionEnabled || deletionBusy}>{deletionBusy ? "Reauthenticating and deleting…" : "Delete Cadux account"}</button></section>
       <nav className="settings-legal-links" aria-label="Legal and support"><Link to="/terms">Terms and Conditions</Link><Link to="/privacy-policy">Privacy Policy</Link><Link to="/security">Security</Link><Link to="/support">Support</Link><Link to="/account-deletion">Account deletion information</Link></nav>
     </section>
   );

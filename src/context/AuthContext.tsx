@@ -5,8 +5,9 @@ import { observeAuth, signInWithGoogle, signOutCadux } from "../firebase/auth";
 import { firebaseConfigError, firebaseReady, requireFirestore } from "../firebase/client";
 import { doc, getDoc } from "firebase/firestore";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
+import { getCaduxAccountDeletionStatus } from "../firebase/account-deletion";
 
-export type AccountStatus = "loading" | "signed-out" | "needs-onboarding" | "active" | "error";
+export type AccountStatus = "loading" | "signed-out" | "needs-onboarding" | "needs-username" | "active" | "deletion-pending" | "error";
 
 interface AuthContextValue {
   user: User | null;
@@ -43,7 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         && acceptance.data().policyVersion === TERMS_POLICY_VERSION
         && acceptance.data().policyHash === TERMS_POLICY_HASH;
       const eligible = privateUser.exists() && privateUser.data().adultSelfDeclaration === true;
-      const nextStatus: AccountStatus = accepted && eligible ? "active" : "needs-onboarding";
+      let nextStatus: AccountStatus = "needs-onboarding";
+      if (accepted && eligible) {
+        const profile = await getDoc(doc(db, "profiles", current.uid));
+        nextStatus = !profile.exists() || !profile.data().username ? "needs-username" : "active";
+      }
       if (requestId === accountRequest.current && currentUid.current === current.uid) {
         setAccountStatus(nextStatus);
         return nextStatus;
@@ -51,6 +56,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return currentUid.current ? "loading" : "signed-out";
     } catch (error) {
       const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+      if (code.includes("permission-denied")) {
+        try {
+          const deletion = await getCaduxAccountDeletionStatus();
+          if (deletion.pending) {
+            if (requestId === accountRequest.current && currentUid.current === current.uid) {
+              setAccountStatus("deletion-pending");
+              setAccountError("This account deletion is incomplete. Resume the confirmed backend workflow to finish removing the account.");
+            }
+            return "deletion-pending";
+          }
+        } catch {
+          // Keep the normal Firestore diagnostic if the trusted status check is unavailable.
+        }
+      }
       const message = code.includes("permission-denied")
         ? "Cadux could not verify your account because Firestore denied the onboarding check. The current Firestore rules may need to be reviewed and deployed."
         : "Cadux could not verify your onboarding with Firestore. Check your connection and retry before continuing.";

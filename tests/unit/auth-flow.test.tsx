@@ -9,8 +9,11 @@ const mocks = vi.hoisted(() => ({
   currentUser: null as User | null,
   autoDispatch: true,
   onboarded: false,
+  deletionPending: false,
+  profileHasUsername: true,
   firestoreError: null as Error | null,
   completeOnboarding: vi.fn(async () => undefined),
+  checkUsernameAvailability: vi.fn(async (): Promise<"available" | "taken"> => "available"),
 }));
 
 vi.mock("../../src/firebase/client", () => ({
@@ -46,6 +49,9 @@ vi.mock("firebase/firestore", () => ({
     if (reference.collection === "user_private") {
       return { exists: () => exists, data: () => ({ adultSelfDeclaration: true }) };
     }
+    if (reference.collection === "profiles") {
+      return { exists: () => exists, data: () => mocks.profileHasUsername ? ({ username: "existingmember" }) : ({ displayName: "Existing member" }) };
+    }
     return {
       exists: () => exists,
       data: () => ({ accepted: true, policyVersion: "terms-draft-1", policyHash: "7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa" }),
@@ -55,6 +61,8 @@ vi.mock("firebase/firestore", () => ({
 
 vi.mock("../../src/firebase/firestore", () => ({
   acceptanceDocumentId: (uid: string) => `${uid}_terms_terms-draft-1`,
+  checkUsernameAvailability: mocks.checkUsernameAvailability,
+  changeUsername: async () => { mocks.profileHasUsername = true; },
   completeOnboarding: mocks.completeOnboarding,
   getUserSettings: async () => null,
   subscribeConversations: (_uid: string, onValue: (items: never[]) => void) => { onValue([]); return () => undefined; },
@@ -67,6 +75,12 @@ vi.mock("../../src/firebase/firestore", () => ({
   sendMessage: async () => undefined,
   updateDisappearingDuration: async () => undefined,
   updateUserProfile: async () => undefined,
+  updateProfileAvatar: async () => undefined,
+}));
+
+vi.mock("../../src/firebase/account-deletion", () => ({
+  deleteCaduxAccount: vi.fn(async () => ({ deleted: true, processedConversationCount: 0 })),
+  getCaduxAccountDeletionStatus: vi.fn(async () => ({ pending: mocks.deletionPending, status: mocks.deletionPending ? "pendingRetry" : null })),
 }));
 
 import App from "../../src/App";
@@ -81,9 +95,16 @@ beforeEach(() => {
   mocks.currentUser = null;
   mocks.autoDispatch = true;
   mocks.onboarded = false;
+  mocks.profileHasUsername = true;
+  mocks.deletionPending = false;
+  mocks.firestoreError = null;
+  mocks.onboarded = false;
+  mocks.profileHasUsername = true;
   mocks.firestoreError = null;
   mocks.completeOnboarding.mockClear();
   mocks.completeOnboarding.mockImplementation(async () => { mocks.onboarded = true; });
+  mocks.checkUsernameAvailability.mockClear();
+  mocks.checkUsernameAvailability.mockImplementation(async () => "available");
 });
 
 describe("Cadux authentication and onboarding flow", () => {
@@ -92,12 +113,16 @@ describe("Cadux authentication and onboarding flow", () => {
     mocks.autoDispatch = false;
     const app = renderApp("/app/chat");
 
-    expect(await screen.findByText("Checking your Cadux account")).toBeInTheDocument();
+    expect(await screen.findByText("Opening Cadux messaging")).toBeInTheDocument();
+    expect(await screen.findByText("Checking your Cadux account", {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(mocks.authCallback).toBeTypeOf("function");
     mocks.authCallback?.(null);
     await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
     expect(await screen.findByRole("heading", { name: "Set up your account." })).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Display name"), "New Adult");
+    await user.type(screen.getByLabelText("Your username"), "newadult2050");
+    expect(await screen.findByText("Username available.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1990-01-01" } });
     const ageCheckbox = screen.getByLabelText("I confirm that I am at least 18 years old.");
     const termsCheckbox = screen.getByLabelText(/I have read and agree to the Cadux/);
@@ -115,7 +140,8 @@ describe("Cadux authentication and onboarding flow", () => {
     mocks.autoDispatch = true;
     renderApp("/app/chat");
     expect(await screen.findByRole("heading", { name: "Your messages live here." })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await user.click(screen.getByRole("button", { name: "Open account menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Welcome to Cadux." })).toBeInTheDocument();
   });
 
@@ -126,6 +152,8 @@ describe("Cadux authentication and onboarding flow", () => {
     await screen.findByRole("heading", { name: "Set up your account." });
 
     await user.type(screen.getByLabelText("Display name"), "Young User");
+    await user.type(screen.getByLabelText("Your username"), "younguser2012");
+    await screen.findByText("Username available.");
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2012-01-01" } });
     await user.click(screen.getByLabelText("I confirm that I am at least 18 years old."));
     await user.click(screen.getByLabelText(/I have read and agree to the Cadux/));
@@ -133,6 +161,20 @@ describe("Cadux authentication and onboarding flow", () => {
     expect(screen.getByText(/only available to people aged 18 and above/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue to Cadux" })).toBeDisabled();
     expect(mocks.completeOnboarding).not.toHaveBeenCalled();
+  });
+
+  it("shows username alternatives only after the chosen name is taken and lets the user confirm one", async () => {
+    const user = userEvent.setup();
+    mocks.checkUsernameAvailability.mockImplementationOnce(async () => "taken");
+    renderApp("/app/login");
+    await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
+    await screen.findByRole("heading", { name: "Set up your account." });
+    await user.type(screen.getByLabelText("Display name"), "New Adult");
+    await user.type(screen.getByLabelText("Your username"), "takenuser2050");
+    expect(await screen.findByText("Username already taken. Choose a suggestion or edit your username.")).toBeInTheDocument();
+    const suggestion = await screen.findByRole("button", { name: /^takenuser/ });
+    await user.click(suggestion);
+    expect(await screen.findByText("Username available.")).toBeInTheDocument();
   });
 
   it("shows a Firestore verification error instead of silently returning to login", async () => {
@@ -145,6 +187,19 @@ describe("Cadux authentication and onboarding flow", () => {
     expect(within(screen.getByRole("alert")).getByRole("button", { name: "Sign out" })).toBeEnabled();
   });
 
+  it("keeps a partially deleted account blocked and offers trusted deletion recovery", async () => {
+    mocks.currentUser = { uid: "pending-delete-user", displayName: "Member", email: "member@example.test" } as User;
+    mocks.onboarded = true;
+    mocks.deletionPending = true;
+    mocks.firestoreError = Object.assign(new Error("permission denied"), { code: "permission-denied" });
+    renderApp("/app/chat");
+
+    expect(await screen.findByRole("heading", { name: "Account deletion is in progress" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume account deletion" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    expect(screen.queryByRole("heading", { name: "Your messages live here." })).not.toBeInTheDocument();
+  });
+
   it("routes an already onboarded user directly to chat after auth restoration", async () => {
     mocks.currentUser = { uid: "existing-user", displayName: "Member", email: "member@example.test" } as User;
     mocks.onboarded = true;
@@ -153,5 +208,21 @@ describe("Cadux authentication and onboarding flow", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Your messages live here." })).toBeInTheDocument());
     expect(screen.queryByRole("heading", { name: "Welcome to Cadux." })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Set up your account." })).not.toBeInTheDocument();
+  });
+
+  it("requires an older account without a username to choose one without repeating consent", async () => {
+    const user = userEvent.setup();
+    mocks.currentUser = { uid: "legacy-user", displayName: "Existing member", email: "legacy@example.test" } as User;
+    mocks.onboarded = true;
+    mocks.profileHasUsername = false;
+    renderApp("/app/chat");
+
+    expect(await screen.findByRole("heading", { name: "Choose your username." })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Date of birth")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/I have read and agree to the Cadux/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Your username"), "legacyuser2050");
+    expect(await screen.findByText("Username available.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save username" }));
+    expect(await screen.findByRole("heading", { name: "Your messages live here." })).toBeInTheDocument();
   });
 });

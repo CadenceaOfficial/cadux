@@ -4,6 +4,7 @@ import { LEGAL_DOCUMENTS, SUPPORT_PAGES, type PolicySlug } from "../domain/polic
 import { ROUTES } from "../routes";
 import { Icon } from "../components/Icon";
 import { ThemeButton } from "../components/ThemeButton";
+import caduxLogo from "../../assets/cadux-logo.jpg";
 
 const marketingNav = [
   ["About", ROUTES.about],
@@ -17,12 +18,7 @@ const marketingNav = [
 function Brand({ footer = false }: { footer?: boolean }) {
   return (
     <Link className="brand" to="/" aria-label="Cadux home">
-      <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="9.5" fill="#cdef6f" />
-        <path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" strokeWidth="3.1" strokeLinecap="round" />
-        <circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" />
-      </svg>
-      <span className="brand-word">cadux</span>
+      <img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" />
       {footer && <span className="sr-only">home</span>}
     </Link>
   );

@@ -11,6 +11,7 @@
 _render/
 _site/
 dist/
+functions/lib/
 node_modules/
 .venv/
 *.log
