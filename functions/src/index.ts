@@ -1,0 +1,220 @@
+import { createHash } from "node:crypto";
+import { getAuth } from "firebase-admin/auth";
+import { FieldValue, getFirestore, type DocumentReference } from "firebase-admin/firestore";
+import { initializeApp } from "firebase-admin/app";
+import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { HttpsError, onCall } from "firebase-functions/v2/https";
+
+initializeApp();
+
+const REGION = "us-central1";
+const SYSTEM_NOTICE = "This account has been deleted.";
+const DELETED_SENDER_ID = "deleted-account";
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_@]{1,18}[a-z0-9]$/;
+
+function messageIdForDeletedAccount(uid: string): string {
+  return `account_deleted_${createHash("sha256").update(uid).digest("hex").slice(0, 32)}`;
+}
+
+export const getCaduxAccountDeletionStatus = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in to check the account deletion status.");
+  const job = await getFirestore().collection("account_deletion_jobs").doc(request.auth.uid).get();
+  const status = job.data()?.status;
+  return {
+    pending: job.exists && typeof status === "string" && status !== "completed",
+    status: job.exists && typeof status === "string" ? status : null,
+  };
+});
+
+async function removeConversationMembership(uid: string, jobRef: DocumentReference): Promise<number> {
+  const db = getFirestore();
+  const noticeId = messageIdForDeletedAccount(uid);
+  let total = 0;
+
+  // Removing the UID from each member array makes this loop resumable: after a
+  // crash, a retry only sees conversations that have not yet been processed.
+  while (true) {
+    const page = await db.collection("conversations").where("memberIds", "array-contains", uid).limit(50).get();
+    if (page.empty) break;
+    let processedInPage = 0;
+
+    for (const conversationSnapshot of page.docs) {
+      const conversationRef = conversationSnapshot.ref;
+      const noticeRef = conversationRef.collection("messages").doc(noticeId);
+      // Anonymize sender references before removing membership. If a later
+      // step fails, the still-membered conversation is found and retried.
+      while (true) {
+        const authoredMessages = await conversationRef.collection("messages").where("senderId", "==", uid).limit(400).get();
+        if (authoredMessages.empty) break;
+        const messageBatch = db.batch();
+        authoredMessages.docs.forEach((message) => messageBatch.update(message.ref, { senderId: DELETED_SENDER_ID }));
+        await messageBatch.commit();
+      }
+      const changed = await db.runTransaction(async (transaction) => {
+        const [freshConversation, existingNotice] = await Promise.all([
+          transaction.get(conversationRef),
+          transaction.get(noticeRef),
+        ]);
+        if (!freshConversation.exists) return false;
+        const conversation = freshConversation.data() ?? {};
+        const memberIds = Array.isArray(conversation.memberIds) ? conversation.memberIds as string[] : [];
+        if (!memberIds.includes(uid)) return false;
+
+        const remainingMembers = memberIds.filter((memberId) => memberId !== uid);
+        const previousDeletedCount = Number.isSafeInteger(conversation.deletedParticipantCount)
+          ? Number(conversation.deletedParticipantCount)
+          : 0;
+        const nextCreator = conversation.createdBy === uid
+          ? (remainingMembers[0] ?? DELETED_SENDER_ID)
+          : conversation.createdBy;
+        if (!existingNotice.exists) {
+          transaction.create(noticeRef, {
+            senderId: "system",
+            kind: "system",
+            text: SYSTEM_NOTICE,
+            createdAt: FieldValue.serverTimestamp(),
+            neverExpires: true,
+            expiresAt: null,
+          });
+        }
+        transaction.update(conversationRef, {
+          memberIds: remainingMembers,
+          deletedParticipantCount: previousDeletedCount + 1,
+          createdBy: nextCreator,
+          lastMessageText: SYSTEM_NOTICE,
+          lastMessageId: noticeId,
+          lastMessageSenderId: "system",
+          lastMessageAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+      if (changed) processedInPage += 1;
+    }
+
+    total += processedInPage;
+    await jobRef.update({
+      processedConversationCount: FieldValue.increment(processedInPage),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  return total;
+}
+
+async function deleteUserPolicyRecords(uid: string): Promise<void> {
+  const db = getFirestore();
+  while (true) {
+    const page = await db.collection("user_policy_acceptances").where("userId", "==", uid).limit(400).get();
+    if (page.empty) return;
+    const batch = db.batch();
+    page.docs.forEach((record) => batch.delete(record.ref));
+    await batch.commit();
+  }
+}
+
+async function anonymizeProfileAndRemovePrivateData(uid: string): Promise<void> {
+  const db = getFirestore();
+  const profileRef = db.collection("profiles").doc(uid);
+  const [profileSnapshot, privateSnapshot, settingsSnapshot] = await Promise.all([
+    profileRef.get(),
+    db.collection("user_private").doc(uid).get(),
+    db.collection("user_settings").doc(uid).get(),
+  ]);
+  const oldProfile = profileSnapshot.data() ?? {};
+  const username = typeof oldProfile.username === "string" ? oldProfile.username.toLowerCase() : "";
+  const batch = db.batch();
+
+  if (username && USERNAME_PATTERN.test(username)) {
+    const reservationRef = db.collection("usernames").doc(username);
+    const reservation = await reservationRef.get();
+    if (reservation.exists && reservation.data()?.uid === uid) batch.delete(reservationRef);
+  }
+  if (privateSnapshot.exists) batch.delete(privateSnapshot.ref);
+  if (settingsSnapshot.exists) batch.delete(settingsSnapshot.ref);
+
+  if (profileSnapshot.exists) batch.delete(profileRef);
+  await batch.commit();
+  await deleteUserPolicyRecords(uid);
+}
+
+async function finalizeDeletion(uid: string, jobRef: DocumentReference): Promise<void> {
+  try {
+    await getAuth().deleteUser(uid);
+  } catch (error) {
+    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "auth/user-not-found")) throw error;
+  }
+  await jobRef.set({
+    uid,
+    status: "completed",
+    completedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+}
+
+// A trusted trigger independently finishes the last step. If a callable
+// execution is interrupted after deleting Auth but before writing completion,
+// this retried trigger can complete the job without the deleted user's token.
+export const finalizeCaduxAccountDeletion = onDocumentWritten({
+  document: "account_deletion_jobs/{uid}",
+  retry: true,
+  region: REGION,
+}, async (event) => {
+  if (!event.data?.after.exists || event.data.after.data()?.status !== "readyToDeleteAuth") return;
+  const uid = event.params.uid;
+  await finalizeDeletion(uid, getFirestore().collection("account_deletion_jobs").doc(uid));
+});
+
+export const deleteCaduxAccount = onCall({
+  region: REGION,
+  timeoutSeconds: 540,
+  memory: "1GiB",
+}, async (request) => {
+  const authenticated = request.auth;
+  if (!authenticated) throw new HttpsError("unauthenticated", "Sign in to delete your Cadux account.");
+  const uid = authenticated.uid;
+  if (request.data?.confirm !== true) throw new HttpsError("invalid-argument", "Confirm the account deletion request.");
+
+  const now = Math.floor(Date.now() / 1000);
+  const authTime = Number(authenticated.token.auth_time);
+  if (!Number.isSafeInteger(authTime) || authTime <= 0 || authTime > now + 60 || now - authTime > 300) {
+    throw new HttpsError("failed-precondition", "Reauthenticate with Google, then retry account deletion.");
+  }
+
+  const db = getFirestore();
+  const profileRef = db.collection("profiles").doc(uid);
+  const jobRef = db.collection("account_deletion_jobs").doc(uid);
+  await db.runTransaction(async (transaction) => {
+    const [profileSnapshot, jobSnapshot] = await Promise.all([
+      transaction.get(profileRef),
+      transaction.get(jobRef),
+    ]);
+    if (!profileSnapshot.exists && !jobSnapshot.exists) throw new HttpsError("failed-precondition", "The Cadux profile was not found.");
+    const status = profileSnapshot.data()?.accountStatus;
+    if (profileSnapshot.exists && status !== "deleted") {
+      transaction.update(profileRef, { accountStatus: "pendingDeletion", updatedAt: FieldValue.serverTimestamp() });
+    }
+    if (!jobSnapshot.exists || jobSnapshot.data()?.status !== "completed") {
+      transaction.set(jobRef, {
+        uid,
+        status: "processing",
+        requestedAt: jobSnapshot.data()?.requestedAt ?? FieldValue.serverTimestamp(),
+        processedConversationCount: jobSnapshot.data()?.processedConversationCount ?? 0,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+  });
+
+  try {
+    const processedConversationCount = await removeConversationMembership(uid, jobRef);
+    await anonymizeProfileAndRemovePrivateData(uid);
+    await jobRef.set({ uid, status: "readyToDeleteAuth", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    await finalizeDeletion(uid, jobRef);
+    return { deleted: true, processedConversationCount };
+  } catch (error) {
+    await jobRef.set({ status: "pendingRetry", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (error instanceof HttpsError) throw error;
+    console.error("Cadux account deletion did not complete", { operation: "account-deletion", errorCode: typeof error === "object" && error !== null && "code" in error ? error.code : "unknown" });
+    throw new HttpsError("internal", "Account deletion could not be confirmed. Your account may be pending deletion; sign in again and retry.");
+  }
+});

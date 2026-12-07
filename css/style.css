@@ -314,6 +314,15 @@ img { max-width: 100%; }
   letter-spacing: -0.04em;
   line-height: 1;
 }
+.brand-logo-image {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  transition: transform 0.3s var(--ease);
+}
+.brand:hover .brand-logo-image { transform: rotate(-6deg) scale(1.03); }
+.footer-brand .brand-logo-image { width: 68px; height: 68px; }
 
 .primary-nav {
   display: flex;

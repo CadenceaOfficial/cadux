@@ -6,6 +6,9 @@ This document describes the current development branch. It is not an independent
 
 - Marketing routes are public; React route guards keep app views behind Google authentication and onboarding status checks.
 - Firestore Rules enforce owner access to private profile/onboarding records, current Terms acceptance, adult date self-declaration, conversation membership, immutable consent, valid message creation, and message deletion rules. Unmatched paths are denied.
+- Case-insensitive usernames use normalized reservation document IDs. Rules deny listing, updates, cross-user reservation changes, reserved prefixes, and reads by accounts with a deletion job. Username changes commit the profile update and reservation swap atomically.
+- Public profile documents contain only display name, username, avatar, and account status; they are exact-read only, not listable. Private email is never copied into a user search result.
+- The prepared trusted deletion workflow blocks a pending account through Rules, anonymizes historical sender UIDs before removing conversation membership, retains messages and a generic deletion notice for peers, then removes the user's profile/private/settings/policy records and username. A retried Firestore trigger independently completes Firebase Auth deletion.
 - The auth gate can read the current Terms document by the authenticated UID's deterministic document path before it exists; Rules deny reading another UID's acceptance and keep acceptance records append-only.
 - Firebase auth restoration and account verification errors are explicit states. Route guards wait for restoration, and onboarding will not route to chat unless the post-write account check is active.
 - User-provided IDs, document fields, group member lists, message lengths, expiry values, and profile fields are constrained by Rules and client validation.
@@ -21,15 +24,16 @@ This document describes the current development branch. It is not an independent
 - **High — current Terms are placeholders.** The onboarding flow can record acceptance of a draft placeholder. Replace the text, bump the version/hash, update the same hash in Rules, and review existing acceptance records before production use.
 - **Medium — age is self-declared.** The date is checked against the 18+ threshold by client and Rules, but this is not independent identity or age verification.
 - **Medium — abuse controls are incomplete.** No app-specific rate limits, bot challenge, or abuse monitoring is implemented. Firebase Auth/provider protections are not a substitute for application-wide rate limiting.
-- **Medium — retention and account deletion are not automated.** Expired messages are unreadable through Rules after their timestamp, but physical cleanup needs Firestore TTL configuration. Account deletion requires a trusted cleanup service and a retention policy.
+- **High — trusted account deletion is not deployed.** Functions source provides a callable, a retry trigger, and a pending-job recovery check, but the production app keeps deletion disabled until these are deployed and verified. The backend-only job retains the deleted Firebase UID in its path to support resume/blocking; its retention period needs review. Historical messages remain for peers with sender IDs replaced by a generic sentinel. Firebase backup retention is not covered by this workflow.
+- **Medium — retention is partly manual.** Expired messages are unreadable through Rules after their timestamp, but physical cleanup needs Firestore TTL configuration. No retention period for deletion-job metadata or backups is configured.
 - **Medium — backup and restore are not configured or tested.** Set up access-controlled backups and an isolated restore test before production data is stored.
 - **Medium — GitHub Pages response headers are not configurable here.** The app is published under `/cadux/`, but CSP/HSTS and other Firebase Hosting response headers in `firebase.json` only apply if a future deployment uses Firebase Hosting.
-- Cloud Storage is not enabled; uploads are not implemented. Cloud Functions and KMS are not configured.
+- Cloud Storage is not enabled; uploads are not implemented. Cloud Functions source is prepared locally but not deployed; KMS is not configured.
 - Firebase Rules authorize current client operations but do not provide server-side rate limiting, admin audit trails, message encryption, or trusted deletion processing.
 
 ## Testing boundaries
 
-Local Rules tests use synthetic data and a demo emulator project. Browser tests check the emulator Google sign-in/onboarding/refresh/logout flow, route guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, Pages-path routing, and public/chat responsive sizes. Production-origin Google OAuth, App Check enforcement, Cloud Functions, KMS, storage, backups, and a third-party security assessment remain unverified.
+Local Rules tests use synthetic data and a demo emulator project. Browser tests check emulator Google sign-in/onboarding/refresh/logout, username selection, legacy username setup, pending-deletion blocking, account popup navigation, route guards, theme persistence, configured response headers, Pages-path routing, and responsive layouts. A Functions emulator test uses two synthetic accounts to verify deletion recovery, Auth removal, sender anonymization, conversation preservation, membership removal, and system notices. Production-origin Google OAuth, deployed Firestore Rules, App Check enforcement, Functions deployment/retry delivery, KMS, storage, backups, and a third-party security assessment remain unverified.
 
 No production data, Firebase deployment, GitHub Pages setting, or external service was changed as part of the implementation work.
 

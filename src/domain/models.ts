@@ -5,6 +5,9 @@ export type ConversationKind = "direct" | "group";
 
 export interface UserProfile {
   displayName: string;
+  username?: string;
+  profileAvatar?: string;
+  accountStatus?: "active" | "pendingDeletion" | "deleted";
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -26,6 +29,7 @@ export interface Conversation {
   kind: ConversationKind;
   title: string;
   memberIds: string[];
+  deletedParticipantCount?: number;
   createdBy: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -40,6 +44,7 @@ export interface ChatMessage {
   id: string;
   senderId: string;
   text: string;
+  kind?: "user" | "system";
   createdAt: Timestamp;
   neverExpires: boolean;
   expiresAt: Timestamp | null;

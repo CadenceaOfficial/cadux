@@ -19,11 +19,13 @@ import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
 import type { ChatMessage, Conversation, UserProfile, UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
+import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
 
 export interface OnboardingInput {
   user: User;
   displayName: string;
+  username: string;
   dateOfBirth: Date;
   theme: ThemeName;
 }
@@ -32,7 +34,10 @@ export function acceptanceDocumentId(userId: string): string {
   return `${userId}_terms_${TERMS_POLICY_VERSION}`;
 }
 
-export async function completeOnboarding({ user, displayName, dateOfBirth, theme }: OnboardingInput): Promise<void> {
+export async function completeOnboarding({ user, displayName, username, dateOfBirth, theme }: OnboardingInput): Promise<void> {
+  const normalizedUsername = normalizeUsername(username);
+  const usernameError = usernameValidationError(username);
+  if (usernameError) throw new Error(usernameError);
   if (await sha256Text(TERMS_POLICY_CONTENT) !== TERMS_POLICY_HASH) {
     throw new Error("The current Terms placeholder hash does not match the shared policy registry.");
   }
@@ -66,8 +71,15 @@ export async function completeOnboarding({ user, displayName, dateOfBirth, theme
   });
   batch.set(doc(db, "profiles", uid), {
     displayName: displayName.trim(),
+    username: normalizedUsername,
+    profileAvatar: PROFILE_AVATARS[0],
+    accountStatus: "active",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, "usernames", normalizedUsername), {
+    uid,
+    createdAt: serverTimestamp(),
   });
   batch.set(doc(db, "user_settings", uid), {
     theme,
@@ -75,6 +87,44 @@ export async function completeOnboarding({ user, displayName, dateOfBirth, theme
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+}
+
+export async function checkUsernameAvailability(value: string): Promise<"available" | "taken"> {
+  const error = usernameValidationError(value);
+  if (error) throw new Error(error);
+  const snapshot = await getDoc(doc(requireFirestore(), "usernames", normalizeUsername(value)));
+  return snapshot.exists() ? "taken" : "available";
+}
+
+export async function changeUsername(userId: string, value: string): Promise<void> {
+  const nextUsername = normalizeUsername(value);
+  const validationError = usernameValidationError(value);
+  if (validationError) throw new Error(validationError);
+  const db = requireFirestore();
+  const profileRef = doc(db, "profiles", userId);
+  const nextUsernameRef = doc(db, "usernames", nextUsername);
+
+  await runTransaction(db, async (transaction) => {
+    const [profileSnapshot, nextUsernameSnapshot] = await Promise.all([
+      transaction.get(profileRef),
+      transaction.get(nextUsernameRef),
+    ]);
+    if (!profileSnapshot.exists()) throw new Error("Your Cadux profile could not be found.");
+    const profile = profileSnapshot.data() as UserProfile;
+    const previousUsername = profile.username ? normalizeUsername(profile.username) : "";
+    if (previousUsername === nextUsername) return;
+    if (nextUsernameSnapshot.exists()) throw new Error("That username is already taken.");
+
+    const previousUsernameRef = previousUsername ? doc(db, "usernames", previousUsername) : null;
+    const previousReservation = previousUsernameRef ? await transaction.get(previousUsernameRef) : null;
+    if (previousReservation?.exists() && previousReservation.data().uid !== userId) {
+      throw new Error("Your current username reservation is inconsistent. Contact Cadux support.");
+    }
+
+    transaction.set(nextUsernameRef, { uid: userId, createdAt: serverTimestamp() });
+    transaction.update(profileRef, { username: nextUsername, updatedAt: serverTimestamp() });
+    if (previousUsernameRef && previousReservation?.exists()) transaction.delete(previousUsernameRef);
+  });
 }
 
 export async function getUserProfile(userId: string): Promise<UserProfile | null> {
@@ -90,6 +140,14 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
 export async function updateUserProfile(userId: string, displayName: string): Promise<void> {
   await updateDoc(doc(requireFirestore(), "profiles", userId), {
     displayName: displayName.trim(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateProfileAvatar(userId: string, avatar: ProfileAvatar): Promise<void> {
+  if (!PROFILE_AVATARS.includes(avatar)) throw new Error("Choose an avatar from the available emoji.");
+  await updateDoc(doc(requireFirestore(), "profiles", userId), {
+    profileAvatar: avatar,
     updatedAt: serverTimestamp(),
   });
 }
@@ -111,14 +169,26 @@ export async function findProfileById(userId: string): Promise<UserProfile | nul
   return getUserProfile(safeUid);
 }
 
-export async function createDirectConversation(currentUserId: string, otherUserId: string): Promise<string> {
+export async function findProfileByUsername(value: string): Promise<UserProfile | null> {
+  const username = normalizeUsername(value).replace(/^@/, "");
+  if (usernameValidationError(username)) return null;
   const db = requireFirestore();
-  const peer = otherUserId.trim();
-  if (!peer || peer === currentUserId || peer.includes("/")) {
-    throw new Error("Enter another Cadux user's exact ID.");
-  }
+  const reservation = await getDoc(doc(db, "usernames", username));
+  if (!reservation.exists()) return null;
+  const uid = reservation.data().uid;
+  if (typeof uid !== "string" || !uid || uid.includes("/")) return null;
+  const profile = await getUserProfile(uid);
+  return profile?.accountStatus === "pendingDeletion" || profile?.accountStatus === "deleted" ? null : profile;
+}
+
+export async function createDirectConversation(currentUserId: string, otherUsername: string): Promise<string> {
+  const db = requireFirestore();
+  const username = normalizeUsername(otherUsername).replace(/^@/, "");
+  const reservation = usernameValidationError(username) ? null : await getDoc(doc(db, "usernames", username));
+  const peer = reservation?.exists() ? String(reservation.data().uid ?? "") : "";
+  if (!peer || peer === currentUserId || peer.includes("/")) throw new Error("Enter another Cadux user's exact username.");
   const profile = await findProfileById(peer);
-  if (!profile) throw new Error("That user was not found or is not eligible to use Cadux.");
+  if (!profile || profile.accountStatus === "pendingDeletion" || profile.accountStatus === "deleted") throw new Error("That user was not found or is not eligible to use Cadux.");
 
   const ids = [currentUserId, peer].sort();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ids.join(":")));
@@ -144,9 +214,18 @@ export async function createDirectConversation(currentUserId: string, otherUserI
   return conversationId;
 }
 
-export async function createGroupConversation(currentUserId: string, title: string, userIds: string[]): Promise<string> {
+export async function createGroupConversation(currentUserId: string, title: string, usernames: string[]): Promise<string> {
   const db = requireFirestore();
-  const members = Array.from(new Set([currentUserId, ...userIds.map((id) => id.trim()).filter(Boolean)]));
+  const resolvedMembers = await Promise.all(usernames.map(async (username) => {
+    const normalized = normalizeUsername(username).replace(/^@/, "");
+    if (usernameValidationError(normalized)) throw new Error(`“${username}” is not a valid Cadux username.`);
+    const reservation = await getDoc(doc(db, "usernames", normalized));
+    if (!reservation.exists()) throw new Error(`No Cadux account uses “${username}”.`);
+    const uid = reservation.data().uid;
+    if (typeof uid !== "string" || !uid || uid.includes("/")) throw new Error("A Cadux username reservation is invalid.");
+    return uid;
+  }));
+  const members = Array.from(new Set([currentUserId, ...resolvedMembers]));
   if (members.length < 2 || members.length > 7) throw new Error("A group needs 2 to 7 distinct members, including you.");
   if (members.some((id) => id.includes("/"))) throw new Error("One of the user IDs is invalid.");
   const otherUsers = members.filter((id) => id !== currentUserId);

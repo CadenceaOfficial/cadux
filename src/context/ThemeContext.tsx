@@ -4,6 +4,7 @@ import type { ThemeName } from "../domain/models";
 interface ThemeContextValue {
   theme: ThemeName;
   setTheme: (theme: ThemeName) => void;
+  resetToSystemTheme: () => void;
   toggleTheme: () => void;
 }
 
@@ -34,8 +35,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((next: ThemeName) => setThemeState(next), []);
+  const resetToSystemTheme = useCallback(() => {
+    try {
+      setThemeState(window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    } catch {
+      setThemeState("dark");
+    }
+  }, []);
   const toggleTheme = useCallback(() => setThemeState((current) => current === "dark" ? "light" : "dark"), []);
-  const value = useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, setTheme, toggleTheme]);
+  const value = useMemo(() => ({ theme, setTheme, resetToSystemTheme, toggleTheme }), [theme, setTheme, resetToSystemTheme, toggleTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

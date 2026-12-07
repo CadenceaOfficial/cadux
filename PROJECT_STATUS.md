@@ -1,36 +1,42 @@
 # Project status
 
 **Updated:** 2026-12-07
-**Branch:** `feature/cadux-auth-onboarding-fix`
-**Release state:** GitHub Pages deployment succeeded after explicit authorization; Firebase Hosting and Firestore Rules remain undeployed.
+**Working branch:** `feature/cadux-username-account-controls`
+**Release scope:** The public site and web application are built by the GitHub Pages workflow when merged to `main`. Firestore Rules and Cloud Functions remain source-only and require a separately reviewed Firebase deployment.
 
-## In this branch
+## Implemented in this update
 
-- Preserved the existing promotional homepage and added public product, shared legal, and support routes.
-- Added a separately routed messaging application at `/app` with Google sign-in UI, onboarding, Firestore-backed chat services, profile/settings screens, and light/dark themes.
-- Added Firestore rules and emulator tests for adult-date self-declaration, immutable Terms acceptance, profile ownership, conversation membership, preview consistency, message deletion, disappearing messages, and group membership.
-- Prepared Firebase Hosting rewrites and response headers for a future shared root-domain host.
-- Updated the GitHub Pages workflow to build and publish both experiences under `/cadux/`, including static route entry points and a fallback for dynamic app paths.
-- Configured Firebase web client values as repository Actions variables; they are build-time public client settings, not private credentials.
-- Fixed the post-Google sign-in loop: route guards now wait for Firebase auth restoration, and Firestore Rules allow an owner to check their deterministic current Terms record before it exists.
-- Made account verification failures visible and retryable. Onboarding now requires DOB, adult confirmation and the Terms checkbox, and only enters chat after Firestore confirms the current policy record and eligibility.
-- Added Auth Emulator browser coverage for new and returning users, refresh persistence, logout, and chat layout at the eight required viewport widths.
+- Added normalized, case-insensitive 3–20 character usernames with reserved-name protections, live availability states, selectable suggestions, atomic Firestore reservation, username-based direct/group chat creation, and safe transaction-based username changes.
+- Extended onboarding with username selection and added a username-only migration route for eligible accounts that predate usernames.
+- Persisted emoji profile avatars in Firestore and reused them in profile, account controls, conversations, headers, and message history.
+- Replaced the chat sidebar's UID label with the saved username, added a collapsible desktop conversation list, removed duplicate chat-list branding, and removed internal service-configuration statuses from Settings.
+- Moved profile/settings access into the account menu at mobile/tablet breakpoints; the permanent left rail is hidden at widths up to 1024px. Desktop navigation remains in the left rail.
+- Added account switching, Help, and sign-out to the avatar menu. Theme state resets between accounts and loads the signed-in user's Firestore preference.
+- Replaced the Cadux logo references with the user-supplied JPEG, preserving its ratio with contained image rendering.
+- Prepared trusted account deletion in `functions/`: blocks an account, anonymizes historical sender UIDs, preserves other participants' history and groups, removes the deleted user from active membership, deletes user data and the username reservation, and uses a retried trigger to complete Auth removal. Pending jobs can be reauthenticated and resumed.
+- Updated Firestore rules, tests, Firebase emulator configuration, and project documentation.
 
-## Required before a real deployment
+## Backend and deployment readiness
 
-- Complete an actual Google OAuth sign-in test on the deployed origin; the sign-in UI is enabled and the Pages host is listed in Firebase Auth's public authorized-domain configuration.
-- Local `.env.local` is still unconfigured; the registered web app's public client settings are configured as GitHub repository Actions variables for Pages builds.
-- Review and deploy Firestore rules/indexes; they are not deployed by this work.
-- Confirm the final host/domain and its authorized Google sign-in domain.
-- Configure App Check and enforcement, Firestore TTL, and backups.
-- Supply approved policy documents and replace the Terms placeholder while keeping version/hash records consistent.
-- Complete server-side AES-256-GCM and KMS work before making any application-level encryption claim. Current messages are readable by authorized Firebase service operations.
-- Enable and secure Cloud Storage before implementing file uploads; configure trusted deletion processing before offering account deletion.
+- The shared Firebase project is `cadux-22a5d`. Browser Firebase values are public client configuration; the local `.env.local` values are not configured in this checkout.
+- The updated `firestore.rules` are local and have not been deployed. Username, avatar, and deletion behavior in production require deploying and reviewing the rules.
+- The callable and Firestore deletion trigger are local source only. Production account deletion is disabled unless `VITE_ACCOUNT_DELETION_ENABLED=true` is set in a build targeting a verified Functions deployment. Do not enable it before deployment and verification.
+- Cloud Storage, KMS-based message encryption, and App Check enforcement are not configured. File uploads remain disabled. Message bodies remain readable by authorized Firestore access; no encryption claim is made.
+- The backend-only `account_deletion_jobs/{uid}` record retains the UID for retry and access blocking. Its retention period and backup behavior still need owner review.
+- Terms/legal text remains placeholder content. Replace text and policy hash/version together before accepting production consent.
 
-## Known boundaries
+## Verification
 
-- Age eligibility is an 18+ date-of-birth self-declaration checked by Firestore Rules; it is not independent age assurance.
-- Google sign-in and onboarding were exercised end to end against the local Firebase Auth and Firestore emulators. Production Google OAuth, project settings, authorized domain and production Firestore Rules remain unverified or undeployed.
-- Pages deployment succeeded. The live homepage CTA routes to `/cadux/app/login`, and a direct dynamic chat URL falls back to the protected login route.
-- The current build succeeds, with a bundler size warning for the 603 kB messaging chunk and React Router module directive warnings; see `TESTING.md`.
-- See `AUDIT_REPORT.md` for the initial baseline and `SECURITY.md` for current controls and remaining risks.
+`npm run test:all` passed five consecutive complete runs after the final implementation and test-helper adjustment. Every run passed TypeScript checking; 17 unit tests; 12 Firestore Rules emulator tests; two-account Functions deletion integration; one Auth Emulator browser journey; five Hosting browser tests; two GitHub Pages path tests; and both standard and `/cadux/` production builds. The browser journey checked all eight requested viewport sizes and exercised auth persistence, chat, account controls, and responsive navigation.
+
+The Auth Emulator account-chooser helper flaked once during an earlier batch. It now targets the visible “Add new account” control and retries only while the chooser remains visible. The focused auth E2E passed after the adjustment, then five fresh full-suite runs passed. Both root and Functions dependency audits report 0 vulnerabilities. The build emits non-failing warnings for the ~630 kB messaging bundle, React Router module directives, and the existing non-module marketing scripts.
+
+## Remaining owner actions
+
+1. Supply local Firebase web app values in ignored `.env.local` for local emulator/production testing.
+2. Review and deploy the updated Firestore Rules and indexes through the authorized Firebase project.
+3. Review the deletion and data-retention policy, deploy the callable and trigger, then enable the deletion feature only in builds targeting that deployed backend.
+4. Configure App Check and enforcement, Firestore TTL, and backups/restore.
+5. Replace placeholder Terms/legal documents and keep version/hash values consistent.
+6. Complete production-origin Google OAuth and authorized-domain checks.
+7. Do not enable Cloud Storage or KMS until separately configured and reviewed.

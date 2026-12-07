@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { beforeAll, beforeEach, afterAll, describe, it } from "vitest";
+import { beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
 import {
   Timestamp,
   collection,
@@ -35,6 +35,7 @@ beforeEach(async () => environment.clearFirestore());
 afterAll(async () => environment.cleanup());
 
 async function seedEligibleUser(uid: string): Promise<void> {
+  const username = uid.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 18) || "member";
   await environment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "user_private", uid), {
@@ -57,9 +58,13 @@ async function seedEligibleUser(uid: string): Promise<void> {
     });
     await setDoc(doc(db, "profiles", uid), {
       displayName: uid,
+      username,
+      profileAvatar: "🙂",
+      accountStatus: "active",
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
     });
+    await setDoc(doc(db, "usernames", username), { uid, createdAt: Timestamp.now() });
   });
 }
 
@@ -67,9 +72,10 @@ function eligibleDb(uid: string) {
   return environment.authenticatedContext(uid, { auth_time: authTime }).firestore();
 }
 
-async function submitOnboarding(uid: string, birthDate: string): Promise<void> {
+async function submitOnboarding(uid: string, birthDate: string, username = uid): Promise<void> {
   const db = eligibleDb(uid);
   const acceptanceId = `${uid}_terms_${policyVersion}`;
+  const normalizedUsername = username.toLowerCase().replace(/[^a-z0-9_@]/g, "");
   const batch = writeBatch(db);
   batch.set(doc(db, "user_private", uid), {
     userId: uid,
@@ -91,9 +97,13 @@ async function submitOnboarding(uid: string, birthDate: string): Promise<void> {
   });
   batch.set(doc(db, "profiles", uid), {
     displayName: uid,
+    username: normalizedUsername,
+    profileAvatar: "🙂",
+    accountStatus: "active",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  batch.set(doc(db, "usernames", normalizedUsername), { uid, createdAt: serverTimestamp() });
   batch.set(doc(db, "user_settings", uid), {
     theme: "dark",
     createdAt: serverTimestamp(),
@@ -128,6 +138,81 @@ describe("Firestore authorization rules", () => {
 
   it("allows an eligible one-time onboarding batch with immutable Terms acceptance", async () => {
     await assertSucceeds(submitOnboarding("new-adult", "1990-01-01"));
+  });
+
+  it("enforces normalized username uniqueness and keeps onboarding atomic", async () => {
+    await assertSucceeds(submitOnboarding("membera", "1990-01-01", "Kanha_2050"));
+    await assertFails(submitOnboarding("memberb", "1990-01-01", "kanha_2050"));
+    const db = eligibleDb("membera");
+    const reservation = await getDoc(doc(db, "usernames", "kanha_2050"));
+    expect(reservation.data()?.uid).toBe("membera");
+    await assertFails(setDoc(doc(db, "usernames", "support"), { uid: "membera", createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, "usernames", "Kanha_2050"), { uid: "membera", createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(db, "usernames", "kanha_2050"), { uid: "memberb" }));
+    await assertFails(deleteDoc(doc(db, "usernames", "kanha_2050")));
+    await assertFails(submitOnboarding("fake-official", "1990-01-01", "cadux_support"));
+    await assertFails(submitOnboarding("fake-deleted", "1990-01-01", "deleted_account2050"));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "usernames", "kanha_2050")));
+  });
+
+  it("requires a new reservation before an atomic username change", async () => {
+    await seedEligibleUser("member-a");
+    const db = eligibleDb("member-a");
+    const batch = writeBatch(db);
+    batch.set(doc(db, "usernames", "membernew"), { uid: "member-a", createdAt: serverTimestamp() });
+    batch.update(doc(db, "profiles", "member-a"), { username: "membernew", updatedAt: serverTimestamp() });
+    batch.delete(doc(db, "usernames", "membera"));
+    await assertSucceeds(batch.commit());
+    expect((await getDoc(doc(db, "usernames", "membera"))).exists()).toBe(false);
+    expect((await getDoc(doc(db, "usernames", "membernew"))).data()?.uid).toBe("member-a");
+  });
+
+  it("blocks profile status changes and avatars outside the supported emoji list", async () => {
+    await seedEligibleUser("member-a");
+    const db = eligibleDb("member-a");
+    await assertFails(updateDoc(doc(db, "profiles", "member-a"), { accountStatus: "deleted", updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(db, "profiles", "member-a"), { profileAvatar: "💣", updatedAt: serverTimestamp() }));
+  });
+
+  it("preserves historical messages for peers while denying the deleted account", async () => {
+    await Promise.all([seedEligibleUser("delete-a"), seedEligibleUser("remain-b")]);
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await deleteDoc(doc(db, "profiles", "delete-a"));
+      await deleteDoc(doc(db, "user_private", "delete-a"));
+      await deleteDoc(doc(db, "user_policy_acceptances", `delete-a_terms_${policyVersion}`));
+      await deleteDoc(doc(db, "usernames", "deletea"));
+      await setDoc(doc(db, "account_deletion_jobs", "delete-a"), { status: "completed" });
+      await setDoc(doc(db, "conversations", "preserved-chat"), {
+        ...directConversation(["remain-b"], "remain-b"),
+        deletedParticipantCount: 1,
+      });
+      await setDoc(doc(db, "conversations", "preserved-chat", "messages", "historical"), {
+        senderId: "deleted-account", kind: "user", text: "Historical message remains.",
+        createdAt: Timestamp.now(), neverExpires: true, expiresAt: null,
+      });
+      await setDoc(doc(db, "conversations", "preserved-chat", "messages", "deletion-notice"), {
+        senderId: "system", kind: "system", text: "This account has been deleted.",
+        createdAt: Timestamp.now(), neverExpires: true, expiresAt: null,
+      });
+    });
+
+    const peer = eligibleDb("remain-b");
+    const [conversation, history, notice, formerProfile] = await Promise.all([
+      getDoc(doc(peer, "conversations", "preserved-chat")),
+      getDoc(doc(peer, "conversations", "preserved-chat", "messages", "historical")),
+      getDoc(doc(peer, "conversations", "preserved-chat", "messages", "deletion-notice")),
+      getDoc(doc(peer, "profiles", "delete-a")),
+    ]);
+    expect(conversation.data()?.memberIds).toEqual(["remain-b"]);
+    expect(conversation.data()?.deletedParticipantCount).toBe(1);
+    expect(history.data()?.text).toBe("Historical message remains.");
+    expect(history.data()?.senderId).toBe("deleted-account");
+    expect(notice.data()?.text).toBe("This account has been deleted.");
+    expect(formerProfile.exists()).toBe(false);
+    await assertFails(getDoc(doc(eligibleDb("delete-a"), "conversations", "preserved-chat")));
+    await assertFails(getDoc(doc(eligibleDb("delete-a"), "user_private", "delete-a")));
+    await assertFails(setDoc(doc(peer, "account_deletion_jobs", "remain-b"), { status: "completed" }));
   });
 
   it("rejects a self-declared under-18 date in the trusted rules", async () => {

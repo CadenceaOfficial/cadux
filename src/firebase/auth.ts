@@ -1,6 +1,7 @@
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
   type Unsubscribe,
@@ -18,6 +19,11 @@ export async function signInWithGoogle(): Promise<User> {
 
 export async function signOutCadux(): Promise<void> {
   await signOut(requireAuth());
+}
+
+export async function reauthenticateWithGoogle(user: User): Promise<void> {
+  const result = await reauthenticateWithPopup(user, googleProvider);
+  if (result.user.uid !== user.uid) throw new Error("Reauthentication must use the Google account currently signed in to Cadux.");
 }
 
 export function observeAuth(

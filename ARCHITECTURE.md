@@ -8,7 +8,7 @@ The static `index.html` preserves the established promotional homepage. `site-ro
 | --- | --- | --- |
 | Promotional homepage | `/` | Public static HTML |
 | Public product pages | `/about`, `/features`, `/security`, `/faq`, `/contact`, `/download` | Public |
-| Messaging app | `/app`, `/app/login`, `/app/onboarding`, `/app/chat`, `/app/settings`, `/app/profile` | Google account; onboarding and current Terms acceptance; Firestore Rules verify sensitive reads/writes |
+| Messaging app | `/app`, `/app/login`, `/app/onboarding`, `/app/chat`, `/app/settings`, `/app/profile` | Google account; age self-declaration, Terms acceptance, and username; Firestore Rules verify sensitive reads/writes |
 | Shared legal documents | `/terms`, `/privacy-policy`, `/security`, `/age-restriction`, `/acceptable-use`, `/community-guidelines`, `/grievance-redressal`, `/account-deletion`, `/data-retention`, `/legal-requests`, `/cookie-policy` | Public placeholder pages |
 | Support | `/support`, `/support/help`, `/support/report-a-problem`, `/support/safety` | Public placeholder pages |
 
@@ -18,9 +18,9 @@ The static `index.html` preserves the established promotional homepage. `site-ro
 
 `src/firebase/client.ts` is the single Firebase initialization module. It uses `VITE_*` web app configuration and can connect to Auth/Firestore emulators. No admin SDK or private credential is bundled. `src/firebase/auth.ts` handles Google popup sign-in. `src/firebase/firestore.ts` contains reusable client operations and typed data boundaries.
 
-`AuthContext` treats Firebase's first `onAuthStateChanged` callback as the session restoration boundary. `/app` routes show a loading state until that callback and the UID-scoped Firestore account check finish. The account state is derived from the owner's private adult self-declaration and the current immutable Terms acceptance. A failed Firestore check remains an actionable error state; the UI does not silently return the signed-in user to login or claim onboarding succeeded before a read-back confirms eligibility.
+`AuthContext` treats Firebase's first `onAuthStateChanged` callback as the session restoration boundary. `/app` routes show a loading state until that callback and the UID-scoped Firestore account check finish. Account states distinguish onboarding, legacy username setup, active use, and a pending deletion. The account check reads the owner's private adult self-declaration and current Terms acceptance; eligible accounts also need a profile with a username. A failed Firestore check remains actionable. If a trusted deletion job exists, the client offers an explicit reauthentication and resume flow rather than allowing the blocked account into chat or onboarding.
 
-Firestore Rules are the authorization boundary, not React route guards. The rules deny unmatched collections, require current adult self-declaration and Terms acceptance for sensitive operations, enforce conversation membership, restrict policy audit writes, and prevent message edits. Client-provided IDs are checked against the signed-in identity in Rules.
+Firestore Rules are the authorization boundary, not React route guards. The rules deny unmatched collections, require current adult self-declaration and Terms acceptance for sensitive operations, block users with a deletion job, enforce conversation membership, restrict policy audit writes, reserve usernames atomically, and prevent message edits. Client-provided IDs are checked against the signed-in identity in Rules. The username lookup document contains only a UID and timestamp; users cannot list the lookup collection or read email addresses.
 
 The initial onboarding read of the current Terms acceptance is allowed only for the signed-in UID's deterministic current-policy document path, including while that document is absent. This lets new users distinguish “not accepted yet” from a permission failure without granting list access or access to another user's audit record. Rules remain a local artifact until manually deployed.
 
@@ -28,17 +28,19 @@ The initial onboarding read of the current Terms acceptance is allowed only for 
 
 - `user_private/{uid}` — date of birth and adult self-declaration; readable only by its owner, immutable after onboarding.
 - `user_policy_acceptances/{acceptanceId}` — immutable policy version/hash and consent metadata.
-- `profiles/{uid}` — display name visible to eligible users by exact ID; no listing.
+- `profiles/{uid}` — the authoritative username, display name, emoji avatar, and account status; exact reads by eligible users only, no listing.
+- `usernames/{normalizedUsername}` — case-insensitive unique reservation; created with initial onboarding and changed in a transaction with the profile.
 - `user_settings/{uid}` — light/dark theme.
-- `conversations/{conversationId}` — direct/group metadata, member IDs, disappearing-message duration, and a rule-validated preview.
-- `conversations/{conversationId}/messages/{messageId}` — sender, plaintext body, server timestamp, and optional expiry timestamp.
+- `conversations/{conversationId}` — direct/group metadata, active member IDs, a deleted-participant count, disappearing-message duration, and a rule-validated preview.
+- `conversations/{conversationId}/messages/{messageId}` — sender, plaintext body, server timestamp, and optional expiry timestamp. Trusted deletion replaces a deleted sender ID with the fixed `deleted-account` sentinel and writes one system notice per deletion/conversation.
+- `account_deletion_jobs/{uid}` — backend-only resumable deletion state; Rules deny client reads and writes. This minimal operational record still includes the UID in its document path and needs a retention policy review.
 
 Direct conversation IDs are deterministic from the two user IDs. Groups currently support up to seven members because Rules verify an onboarding profile for each initial member within Firestore's per-operation document-access limits. Membership changes are not available to clients.
 
-The web client and a future native client can use the same Firebase project and collection contracts. A trusted API/Cloud Functions layer is still required for server-side AES-GCM/KMS encryption, service-mediated deletion, rate limits, and other server-only operations.
+The web client and a future native client can use the same Firebase project and collection contracts. `functions/` contains a callable deletion workflow plus a retried Firestore trigger for the final Auth deletion step. It blocks the account, anonymizes historical message sender references before removing membership, preserves peer-visible history, deletes user profile/private/settings/policy data and the username reservation, then deletes Firebase Auth. The Functions source is not deployed; the production UI remains disabled until deployment and verification. A trusted service is still required for server-side AES-GCM/KMS encryption, rate limits, and other server-only operations.
 
 ## Theme and hosting
 
-The public site and app share the existing color, typography, icon, and theme tokens. Theme starts from a saved browser preference or system preference; authenticated app preferences also load/save through `user_settings`.
+The public site and app share the existing color, typography, icon, and theme tokens. Theme starts from a saved browser preference or system preference; authenticated app preferences load/save through `user_settings`. On account changes, the app resets to the system theme while the next account's saved preference loads, avoiding reuse of the previous account's app preference.
 
 `firebase.json` contains root-path rewrites, CSP and security headers for a future Firebase Hosting target, plus local emulator ports. The GitHub Pages workflow builds the app at `/cadux/`, publishes route-directory entry points, and uses a 404 fallback script for dynamic `/app/*` paths. Firebase Hosting has not been deployed; the Pages workflow deploys from `main` only.

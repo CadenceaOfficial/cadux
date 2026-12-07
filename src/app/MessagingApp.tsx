@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { getUserSettings } from "../firebase/firestore";
@@ -7,6 +7,8 @@ import { ROUTES } from "../routes";
 import { ChatPage, LoginPage, OnboardingPage, ProfilePage, SettingsPage } from "./pages";
 import { AppFrame } from "./AppFrame";
 import { Spinner } from "../components/Spinner";
+import { reauthenticateWithGoogle } from "../firebase/auth";
+import { deleteCaduxAccount } from "../firebase/account-deletion";
 
 function AccountCheckError() {
   const { accountError, refreshAccount, signOut, user } = useAuth();
@@ -47,6 +49,32 @@ function AccountCheckError() {
   );
 }
 
+function AccountDeletionRecovery() {
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function resumeDeletion() {
+    if (!user || busy || !window.confirm("A deletion request for this account is already in progress. Reauthenticate to resume and finish it?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await reauthenticateWithGoogle(user);
+      await deleteCaduxAccount();
+      try { localStorage.removeItem("cadux-theme"); } catch { /* The backend deletion has completed. */ }
+      await signOut();
+      navigate(ROUTES.login, { replace: true, state: { accountDeleted: true } });
+    } catch {
+      setError("Cadux could not confirm that deletion finished. Your account remains blocked; try resuming again or sign out.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <AppFrame><section className="app-notice app-notice--error" role="alert"><h1>Account deletion is in progress</h1><p>Your account is blocked while the trusted service completes the deletion. Reauthenticate to resume the same safe, retryable process.</p>{error && <p>{error}</p>}<div className="account-error-actions"><button className="btn btn--danger" type="button" onClick={() => void resumeDeletion()} disabled={busy}>{busy ? "Resuming deletion…" : "Resume account deletion"}</button><button className="btn btn--ghost" type="button" onClick={() => void signOut()}>Sign out</button></div></section></AppFrame>;
+}
+
 function AuthenticatedRoute({ children }: { children: ReactNode }) {
   const { user, accountStatus, firebaseAvailable } = useAuth();
   const location = useLocation();
@@ -54,7 +82,8 @@ function AuthenticatedRoute({ children }: { children: ReactNode }) {
   if (!firebaseAvailable || !user || accountStatus === "signed-out") {
     return <Navigate to={ROUTES.login} replace state={{ from: location.pathname }} />;
   }
-  if (accountStatus === "needs-onboarding") return <Navigate to={ROUTES.onboarding} replace state={{ from: location.pathname }} />;
+  if (accountStatus === "deletion-pending") return <AccountDeletionRecovery />;
+  if (accountStatus === "needs-onboarding" || accountStatus === "needs-username") return <Navigate to={ROUTES.onboarding} replace state={{ from: location.pathname }} />;
   if (accountStatus === "error") return <AccountCheckError />;
   return <AppFrame>{children}</AppFrame>;
 }
@@ -63,9 +92,10 @@ function OnboardingRoute() {
   const { user, accountStatus, firebaseAvailable, accountError, refreshAccount, signOut } = useAuth();
   if (accountStatus === "loading") return <Spinner label="Checking your Cadux account" />;
   if (!firebaseAvailable || !user || accountStatus === "signed-out") return <Navigate to={ROUTES.login} replace />;
+  if (accountStatus === "deletion-pending") return <Navigate to={ROUTES.chat} replace />;
   if (accountStatus === "active") return <Navigate to={ROUTES.chat} replace />;
   if (accountStatus === "error") return <main className="app-public"><section className="app-notice app-notice--error" role="alert"><p>{accountError}</p><button className="btn btn--ghost" type="button" onClick={() => void refreshAccount()}>Retry account check</button><button className="btn btn--ghost" type="button" onClick={() => void signOut()}>Sign out</button></section></main>;
-  return <OnboardingPage />;
+  return <OnboardingPage usernameOnly={accountStatus === "needs-username"} />;
 }
 
 function RootRedirect() {
@@ -73,21 +103,23 @@ function RootRedirect() {
   if (accountStatus === "loading") return <Spinner label="Checking your Cadux account" />;
   if (!firebaseAvailable || !user || accountStatus === "signed-out") return <Navigate to={ROUTES.login} replace />;
   if (accountStatus === "error") return <AccountCheckError />;
-  return <Navigate to={accountStatus === "active" ? ROUTES.chat : ROUTES.onboarding} replace />;
+  return <Navigate to={accountStatus === "active" || accountStatus === "deletion-pending" ? ROUTES.chat : ROUTES.onboarding} replace />;
 }
 
 function ThemePreferenceSync() {
   const { user, accountStatus } = useAuth();
-  const { setTheme } = useTheme();
+  const { setTheme, resetToSystemTheme } = useTheme();
 
   useEffect(() => {
     let cancelled = false;
-    if (!user || accountStatus !== "active") return () => { cancelled = true; };
+    if (!user) return () => { cancelled = true; };
+    resetToSystemTheme();
+    if (accountStatus !== "active") return () => { cancelled = true; };
     void getUserSettings(user.uid).then((settings) => {
       if (!cancelled && settings?.theme) setTheme(settings.theme);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [user, accountStatus, setTheme]);
+  }, [user?.uid, accountStatus, setTheme, resetToSystemTheme]);
 
   return null;
 }

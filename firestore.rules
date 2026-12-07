@@ -23,6 +23,48 @@ service cloud.firestore {
       return /databases/$(database)/documents/user_private/$(userId);
     }
 
+    function profilePath(userId) {
+      return /databases/$(database)/documents/profiles/$(userId);
+    }
+
+    function accountDeletionJobPath(userId) {
+      return /databases/$(database)/documents/account_deletion_jobs/$(userId);
+    }
+
+    function usernamePath(username) {
+      return /databases/$(database)/documents/usernames/$(username);
+    }
+
+    function isReservedUsername(username) {
+      return username in [
+        'admin', 'administrator', 'cadux', 'deletedaccount', 'deleted_account',
+        'cadencea', 'help', 'moderator', 'official', 'security', 'staff', 'support', 'system'
+      ] || username.matches('^(admin|administrator|cadencea|cadux|deletedaccount|deleted_account|moderator|official|security|staff|support|system)([a-z0-9_@].*)?$');
+    }
+
+    function validUsername(username) {
+      return username is string
+        && username.size() >= 3
+        && username.size() <= 20
+        && username.matches('^[a-z0-9][a-z0-9_@]{1,18}[a-z0-9]$')
+        && !isReservedUsername(username);
+    }
+
+    function accountMayUseCadux(userId) {
+      let path = profilePath(userId);
+      return !exists(accountDeletionJobPath(userId))
+        && (!exists(path)
+        || !('accountStatus' in get(path).data.keys())
+        || get(path).data.accountStatus == 'active');
+    }
+
+    function avatarIsAllowed(avatar) {
+      return avatar in [
+        '🙂', '😀', '😎', '🥳', '😊', '🤓', '🤗', '😺', '🐼', '🦊', '🐸', '🐙',
+        '🦋', '🌻', '🌙', '⭐', '🍀', '🌈', '🎨', '🎧', '📚', '☕', '🍓', '⚽'
+      ];
+    }
+
     function hasCurrentTermsAcceptance(userId) {
       return exists(termsAcceptancePath(userId))
         && get(termsAcceptancePath(userId)).data.accepted == true
@@ -33,10 +75,17 @@ service cloud.firestore {
     function isEligible(userId) {
       return signedIn()
         && request.auth.uid == userId
+        && accountMayUseCadux(userId)
         && exists(privateUserPath(userId))
         && get(privateUserPath(userId)).data.adultSelfDeclaration == true
         && isAdultBirthDate(get(privateUserPath(userId)).data.dateOfBirth)
         && hasCurrentTermsAcceptance(userId);
+    }
+
+    function usernameReservationAfterMatches(userId, username) {
+      return validUsername(username)
+        && existsAfter(usernamePath(username))
+        && getAfter(usernamePath(username)).data.uid == userId;
     }
 
     function isConversationMember(conversationId) {
@@ -45,9 +94,14 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds.hasAny([request.auth.uid]);
     }
 
+    function profileCanJoinConversation(userId) {
+      let path = profilePath(userId);
+      return exists(path)
+        && (!('accountStatus' in get(path).data.keys()) || get(path).data.accountStatus == 'active');
+    }
+
     function hasGroupMemberProfile(memberIds, memberIndex) {
-      return memberIds.size() <= memberIndex
-        || exists(/databases/$(database)/documents/profiles/$(memberIds[memberIndex]));
+      return memberIds.size() <= memberIndex || profileCanJoinConversation(memberIds[memberIndex]);
     }
 
     function groupMemberProfilesExist(memberIds) {
@@ -136,7 +190,7 @@ service cloud.firestore {
     }
 
     match /user_private/{userId} {
-      allow get: if signedIn() && request.auth.uid == userId;
+      allow get: if signedIn() && request.auth.uid == userId && accountMayUseCadux(userId);
       allow list: if false;
       allow create: if signedIn()
         && request.auth.uid == userId
@@ -150,7 +204,8 @@ service cloud.firestore {
       // Authorize by UID and document path instead of resource.data so a new
       // account receives an empty snapshot rather than permission-denied.
       allow get: if signedIn()
-        && acceptanceId == request.auth.uid + '_terms_terms-draft-1';
+        && acceptanceId == request.auth.uid + '_terms_terms-draft-1'
+        && accountMayUseCadux(request.auth.uid);
       allow list: if false;
       allow create: if signedIn()
         && currentAcceptanceIsValid(request.auth.uid, request.resource.data, acceptanceId)
@@ -166,19 +221,50 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid == userId
         && eligibleAfter(userId)
-        && request.resource.data.keys().hasOnly(['displayName', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['displayName', 'username', 'profileAvatar', 'accountStatus', 'createdAt', 'updatedAt'])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 1
         && request.resource.data.displayName.size() <= 80
+        && validUsername(request.resource.data.username)
+        && usernameReservationAfterMatches(userId, request.resource.data.username)
+        && avatarIsAllowed(request.resource.data.profileAvatar)
+        && request.resource.data.accountStatus == 'active'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isEligible(userId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'username', 'profileAvatar', 'updatedAt'])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 1
         && request.resource.data.displayName.size() <= 80
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['username'])
+          || usernameReservationAfterMatches(userId, request.resource.data.username))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['profileAvatar'])
+          || avatarIsAllowed(request.resource.data.profileAvatar))
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
+    }
+
+    match /usernames/{username} {
+      // A single document lookup supports username availability/search. It
+      // contains only the Firebase UID and reservation time, never email.
+      allow get: if signedIn() && accountMayUseCadux(request.auth.uid);
+      allow list: if false;
+      allow create: if signedIn()
+        && validUsername(username)
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && existsAfter(profilePath(request.auth.uid))
+        && getAfter(profilePath(request.auth.uid)).data.username == username
+        && (isEligible(request.auth.uid) || eligibleAfter(request.auth.uid));
+      allow update: if false;
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && existsAfter(profilePath(request.auth.uid))
+        && getAfter(profilePath(request.auth.uid)).data.username is string
+        && getAfter(profilePath(request.auth.uid)).data.username != username
+        && existsAfter(usernamePath(getAfter(profilePath(request.auth.uid)).data.username))
+        && getAfter(usernamePath(getAfter(profilePath(request.auth.uid)).data.username)).data.uid == request.auth.uid;
     }
 
     match /user_settings/{userId} {
@@ -225,8 +311,8 @@ service cloud.firestore {
         && ((request.resource.data.kind == 'direct'
               && request.resource.data.memberIds.size() == 2
               && request.resource.data.title == ''
-              && exists(/databases/$(database)/documents/profiles/$(request.resource.data.memberIds[0]))
-              && exists(/databases/$(database)/documents/profiles/$(request.resource.data.memberIds[1])))
+              && profileCanJoinConversation(request.resource.data.memberIds[0])
+              && profileCanJoinConversation(request.resource.data.memberIds[1]))
           || (request.resource.data.kind == 'group'
               && request.resource.data.title is string
               && request.resource.data.title.size() >= 1
