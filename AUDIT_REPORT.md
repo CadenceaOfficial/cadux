@@ -220,3 +220,10 @@ This task was implemented on `feature/cadux-username-account-controls`. The work
 - Username exact lookups have no application-level rate limiter; Firestore denies collection listing, but abuse/rate limiting remains a project risk.
 - Google production OAuth, Firebase production Rules, App Check, TTL cleanup, backup/restore, and live message/account deletion remain unverified.
 - Five emulator-based full-suite passes do not verify production deployment behavior. The new Functions and Firestore Rules remain local and account deletion remains disabled in production until the backend is deployed and reviewed.
+
+### Authorized release result
+
+- Commit `797bfa3` was pushed to `feature/cadux-username-account-controls` and merged into `main` as `31aa926` after the user explicitly authorized commit, push, merge, and deployment.
+- GitHub Pages workflow run [`47827256864`](https://github.com/CadenceaOfficial/cadux/actions/runs/47827256864) completed successfully for `31aa926`.
+- A live browser smoke check confirmed the homepage Open Web App CTA reaches `/cadux/app/login`, direct nested app navigation falls back to the login route, Google sign-in is visible, and no browser runtime errors occurred.
+- Only the static website/web app was published. Firestore Rules and Cloud Functions were not deployed; production username writes and account deletion remain unavailable until those backend changes are separately reviewed and deployed.

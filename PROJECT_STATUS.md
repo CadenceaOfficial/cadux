@@ -1,8 +1,15 @@
 # Project status
 
 **Updated:** 2026-12-07
-**Working branch:** `feature/cadux-username-account-controls`
+**Working branch:** `main`
+**Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`
 **Release scope:** The public site and web application are built by the GitHub Pages workflow when merged to `main`. Firestore Rules and Cloud Functions remain source-only and require a separately reviewed Firebase deployment.
+
+## Release result
+
+- GitHub Pages workflow run [`47827256864`](https://github.com/CadenceaOfficial/cadux/actions/runs/47827256864) completed successfully for merge commit `31aa926`.
+- Live smoke check passed: the promotional Open Web App link reached `/cadux/app/login`; a directly opened deep app URL fell back to the login route; the Google sign-in control rendered; and the browser reported no runtime errors.
+- The release contains the web client only. The updated Firestore Rules and account-deletion Functions were not deployed.
 
 ## Implemented in this update
 
