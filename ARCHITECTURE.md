@@ -18,7 +18,11 @@ The static `index.html` preserves the established promotional homepage. `site-ro
 
 `src/firebase/client.ts` is the single Firebase initialization module. It uses `VITE_*` web app configuration and can connect to Auth/Firestore emulators. No admin SDK or private credential is bundled. `src/firebase/auth.ts` handles Google popup sign-in. `src/firebase/firestore.ts` contains reusable client operations and typed data boundaries.
 
+`AuthContext` treats Firebase's first `onAuthStateChanged` callback as the session restoration boundary. `/app` routes show a loading state until that callback and the UID-scoped Firestore account check finish. The account state is derived from the owner's private adult self-declaration and the current immutable Terms acceptance. A failed Firestore check remains an actionable error state; the UI does not silently return the signed-in user to login or claim onboarding succeeded before a read-back confirms eligibility.
+
 Firestore Rules are the authorization boundary, not React route guards. The rules deny unmatched collections, require current adult self-declaration and Terms acceptance for sensitive operations, enforce conversation membership, restrict policy audit writes, and prevent message edits. Client-provided IDs are checked against the signed-in identity in Rules.
+
+The initial onboarding read of the current Terms acceptance is allowed only for the signed-in UID's deterministic current-policy document path, including while that document is absent. This lets new users distinguish “not accepted yet” from a permission failure without granting list access or access to another user's audit record. Rules remain a local artifact until manually deployed.
 
 ## Data model
 

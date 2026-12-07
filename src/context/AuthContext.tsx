@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import { acceptanceDocumentId } from "../firebase/firestore";
 import { observeAuth, signInWithGoogle, signOutCadux } from "../firebase/auth";
@@ -16,7 +16,7 @@ interface AuthContextValue {
   configurationError: string | null;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
-  refreshAccount: () => Promise<void>;
+  refreshAccount: () => Promise<AccountStatus>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -25,8 +25,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accountStatus, setAccountStatus] = useState<AccountStatus>(firebaseReady ? "loading" : "signed-out");
   const [accountError, setAccountError] = useState("");
+  const currentUid = useRef<string | null>(null);
+  const accountRequest = useRef(0);
 
-  const loadAccount = useCallback(async (current: User): Promise<void> => {
+  const loadAccount = useCallback(async (current: User): Promise<AccountStatus> => {
+    const requestId = ++accountRequest.current;
     setAccountStatus("loading");
     setAccountError("");
     try {
@@ -40,22 +43,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         && acceptance.data().policyVersion === TERMS_POLICY_VERSION
         && acceptance.data().policyHash === TERMS_POLICY_HASH;
       const eligible = privateUser.exists() && privateUser.data().adultSelfDeclaration === true;
-      setAccountStatus(accepted && eligible ? "active" : "needs-onboarding");
-    } catch {
-      setAccountStatus("error");
-      setAccountError("Cadux could not verify your onboarding with Firestore. Please retry before continuing.");
+      const nextStatus: AccountStatus = accepted && eligible ? "active" : "needs-onboarding";
+      if (requestId === accountRequest.current && currentUid.current === current.uid) {
+        setAccountStatus(nextStatus);
+        return nextStatus;
+      }
+      return currentUid.current ? "loading" : "signed-out";
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+      const message = code.includes("permission-denied")
+        ? "Cadux could not verify your account because Firestore denied the onboarding check. The current Firestore rules may need to be reviewed and deployed."
+        : "Cadux could not verify your onboarding with Firestore. Check your connection and retry before continuing.";
+      if (requestId === accountRequest.current && currentUid.current === current.uid) {
+        setAccountStatus("error");
+        setAccountError(message);
+      }
+      return "error";
     }
   }, []);
 
   useEffect(() => {
     if (!firebaseReady) return;
     return observeAuth((nextUser) => {
+      currentUid.current = nextUser?.uid ?? null;
+      accountRequest.current += 1;
       setUser(nextUser);
       if (nextUser) void loadAccount(nextUser);
       else {
         setAccountStatus("signed-out");
         setAccountError("");
       }
+    }, () => {
+      currentUid.current = null;
+      accountRequest.current += 1;
+      setAccountStatus("error");
+      setAccountError("Cadux could not restore your Firebase sign-in session. Reload the page or sign in again.");
     });
   }, [loadAccount]);
 
@@ -67,8 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await signOutCadux();
   }, []);
 
-  const refreshAccount = useCallback(async () => {
-    if (user) await loadAccount(user);
+  const refreshAccount = useCallback(async (): Promise<AccountStatus> => {
+    if (user) return loadAccount(user);
+    return "signed-out";
   }, [loadAccount, user]);
 
   const value = useMemo(() => ({

@@ -146,7 +146,11 @@ service cloud.firestore {
     }
 
     match /user_policy_acceptances/{acceptanceId} {
-      allow get: if signedIn() && resource.data.userId == request.auth.uid;
+      // The auth gate reads this deterministic path before the record exists.
+      // Authorize by UID and document path instead of resource.data so a new
+      // account receives an empty snapshot rather than permission-denied.
+      allow get: if signedIn()
+        && acceptanceId == request.auth.uid + '_terms_terms-draft-1';
       allow list: if false;
       allow create: if signedIn()
         && currentAcceptanceIsValid(request.auth.uid, request.resource.data, acceptanceId)

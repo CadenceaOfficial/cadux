@@ -119,6 +119,13 @@ function directConversation(memberIds: string[], createdBy: string) {
 }
 
 describe("Firestore authorization rules", () => {
+  it("allows an authenticated user to check their current Terms record before onboarding", async () => {
+    const db = eligibleDb("new-user");
+    await assertSucceeds(getDoc(doc(db, "user_private", "new-user")));
+    await assertSucceeds(getDoc(doc(db, "user_policy_acceptances", `new-user_terms_${policyVersion}`)));
+    await assertFails(getDoc(doc(db, "user_policy_acceptances", `someone-else_terms_${policyVersion}`)));
+  });
+
   it("allows an eligible one-time onboarding batch with immutable Terms acceptance", async () => {
     await assertSucceeds(submitOnboarding("new-adult", "1990-01-01"));
   });

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
-import { signInWithGoogle } from "../firebase/auth";
 import { firebaseConfigError, appCheckStatus, emulatorRequested } from "../firebase/client";
 import {
   completeOnboarding,
@@ -49,7 +48,7 @@ function safeReturnPath(value: unknown): string | null {
 }
 
 export function LoginPage() {
-  const { user, accountStatus, firebaseAvailable } = useAuth();
+  const { user, accountStatus, accountError, firebaseAvailable, signIn, signOut, refreshAccount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const returnPath = safeReturnPath((location.state as { from?: unknown } | null)?.from);
@@ -62,15 +61,26 @@ export function LoginPage() {
     else if (accountStatus === "needs-onboarding") navigate(ROUTES.onboarding, { replace: true, state: { from: returnPath } });
   }, [user, accountStatus, navigate, returnPath]);
 
+  if (accountStatus === "loading") return <Spinner label="Restoring your Cadux sign-in" />;
+
   async function handleSignIn() {
     setBusy(true);
     setError("");
     try {
-      await signInWithGoogle();
+      await signIn();
     } catch (caught) {
       setError(errorText(caught, "Google sign-in could not be completed. Please try again."));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function retryAccountCheck() {
+    setError("");
+    try {
+      await refreshAccount();
+    } catch {
+      setError("The account check could not be retried. Reload Cadux or sign in again.");
     }
   }
 
@@ -86,6 +96,7 @@ export function LoginPage() {
           <GoogleMark /><span>{busy ? "Opening Google sign-in…" : "Continue with Google"}</span>
         </button>
         {error && <p className="form-error" role="alert">{error}</p>}
+        {accountStatus === "error" && <div className="setup-notice setup-notice--warning" role="alert"><strong>Account verification needs attention.</strong><span>{accountError}</span><div className="account-error-actions"><button className="btn btn--ghost" type="button" onClick={() => void retryAccountCheck()} disabled={!user}>Retry account check</button>{user && <button className="btn btn--ghost" type="button" onClick={() => void signOut()}>Sign out</button>}</div></div>}
         {!firebaseAvailable && <div className="setup-notice" role="status"><strong>Firebase setup is incomplete.</strong><span>Add the registered web app values listed in <code>.env.example</code> to your local `.env.local` file. Missing values: {firebaseConfigError?.replace("Missing Firebase web configuration: ", "") ?? "project configuration"}.</span></div>}
         <p className="auth-legal-note">By continuing, you can review the shared <Link to="/terms">Terms and Conditions</Link> and <Link to="/privacy-policy">Privacy Policy</Link>. The current legal text is a placeholder.</p>
         {returnPath && <p className="auth-return-note">After onboarding, Cadux will open the protected page you requested.</p>}
@@ -121,7 +132,13 @@ export function OnboardingPage() {
     setBusy(true);
     try {
       await completeOnboarding({ user, displayName, dateOfBirth: parsed, theme });
-      await refreshAccount();
+      const verifiedStatus = await refreshAccount();
+      if (verifiedStatus !== "active") {
+        setError(verifiedStatus === "error"
+          ? "Onboarding was saved, but Cadux could not verify the records with Firestore. Review the rules and retry."
+          : "Cadux has not confirmed all onboarding requirements yet. Review the information and retry.");
+        return;
+      }
       navigate(returnPath ?? ROUTES.chat, { replace: true });
     } catch (caught) {
       setError(errorText(caught, "Cadux could not complete onboarding. Check your connection and try again."));
@@ -148,8 +165,8 @@ export function OnboardingPage() {
             {dateOfBirth && (!dateIsValid || !ageIsAdult) ? "Cadux is only available to people aged 18 and above. You cannot continue with this date." : dateOfBirth && ageIsAdult ? `You meet the 18+ date threshold. (Based on the date you entered.)` : "Enter your date of birth to check the 18+ requirement."}
           </div>
 
-          <label className="consent-check"><input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} /><span>I confirm that I am at least 18 years old.</span></label>
-          <label className="consent-check"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have read and accept the <Link to="/terms" target="_blank" rel="noopener">Terms and Conditions</Link>.</span></label>
+          <label className="consent-check"><input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} required /><span>I confirm that I am at least 18 years old.</span></label>
+          <label className="consent-check"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} required /><span>I have read and agree to the Cadux <Link to="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</Link>.</span></label>
 
           <div className="setup-notice setup-notice--warning"><strong>Terms placeholder</strong><span>The Terms page is placeholder content supplied for development. Replace it with approved text and update its version and hash before public launch.</span><span>Current version: {TERMS_POLICY_VERSION} · SHA-256: {TERMS_POLICY_HASH.slice(0, 12)}…</span></div>
           {error && <p className="form-error" role="alert">{error}</p>}

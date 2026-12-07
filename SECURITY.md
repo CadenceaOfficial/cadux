@@ -6,6 +6,8 @@ This document describes the current development branch. It is not an independent
 
 - Marketing routes are public; React route guards keep app views behind Google authentication and onboarding status checks.
 - Firestore Rules enforce owner access to private profile/onboarding records, current Terms acceptance, adult date self-declaration, conversation membership, immutable consent, valid message creation, and message deletion rules. Unmatched paths are denied.
+- The auth gate can read the current Terms document by the authenticated UID's deterministic document path before it exists; Rules deny reading another UID's acceptance and keep acceptance records append-only.
+- Firebase auth restoration and account verification errors are explicit states. Route guards wait for restoration, and onboarding will not route to chat unless the post-write account check is active.
 - User-provided IDs, document fields, group member lists, message lengths, expiry values, and profile fields are constrained by Rules and client validation.
 - Firestore previews are tied to a message created in the same write. Disappearing messages use a generic preview, and deleting the latest message clears its text preview.
 - No service-account credentials or private keys are used by browser code. Firebase web app settings are expected through public `VITE_*` client configuration.
@@ -15,7 +17,7 @@ This document describes the current development branch. It is not an independent
 ## Known limitations and risks
 
 - **High — app-level message encryption is not implemented.** Message bodies are readable Firestore fields. This build does not use end-to-end encryption or claim AES-256-GCM/KMS protection. Authorized Firebase services and project administrators can access stored message text. Complete server-side encryption and key management before relying on application-level encryption requirements.
-- **High — production integration is partly unverified.** The registered Firebase web configuration is supplied to the Pages build from repository Actions variables, but Firestore Rules/indexes are not deployed, actual Google OAuth has not been completed, and App Check is not enforced.
+- **High — production integration is partly unverified.** The registered Firebase web configuration is supplied to the Pages build from repository Actions variables, but Firestore Rules/indexes are not deployed, production-origin Google OAuth has not been completed, and App Check is not enforced. Local emulator OAuth and Firestore onboarding have been exercised.
 - **High — current Terms are placeholders.** The onboarding flow can record acceptance of a draft placeholder. Replace the text, bump the version/hash, update the same hash in Rules, and review existing acceptance records before production use.
 - **Medium — age is self-declared.** The date is checked against the 18+ threshold by client and Rules, but this is not independent identity or age verification.
 - **Medium — abuse controls are incomplete.** No app-specific rate limits, bot challenge, or abuse monitoring is implemented. Firebase Auth/provider protections are not a substitute for application-wide rate limiting.
@@ -27,7 +29,7 @@ This document describes the current development branch. It is not an independent
 
 ## Testing boundaries
 
-Local Rules tests use synthetic data and a demo emulator project. Browser tests check routes, guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, Pages-path routing, and representative responsive sizes. A live browser check verified the homepage CTA reaches the published login route and the Google button is enabled; it did not complete OAuth. App Check enforcement, Cloud Functions, KMS, storage, backups, and a third-party security assessment remain unverified.
+Local Rules tests use synthetic data and a demo emulator project. Browser tests check the emulator Google sign-in/onboarding/refresh/logout flow, route guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, Pages-path routing, and public/chat responsive sizes. Production-origin Google OAuth, App Check enforcement, Cloud Functions, KMS, storage, backups, and a third-party security assessment remain unverified.
 
 No production data, Firebase deployment, GitHub Pages setting, or external service was changed as part of the implementation work.
 
