@@ -20,7 +20,10 @@ export async function signOutCadux(): Promise<void> {
   await signOut(requireAuth());
 }
 
-export function observeAuth(callback: (user: User | null) => void): Unsubscribe {
+export function observeAuth(
+  callback: (user: User | null) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
   if (!auth) return () => undefined;
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(auth, callback, onError);
 }
