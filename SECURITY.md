@@ -20,7 +20,7 @@ This document describes the current development branch. It is not an independent
 ## Known limitations and risks
 
 - **High — app-level message encryption is not implemented.** Message bodies are readable Firestore fields. This build does not use end-to-end encryption or claim AES-256-GCM/KMS protection. Authorized Firebase services and project administrators can access stored message text. Complete server-side encryption and key management before relying on application-level encryption requirements.
-- **High — production integration is partly unverified.** The registered Firebase web configuration is supplied to the Pages build from repository Actions variables, but Firestore Rules/indexes are not deployed, production-origin Google OAuth has not been completed, and App Check is not enforced. Local emulator OAuth and Firestore onboarding have been exercised.
+- **High — production integration is partly unverified.** Firestore Rules are deployed to `cadux-22a5d`, and the active Rules API release was verified to contain the username lookup grant. The app has not been exercised with an authenticated production test account; production-origin Google OAuth and App Check enforcement remain unverified. Firestore indexes should be checked if production reports a missing-index error.
 - **High — current Terms are placeholders.** The onboarding flow can record acceptance of a draft placeholder. Replace the text, bump the version/hash, update the same hash in Rules, and review existing acceptance records before production use.
 - **Medium — age is self-declared.** The date is checked against the 18+ threshold by client and Rules, but this is not independent identity or age verification.
 - **Medium — abuse controls are incomplete.** No app-specific rate limits, bot challenge, or abuse monitoring is implemented. Firebase Auth/provider protections are not a substitute for application-wide rate limiting.
@@ -33,9 +33,9 @@ This document describes the current development branch. It is not an independent
 
 ## Testing boundaries
 
-Local Rules tests use synthetic data and a demo emulator project. Browser tests check emulator Google sign-in/onboarding/refresh/logout, username selection, legacy username setup, pending-deletion blocking, account popup navigation, route guards, theme persistence, configured response headers, Pages-path routing, and responsive layouts. A Functions emulator test uses two synthetic accounts to verify deletion recovery, Auth removal, sender anonymization, conversation preservation, membership removal, and system notices. Production-origin Google OAuth, deployed Firestore Rules, App Check enforcement, Functions deployment/retry delivery, KMS, storage, backups, and a third-party security assessment remain unverified.
+Local Rules tests use synthetic data and a demo emulator project. Browser tests check emulator Google sign-in/onboarding/refresh/logout, username selection, legacy username setup, pending-deletion blocking, account popup navigation, route guards, theme persistence, configured response headers, Pages-path routing, and responsive layouts. A Functions emulator test uses two synthetic accounts to verify deletion recovery, Auth removal, sender anonymization, conversation preservation, membership removal, and system notices. Production-origin Google OAuth, an authenticated production username lookup, App Check enforcement, Functions deployment/retry delivery, KMS, storage, backups, and a third-party security assessment remain unverified.
 
-No production data, Firebase deployment, GitHub Pages setting, or external service was changed as part of the implementation work.
+No production user data was changed. The authorized follow-up deployed Firestore Rules only; no Functions, Cloud Storage, KMS, or App Check configuration was deployed. GitHub Pages settings were not changed.
 
 ## Reporting a vulnerability
 

@@ -2,14 +2,16 @@
 
 **Updated:** 2026-12-07
 **Working branch:** `main`
-**Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`
-**Release scope:** The public site and web application are built by the GitHub Pages workflow when merged to `main`. Firestore Rules and Cloud Functions remain source-only and require a separately reviewed Firebase deployment.
+**Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
+**Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
 
 ## Release result
 
 - GitHub Pages workflow run [`47827256864`](https://github.com/CadenceaOfficial/cadux/actions/runs/47827256864) completed successfully for merge commit `31aa926`.
 - Live smoke check passed: the promotional Open Web App link reached `/cadux/app/login`; a directly opened deep app URL fell back to the login route; the Google sign-in control rendered; and the browser reported no runtime errors.
-- The release contains the web client only. The updated Firestore Rules and account-deletion Functions were not deployed.
+- The initial Pages release contained the web client only; Firestore Rules and account-deletion Functions were not deployed at that point.
+- Follow-up fix: Firebase Firestore Rules were deployed to `cadux-22a5d`; the active ruleset now contains an exact username `get` permission for signed-in, non-deleted accounts. Username collection listing remains denied.
+- Pages workflow run [`47832814133`](https://github.com/CadenceaOfficial/cadux/actions/runs/47832814133) completed successfully for merge commit `5d2d7d0`.
 
 ## Implemented in this update
 
@@ -26,7 +28,7 @@
 ## Backend and deployment readiness
 
 - The shared Firebase project is `cadux-22a5d`. Browser Firebase values are public client configuration; the local `.env.local` values are not configured in this checkout.
-- The updated `firestore.rules` are local and have not been deployed. Username, avatar, and deletion behavior in production require deploying and reviewing the rules.
+- `firestore.rules` was deployed to `cadux-22a5d` in the username availability fix. The active production rulesets were checked through the Firebase Rules API; an authenticated production account was not used to run a live username check.
 - The callable and Firestore deletion trigger are local source only. Production account deletion is disabled unless `VITE_ACCOUNT_DELETION_ENABLED=true` is set in a build targeting a verified Functions deployment. Do not enable it before deployment and verification.
 - Cloud Storage, KMS-based message encryption, and App Check enforcement are not configured. File uploads remain disabled. Message bodies remain readable by authorized Firestore access; no encryption claim is made.
 - The backend-only `account_deletion_jobs/{uid}` record retains the UID for retry and access blocking. Its retention period and backup behavior still need owner review.
@@ -34,14 +36,14 @@
 
 ## Verification
 
-`npm run test:all` passed five consecutive complete runs after the final implementation and test-helper adjustment. Every run passed TypeScript checking; 17 unit tests; 12 Firestore Rules emulator tests; two-account Functions deletion integration; one Auth Emulator browser journey; five Hosting browser tests; two GitHub Pages path tests; and both standard and `/cadux/` production builds. The browser journey checked all eight requested viewport sizes and exercised auth persistence, chat, account controls, and responsive navigation.
+After the username availability fix, `npm run test:all` passed five consecutive complete runs. Every run passed TypeScript checking; 17 unit tests; 13 Firestore Rules emulator tests; two-account Functions deletion integration; one Auth Emulator browser journey; five Hosting browser tests; two GitHub Pages path tests; and both standard and `/cadux/` production builds. The added Rules test checks that a signed-in pre-onboarding account can read exact available/taken username documents while collection listing remains denied.
 
 The Auth Emulator account-chooser helper flaked once during an earlier batch. It now targets the visible “Add new account” control and retries only while the chooser remains visible. The focused auth E2E passed after the adjustment, then five fresh full-suite runs passed. Both root and Functions dependency audits report 0 vulnerabilities. The build emits non-failing warnings for the ~630 kB messaging bundle, React Router module directives, and the existing non-module marketing scripts.
 
 ## Remaining owner actions
 
 1. Supply local Firebase web app values in ignored `.env.local` for local emulator/production testing.
-2. Review and deploy the updated Firestore Rules and indexes through the authorized Firebase project.
+2. Verify authenticated username onboarding against a real test account. Review and deploy any required Firestore indexes if production queries report missing-index errors; this fix deployed Rules only.
 3. Review the deletion and data-retention policy, deploy the callable and trigger, then enable the deletion feature only in builds targeting that deployed backend.
 4. Configure App Check and enforcement, Firestore TTL, and backups/restore.
 5. Replace placeholder Terms/legal documents and keep version/hash values consistent.

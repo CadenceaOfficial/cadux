@@ -29,7 +29,17 @@ npm audit --audit-level=moderate
 
 ## Verification record
 
-## Final username/account-controls verification (2026-12-07)
+### Username availability production fix (2026-12-07)
+
+- Root cause: the active `cadux-22a5d` Firestore Rules release did not contain a `/usernames/{username}` match. The browser's exact `getDoc` request was denied by default, and the onboarding UI displayed its generic connection message.
+- Added a Firestore Rules emulator regression test for a signed-in user with no profile yet: checking both an available and a taken username succeeds, while listing `/usernames` is denied.
+- `npm run test:rules && npm run typecheck`: passed (13 Firestore Rules tests; TypeScript clean).
+- `npm run test:all`: passed in five consecutive runs after the test change. Each run passed typecheck; 17 unit tests; 13 Firestore Rules tests; the two-account deletion emulator test; one Auth Emulator browser journey; 5 Hosting tests; 2 Pages-path tests; and both production builds.
+- `firebase deploy --only firestore:rules --project cadux-22a5d`: succeeded. The active Firestore Rules API release was read back and verified to contain the exact username lookup rule.
+- The deployed client still denies username collection listing and no email field is returned. No Firebase Functions or other Firebase services were deployed. A production Google account was not used for a live username query; the exact operation was verified with the Rules Emulator.
+- Pages workflow run [`47832814133`](https://github.com/CadenceaOfficial/cadux/actions/runs/47832814133) completed successfully after the rules-test merge.
+
+### Final username/account-controls verification (2026-12-07)
 
 - `npm run test:all`: passed in five consecutive complete runs after the final implementation and test-helper adjustment.
 - Each run passed TypeScript type checking, 5 unit test files / 17 tests, Firestore Rules emulator / 12 tests, the two-account Functions deletion emulator integration, Auth Emulator / 1 browser journey, Hosting emulator / 5 browser tests, and GitHub Pages path / 2 browser tests.
@@ -38,10 +48,10 @@ npm audit --audit-level=moderate
 - The Auth Emulator chooser setup initially flaked in one of the first five-run attempts. The helper now targets the visible “Add new account” button and retries only while the chooser remains visible. A focused `npm run test:e2e:auth` passed after that adjustment, followed by the five successful complete runs above.
 - `npm audit --audit-level=moderate`: 0 vulnerabilities. `npm --prefix functions audit --audit-level=moderate`: 0 vulnerabilities.
 - `npm --prefix functions run build`: passed as part of each account-deletion integration run.
-- Emulator tests use synthetic accounts and `demo-cadux-22a5d`; no production Firebase project was contacted.
+- Emulator tests use synthetic accounts and `demo-cadux-22a5d`; they do not contact production Firebase.
 - `git diff --check`: passed after documentation updates.
 
-## Prior verified run (2026-12-07)
+### Prior verified run (2026-12-07)
 
 - `npm run test:all`: passed (typecheck; 4 unit test files / 10 tests; Firestore Rules emulator / 8 tests; Auth Emulator / 1 browser test; Hosting emulator / 5 browser tests; Pages path / 2 browser tests).
 - Production build: passed. Rolldown reports the lazily loaded messaging bundle at about 603 kB minified, and reports module-directive warnings in React Router. Static marketing scripts are intentionally retained as non-module files.
@@ -52,6 +62,6 @@ npm audit --audit-level=moderate
 
 ## Not covered by local tests
 
-- Production Google OAuth, Firebase project settings, production Firestore Rules, App Check enforcement, Cloud Storage, Cloud Functions, KMS, backup/restore, and production domain behavior require owner-provided configuration or explicit service setup.
-- No destructive, load, or production testing was performed.
+- Production Google OAuth, authenticated production username queries, Firebase project settings beyond deployed Rules, App Check enforcement, Cloud Storage, Cloud Functions, KMS, backup/restore, and production domain behavior remain unverified or require setup.
+- No destructive, load, or production-user data testing was performed. The Firestore Rules deployment is recorded above.
 - Emulator test data is synthetic and uses `demo-cadux-22a5d`.

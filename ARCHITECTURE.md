@@ -22,7 +22,7 @@ The static `index.html` preserves the established promotional homepage. `site-ro
 
 Firestore Rules are the authorization boundary, not React route guards. The rules deny unmatched collections, require current adult self-declaration and Terms acceptance for sensitive operations, block users with a deletion job, enforce conversation membership, restrict policy audit writes, reserve usernames atomically, and prevent message edits. Client-provided IDs are checked against the signed-in identity in Rules. The username lookup document contains only a UID and timestamp; users cannot list the lookup collection or read email addresses.
 
-The initial onboarding read of the current Terms acceptance is allowed only for the signed-in UID's deterministic current-policy document path, including while that document is absent. This lets new users distinguish “not accepted yet” from a permission failure without granting list access or access to another user's audit record. Rules remain a local artifact until manually deployed.
+The initial onboarding read of the current Terms acceptance is allowed only for the signed-in UID's deterministic current-policy document path, including while that document is absent. The same principle applies to username availability: signed-in accounts may read one exact `usernames/{normalizedUsername}` document during onboarding, but may not list the collection. This allows the app to distinguish an available username from a permission failure without exposing a directory. The current Firestore Rules are deployed to `cadux-22a5d`.
 
 ## Data model
 

@@ -214,16 +214,25 @@ This task was implemented on `feature/cadux-username-account-controls`. The work
 
 #### Remaining risks
 
-- Updated Firestore Rules are not deployed, so production username reservation/profile behavior is not active until the owner reviews and deploys them.
+- At the initial Pages release, updated Firestore Rules were not deployed. The follow-up username fix below subsequently deployed them; production deletion still requires Functions deployment.
 - Functions and App Check are not configured/deployed. Production account deletion remains disabled. No Cloud Storage or KMS integration exists.
 - Account deletion job metadata retains a UID, and backups are outside the function's deletion scope. Owner review of retention periods is required.
 - Username exact lookups have no application-level rate limiter; Firestore denies collection listing, but abuse/rate limiting remains a project risk.
-- Google production OAuth, Firebase production Rules, App Check, TTL cleanup, backup/restore, and live message/account deletion remain unverified.
-- Five emulator-based full-suite passes do not verify production deployment behavior. The new Functions and Firestore Rules remain local and account deletion remains disabled in production until the backend is deployed and reviewed.
+- Google production OAuth, App Check, TTL cleanup, backup/restore, and live message/account deletion remain unverified. An authenticated production username query was not performed.
+- Five emulator-based full-suite passes do not verify production behavior. The Firestore Rules are now separately deployed and active; Functions remain local and account deletion remains disabled in production until those functions are deployed and reviewed.
 
 ### Authorized release result
 
 - Commit `797bfa3` was pushed to `feature/cadux-username-account-controls` and merged into `main` as `31aa926` after the user explicitly authorized commit, push, merge, and deployment.
 - GitHub Pages workflow run [`47827256864`](https://github.com/CadenceaOfficial/cadux/actions/runs/47827256864) completed successfully for `31aa926`.
 - A live browser smoke check confirmed the homepage Open Web App CTA reaches `/cadux/app/login`, direct nested app navigation falls back to the login route, Google sign-in is visible, and no browser runtime errors occurred.
-- Only the static website/web app was published. Firestore Rules and Cloud Functions were not deployed; production username writes and account deletion remain unavailable until those backend changes are separately reviewed and deployed.
+- At the initial website release, only the static website/web app was published. The follow-up below deployed Rules; Cloud Functions were not deployed.
+
+### Follow-up — username availability connection failure
+
+- **Root cause:** the active Firestore Rules release in `cadux-22a5d` did not contain a `/usernames/{username}` match. The web client's exact `getDoc` call was therefore denied by default and shown as a generic connection error. The checked-in Rules already had a narrowly scoped exact-read rule; it had not reached the production Rules release.
+- Added a regression test that verifies a signed-in pre-onboarding user can check both available and taken username documents and cannot list the `usernames` collection.
+- `npm run test:rules && npm run typecheck` passed with 13 Rules tests. The complete `npm run test:all` passed five consecutive runs: each included 17 unit tests, 13 Rules tests, two-account deletion emulator integration, one Auth browser journey, 5 Hosting browser tests, 2 Pages route tests, and both builds.
+- `firebase deploy --only firestore:rules --project cadux-22a5d` completed successfully. A read-only Firebase Rules API check confirmed the active release now includes the exact `get` rule. No Functions, Storage, KMS, or App Check settings were deployed, and no production user data was changed.
+- GitHub Pages workflow run [`47832814133`](https://github.com/CadenceaOfficial/cadux/actions/runs/47832814133) succeeded for merge commit `5d2d7d0`.
+- An authenticated production Google account was not used for a live username lookup; the exact operation was verified in the Firestore Rules emulator and the active production Rules content was checked after release.
