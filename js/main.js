@@ -278,7 +278,7 @@
     },
     mira: {
       title: "Mira Chen",
-      subtitle: "online now · encrypted",
+      subtitle: "sample conversation",
       avatar: "M",
       tone: "av--rose",
       day: "Today",

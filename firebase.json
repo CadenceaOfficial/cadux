@@ -1,0 +1,55 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "emulators": {
+    "auth": { "port": 9099 },
+    "firestore": { "port": 8080 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  },
+  "hosting": {
+    "public": "dist",
+    "cleanUrls": true,
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "Content-Security-Policy", "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.googleusercontent.com; font-src 'self'; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseappcheck.googleapis.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com https://www.recaptcha.net" },
+          { "key": "Strict-Transport-Security", "value": "max-age=15552000" },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "X-Frame-Options", "value": "DENY" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+          { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+          { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }
+        ]
+      }
+    ],
+    "rewrites": [
+      { "source": "/app", "destination": "/site-router.html" },
+      { "source": "/app/**", "destination": "/site-router.html" },
+      { "source": "/about", "destination": "/site-router.html" },
+      { "source": "/features", "destination": "/site-router.html" },
+      { "source": "/security", "destination": "/site-router.html" },
+      { "source": "/faq", "destination": "/site-router.html" },
+      { "source": "/contact", "destination": "/site-router.html" },
+      { "source": "/download", "destination": "/site-router.html" },
+      { "source": "/terms", "destination": "/site-router.html" },
+      { "source": "/privacy-policy", "destination": "/site-router.html" },
+      { "source": "/age-restriction", "destination": "/site-router.html" },
+      { "source": "/acceptable-use", "destination": "/site-router.html" },
+      { "source": "/community-guidelines", "destination": "/site-router.html" },
+      { "source": "/grievance-redressal", "destination": "/site-router.html" },
+      { "source": "/account-deletion", "destination": "/site-router.html" },
+      { "source": "/data-retention", "destination": "/site-router.html" },
+      { "source": "/legal-requests", "destination": "/site-router.html" },
+      { "source": "/cookie-policy", "destination": "/site-router.html" },
+      { "source": "/support", "destination": "/site-router.html" },
+      { "source": "/support/help", "destination": "/site-router.html" },
+      { "source": "/support/report-a-problem", "destination": "/site-router.html" },
+      { "source": "/support/safety", "destination": "/site-router.html" }
+    ]
+  }
+}

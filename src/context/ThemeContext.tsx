@@ -1,0 +1,47 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ThemeName } from "../domain/models";
+
+interface ThemeContextValue {
+  theme: ThemeName;
+  setTheme: (theme: ThemeName) => void;
+  toggleTheme: () => void;
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+function initialTheme(): ThemeName {
+  try {
+    const saved = localStorage.getItem("cadux-theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Continue with the browser preference when storage is unavailable.
+  }
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setThemeState] = useState<ThemeName>(initialTheme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    metaTheme?.setAttribute("content", theme === "dark" ? "#0a0a0b" : "#f6f5f1");
+    try {
+      localStorage.setItem("cadux-theme", theme);
+    } catch {
+      // The theme still applies for this visit if storage is unavailable.
+    }
+  }, [theme]);
+
+  const setTheme = useCallback((next: ThemeName) => setThemeState(next), []);
+  const toggleTheme = useCallback(() => setThemeState((current) => current === "dark" ? "light" : "dark"), []);
+  const value = useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, setTheme, toggleTheme]);
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme(): ThemeContextValue {
+  const value = useContext(ThemeContext);
+  if (!value) throw new Error("useTheme must be used inside ThemeProvider.");
+  return value;
+}

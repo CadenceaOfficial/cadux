@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <base href="%BASE_URL%" />
   <title>Cadux — Messaging that minds its own business</title>
-  <meta name="description" content="Cadux is a private, open-source messenger for the conversations that matter. End-to-end encrypted, beautifully fast, and yours to inspect. Free on Android and the web." />
+  <meta name="description" content="Cadux is a messaging project in development, with a public website and a web application taking shape in the open." />
   <meta name="author" content="Shourya Sinha" />
   <meta name="application-name" content="Cadux" />
   <meta name="theme-color" content="#0a0a0b" />
@@ -17,7 +18,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Cadux" />
   <meta property="og:title" content="Cadux — Messaging that minds its own business" />
-  <meta property="og:description" content="A private, open-source messenger for the conversations that matter. End-to-end encrypted, beautifully fast, and yours to inspect." />
+  <meta property="og:description" content="Cadux is a messaging project in development, with a public website and a web application taking shape in the open." />
   <meta property="og:url" content="https://cadenceaofficial.github.io/cadux/" />
   <meta property="og:image" content="https://cadenceaofficial.github.io/cadux/assets/og.png" />
   <meta property="og:image:type" content="image/png" />
@@ -42,14 +43,10 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
+    "@type": "WebSite",
     "name": "Cadux",
-    "applicationCategory": "CommunicationApplication",
-    "operatingSystem": "Android, Web",
-    "description": "A private, open-source messenger with end-to-end encryption, calls, and file sharing.",
-    "url": "https://cadenceaofficial.github.io/cadux/",
-    "downloadUrl": "https://github.com/CadenceaOfficial/cadux/releases",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    "description": "A messaging project and public website in development.",
+    "url": "https://cadenceaofficial.github.io/cadux/"
   }
   </script>
 </head>
@@ -58,7 +55,7 @@
 
   <header class="site-header" id="top">
     <div class="container header-inner">
-      <a class="brand" href="index.html" aria-label="Cadux home">
+      <a class="brand" href="./" aria-label="Cadux home">
         <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="9.5" fill="#cdef6f" />
           <path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" />
@@ -68,13 +65,15 @@
       </a>
 
       <nav class="primary-nav" id="primary-nav" aria-label="Primary">
-        <a href="#product">Product</a>
-        <a href="#features">Features</a>
-        <a href="#security">Security</a>
-        <a href="#download">Download</a>
-        <a href="#faq">FAQ</a>
+        <a href="about">About</a>
+        <a href="features">Features</a>
+        <a href="security">Security</a>
+        <a href="faq">FAQ</a>
+        <a href="download">Download</a>
+        <a href="contact">Contact</a>
         <div class="nav-mobile-extra">
-          <a class="btn btn--primary" href="#download">Get Cadux <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg></a>
+          <a class="btn btn--primary" href="app">Open Web App <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
+          <a class="btn btn--ghost" href="app/login">Sign In</a>
           <a class="nav-github" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
             <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg> GitHub
           </a>
@@ -89,7 +88,8 @@
           <svg class="icon theme-icon theme-icon--sun" aria-hidden="true"><use href="assets/icons.svg#i-sun"></use></svg>
           <svg class="icon theme-icon theme-icon--moon" aria-hidden="true"><use href="assets/icons.svg#i-moon"></use></svg>
         </button>
-        <a class="btn btn--primary btn--sm header-cta" href="#download">Get Cadux</a>
+        <a class="btn btn--ghost btn--sm header-cta" href="app/login">Sign In</a>
+        <a class="btn btn--primary btn--sm header-open-app" href="app">Open Web App</a>
         <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open menu">
           <span class="menu-box" aria-hidden="true"><span></span><span></span><span></span></span>
         </button>
@@ -107,13 +107,14 @@
             <em>own business.</em>
           </h1>
 
-          <p class="hero-lede">A private, open-source messenger for the conversations that matter. End-to-end encrypted, beautifully fast, and yours to inspect — right down to the last line of code.</p>
+          <p class="hero-lede">A messaging project for the conversations that matter. Cadux is being built in the open, with clear boundaries around what is ready and what is still in development.</p>
 
           <div class="hero-actions">
-            <a class="btn btn--primary btn--lg" href="#download">
-              Download for Android
-              <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg>
+            <a class="btn btn--primary btn--lg" href="app">
+              Open Web App
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
             </a>
+            <a class="btn btn--ghost btn--lg" href="app/login">Sign In</a>
             <a class="btn btn--ghost btn--lg" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
               View the source
               <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
@@ -121,14 +122,13 @@
           </div>
 
           <p class="hero-note">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Free forever
-            <span aria-hidden="true">·</span> No ads
-            <span aria-hidden="true">·</span> Open source
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Web app in development
+            <span aria-hidden="true">·</span> Adult age self-declaration
           </p>
 
           <ul class="platform-list" aria-label="Available platforms">
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg><span>Android app</span></li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg><span>Web app</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg><span>Web app in development</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg><span>Mobile application coming soon</span></li>
           </ul>
         </div>
 
@@ -241,21 +241,21 @@
     <div class="ticker-band">
       <div class="ticker-track" aria-hidden="true">
         <div class="ticker-group">
-          <span>Private by default</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Privacy in progress</span><span class="ticker-sep" aria-hidden="true"></span>
           <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>No ads, ever</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Phone and browser</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Built in the open</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Web app in development</span><span class="ticker-sep" aria-hidden="true"></span>
           <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
         </div>
         <div class="ticker-group">
-          <span>Private by default</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Privacy in progress</span><span class="ticker-sep" aria-hidden="true"></span>
           <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>No ads, ever</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Phone and browser</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Built in the open</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Web app in development</span><span class="ticker-sep" aria-hidden="true"></span>
           <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
         </div>
       </div>
-      <p class="sr-only">Cadux is private by default, open source, ad-free, and available on Android and in the browser.</p>
+      <p class="sr-only">Cadux is an open-source project with a web messaging application in development.</p>
     </div>
 
     <section class="section features" id="features" aria-labelledby="features-title">
@@ -265,7 +265,7 @@
             <p class="eyebrow">Why Cadux</p>
             <h2 class="section-title" id="features-title">Less noise.<br /><em>More you.</em></h2>
           </div>
-          <p class="section-sub">Every part of Cadux is designed to get out of the way. No feeds, no algorithms, no little red badge begging for attention. Just the people you chose.</p>
+          <p class="section-sub">Explore the direction of Cadux. The web application is in development, and the availability notes here describe what is ready today.</p>
         </div>
 
         <div class="bento">
@@ -275,8 +275,8 @@
               <span class="card-kicker">Privacy</span>
             </div>
             <div class="card-copy">
-              <h3>What's said here stays here.</h3>
-              <p>Messages, calls, and files are end-to-end encrypted by default. Your keys are generated and stored on your devices — never on our servers.</p>
+              <h3>Privacy is part of the plan.</h3>
+              <p>Cadux is designed for server-side access. Application-level encryption, independent review, and file sharing are not ready.</p>
             </div>
             <div class="privacy-visual" aria-hidden="true">
               <div class="vault">
@@ -284,8 +284,8 @@
                 <span class="vault-ring vault-ring--two"></span>
                 <span class="vault-ring vault-ring--three"></span>
                 <span class="vault-core"><svg class="icon"><use href="assets/icons.svg#i-lock"></use></svg></span>
-                <span class="vault-tag vault-tag--one"><svg class="icon"><use href="assets/icons.svg#i-check"></use></svg> E2EE</span>
-                <span class="vault-tag vault-tag--two">Keys on device</span>
+                <span class="vault-tag vault-tag--one"><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Server access</span>
+                <span class="vault-tag vault-tag--two">KMS not configured</span>
               </div>
             </div>
           </article>
@@ -296,8 +296,8 @@
               <span class="card-kicker">Velocity</span>
             </div>
             <div class="card-copy">
-              <h3>It doesn't make you wait.</h3>
-              <p>Tiny payloads, offline-first sync, and a UI with zero spinners. Cadux keeps up with your train of thought, even on a bad connection.</p>
+              <h3>Speed will be measured.</h3>
+              <p>Performance claims will follow testing with the live service. The messaging application is still being developed.</p>
             </div>
             <div class="speed-visual" aria-hidden="true">
               <div class="quick-send">
@@ -306,8 +306,8 @@
                 <span class="quick-send-btn"><svg class="icon"><use href="assets/icons.svg#i-send"></use></svg></span>
               </div>
               <div class="delivery-line">
-                <span><svg class="icon"><use href="assets/icons.svg#i-check-check"></use></svg> Delivered</span>
-                <span>to 3 devices</span>
+                <span><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Preview only</span>
+                <span>sample content</span>
               </div>
               <div class="latency-bars">
                 <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -321,8 +321,8 @@
               <span class="card-kicker">Calls</span>
             </div>
             <div class="card-copy">
-              <h3>Distance, cancelled.</h3>
-              <p>Crisp voice and HD video, with screen share and live reactions. Up to 32 people — none of that conference-call stiffness.</p>
+              <h3>Calls are a future idea.</h3>
+              <p>Voice and video calls are not available in the current web application. This preview shows a product concept.</p>
             </div>
             <div class="call-visual" aria-hidden="true">
               <div class="call-top">
@@ -354,24 +354,24 @@
               <span class="card-kicker">Files</span>
             </div>
             <div class="card-copy">
-              <h3>Send the whole thing.</h3>
-              <p>A 2 GB video, an entire photo dump, or forty design files at once. They arrive at full speed and disappear when you say so.</p>
+              <h3>File sharing is not ready.</h3>
+              <p>Cloud Storage is not enabled for this project, so uploads and downloads are unavailable.</p>
             </div>
             <div class="files-visual" aria-hidden="true">
-              <span class="files-limit"><svg class="icon"><use href="assets/icons.svg#i-zap"></use></svg> 2 GB per file</span>
+              <span class="files-limit"><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Preview only</span>
               <div class="file-row">
                 <span class="file-type">MP4</span>
-                <span class="file-meta"><strong>cabin-final.mp4</strong><span>1.8 GB · encrypting</span></span>
+                <span class="file-meta"><strong>Sample video</strong><span>Upload unavailable</span></span>
                 <span class="file-progress"><i></i></span>
               </div>
               <div class="file-row file-row--shift">
                 <span class="file-type file-type--zip">ZIP</span>
-                <span class="file-meta"><strong>brand-kit.zip</strong><span>240 MB · sent</span></span>
+                <span class="file-meta"><strong>Sample archive</strong><span>Demo content</span></span>
                 <span class="file-done"><svg class="icon"><use href="assets/icons.svg#i-check"></use></svg></span>
               </div>
               <div class="file-row">
                 <span class="file-type file-type--pdf">PDF</span>
-                <span class="file-meta"><strong>friday-plans.pdf</strong><span>2.4 MB · sent</span></span>
+                <span class="file-meta"><strong>Sample document</strong><span>Demo content</span></span>
                 <span class="file-done"><svg class="icon"><use href="assets/icons.svg#i-check"></use></svg></span>
               </div>
             </div>
@@ -380,7 +380,7 @@
         </div>
 
         <div class="feature-chips reveal">
-          <span class="chips-label">The little things</span>
+          <span class="chips-label">Ideas for later</span>
           <ul>
             <li>Voice notes</li>
             <li>Read receipts</li>
@@ -404,7 +404,7 @@
             <p class="eyebrow">A day in Cadux</p>
             <h2 class="section-title" id="product-title">One calm place<br />for <em>all of it.</em></h2>
           </div>
-          <p class="section-sub">Quick check-ins, group plans, a call that runs long, the photo you had to share. Switch conversations in the preview below — go on, poke around.</p>
+          <p class="section-sub">This interactive preview uses sample conversations and local-only messages. It is separate from the Firebase-backed web application.</p>
         </div>
 
         <div class="product-preview reveal">
@@ -605,7 +605,7 @@
                 </div>
                 <div class="info-secure">
                   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg>
-                  <span><strong>End-to-end encrypted</strong><span>Only members can read this chat</span></span>
+                  <span><strong>Member-protected conversation</strong><span>Server-side access · preview only</span></span>
                 </div>
               </div>
             </div>
@@ -622,38 +622,38 @@
         <div class="security-grid">
           <div class="security-copy reveal">
             <p class="eyebrow">Security, in the open</p>
-            <h2 class="section-title" id="security-title">We can't read your messages.<br /><em>That's the point.</em></h2>
-            <p class="security-lede">Your conversations belong to you — not to an ad network, a data broker, or us. Cadux is built on end-to-end encryption and code anyone can check.</p>
+            <h2 class="section-title" id="security-title">Security, built with<br /><em>clear limits.</em></h2>
+            <p class="security-lede">Cadux is designed for server-side message access. This development build does not claim end-to-end encryption or an independent security audit.</p>
 
             <ul class="checklist">
               <li>
                 <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Encrypted end to end.</strong> Messages, calls, and files are sealed on your device and opened only by the people in the chat.</span>
+                <span><strong>Membership checks.</strong> Firestore Rules restrict conversation and message access to eligible members.</span>
               </li>
               <li>
                 <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Keys stay with you.</strong> Your private keys never leave your devices. There is no master key to hand over.</span>
+                <span><strong>Adult eligibility.</strong> The server-side rules check the 18+ date threshold against the date a user provides.</span>
               </li>
               <li>
                 <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Nothing to sell.</strong> No ads, no trackers, no behavioural profiles. Your attention is not the product.</span>
+                <span><strong>Policy records.</strong> Terms acceptance is versioned, hashed, timestamped, and immutable in Firestore.</span>
               </li>
               <li>
                 <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Nothing to hide.</strong> Open clients, an open protocol, and a public security policy. Verify it yourself.</span>
+                <span><strong>Setup still required.</strong> App Check enforcement, Cloud Functions, and KMS are not configured yet.</span>
               </li>
             </ul>
 
             <div class="security-actions">
-              <a class="btn btn--primary" href="https://github.com/CadenceaOfficial/cadux/blob/main/SECURITY.md" target="_blank" rel="noopener">
-                Read the security promise <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
+              <a class="btn btn--primary" href="security">
+                Read security status <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
               </a>
               <a class="btn btn--ghost" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
                 <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg> See for yourself
               </a>
             </div>
 
-            <p class="security-small"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> Independently auditable · Free forever · No backdoors</p>
+            <p class="security-small"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> Development status · Not independently audited</p>
           </div>
 
           <div class="security-visual reveal">
@@ -666,19 +666,19 @@
               <div class="terminal-body">
                 <p class="terminal-command"><span class="terminal-prompt">$</span> cadux privacy --report</p>
                 <dl class="terminal-report">
-                  <div><dt>Encryption</dt><dd class="is-good"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> end-to-end</dd></div>
-                  <div><dt>Your keys</dt><dd>device-local</dd></div>
-                  <div><dt>Readable by us</dt><dd class="is-good">nothing</dd></div>
-                  <div><dt>Ads served</dt><dd>0</dd></div>
-                  <div><dt>Trackers found</dt><dd>0</dd></div>
-                  <div><dt>Source code</dt><dd class="is-good">public</dd></div>
+                  <div><dt>Encryption</dt><dd>Google-managed at rest</dd></div>
+                  <div><dt>App-level AES-GCM</dt><dd>KMS setup pending</dd></div>
+                  <div><dt>End-to-end encryption</dt><dd>Not used</dd></div>
+                  <div><dt>App Check</dt><dd>Not enforced</dd></div>
+                  <div><dt>Cloud Storage</dt><dd>Disabled</dd></div>
+                  <div><dt>Security audit</dt><dd>Not completed</dd></div>
                 </dl>
                 <p class="terminal-command terminal-command--last"><span class="terminal-prompt">$</span> <span class="terminal-cursor" aria-hidden="true"></span></p>
-                <p class="terminal-note">Report generated locally. Nothing left this device.</p>
+                <p class="terminal-note">Status summary only. Backend services require owner setup.</p>
               </div>
               <div class="terminal-footer">
-                <span><i class="online-dot"></i> 6 checks passed</span>
-                <span>Local report</span>
+                <span><i class="online-dot"></i> Development status</span>
+                <span>Not an audit</span>
               </div>
             </div>
           </div>
@@ -692,41 +692,39 @@
           <div class="download-head">
             <div>
               <p class="eyebrow">Get Cadux</p>
-              <h2 class="section-title" id="download-title">Yours on Android.<br /><em>And on the web.</em></h2>
-              <p>Install the app, or open Cadux in your browser. Same conversations, same keys — no compromises.</p>
+              <h2 class="section-title" id="download-title">Web and mobile,<br /><em>in progress.</em></h2>
+              <p>The web messaging application is being prepared. The native mobile application is coming soon.</p>
             </div>
           </div>
 
           <div class="download-grid">
-            <a class="download-card download-card--primary" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">
+            <div class="download-card download-card--primary download-card--unavailable" aria-label="Mobile application coming soon">
               <span class="download-top">
-                <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg></span>
-                <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
+                <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></span>
               </span>
               <span class="download-meta">
-                <span class="download-name">Android</span>
-                <span class="download-sub">Android 9 and later · APK</span>
+                <span class="download-name">Mobile application</span>
+                <span class="download-sub">Mobile application coming soon.</span>
               </span>
-              <span class="download-cta">Download the app <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg></span>
-            </a>
+              <span class="download-cta">Coming soon</span>
+            </div>
 
-            <!-- Placeholder web app URL — update when the web client ships. -->
-            <a class="download-card" href="https://app.cadux.chat" target="_blank" rel="noopener">
+            <a class="download-card" href="app">
               <span class="download-top">
                 <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg></span>
                 <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
               </span>
               <span class="download-meta">
                 <span class="download-name">Web</span>
-                <span class="download-sub">Any modern browser · Nothing to install</span>
+              <span class="download-sub">Sign-in and Firebase setup required</span>
               </span>
-              <span class="download-cta">Open Cadux Web <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></span>
+              <span class="download-cta">Open Web App <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></span>
             </a>
           </div>
 
           <div class="download-foot">
-            <p>Free and open source. Builds are published on GitHub with notes and checksums. <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">Browse releases <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></a></p>
-            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> No ads · No trackers</p>
+            <p>No mobile builds are available yet. <a href="download">View download status</a></p>
+            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Development preview</p>
           </div>
         </div>
       </div>
@@ -748,19 +746,19 @@
         <div class="faq-list reveal">
           <details name="faq" open>
             <summary><span>Is Cadux really free?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Yes. Every core feature — messaging, calls, files, groups — is free, with no ads and no paid tier for privacy. The code is open source, so there's no meter hiding in the walls.</p></div>
+            <div class="faq-answer"><p>Cadux is in development. This repository contains the website and the developing web app; it does not yet provide a released messaging service.</p></div>
           </details>
           <details name="faq">
             <summary><span>Which platforms can I use?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Cadux runs on Android and in the browser. Install the app on your phone, or open the web app on any modern browser. Your chats, drafts, and read state sync between them, so you can start on your phone and finish at your desk.</p></div>
+            <div class="faq-answer"><p>The web app is being prepared. The native mobile application is coming soon, and there are no store links yet.</p></div>
           </details>
           <details name="faq">
             <summary><span>How private is it, really?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Messages, calls, and files are end-to-end encrypted. Keys are generated and stored on your devices, and there are no trackers or ad profiles. Don't take our word for it — <a href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">read the source</a> or the <a href="https://github.com/CadenceaOfficial/cadux/blob/main/SECURITY.md" target="_blank" rel="noopener">security policy</a>.</p></div>
+            <div class="faq-answer"><p>Cadux is designed for server-side message access and does not use end-to-end encryption. Application-level encryption with Cloud KMS and independent security review are not yet complete. See the <a href="security">security status</a>.</p></div>
           </details>
           <details name="faq">
             <summary><span>Do I need a phone number or email?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>No. Cadux is built around a username, not a phone book. No number, no email, and no address-book upload required just to say hello.</p></div>
+            <div class="faq-answer"><p>Google Sign-In is used by the web app. A profile and adult age self-declaration are required during onboarding.</p></div>
           </details>
           <details name="faq">
             <summary><span>Is the source code public?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
@@ -768,7 +766,7 @@
           </details>
           <details name="faq">
             <summary><span>Where do I download the app?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>From the <a href="#download">download section</a> above: install the Android app, or open Cadux Web in your browser. Android builds are published on the <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">GitHub Releases page</a> alongside their release notes.</p></div>
+            <div class="faq-answer"><p>There are no downloadable builds yet. The native mobile application is coming soon. The web app is in development.</p></div>
           </details>
           <details name="faq">
             <summary><span>Something's broken. How do I tell you?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
@@ -783,7 +781,7 @@
     <div class="container">
       <div class="footer-top">
         <div class="footer-brand">
-          <a class="brand" href="index.html" aria-label="Cadux home">
+          <a class="brand" href="./" aria-label="Cadux home">
             <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
               <rect width="32" height="32" rx="9.5" fill="#cdef6f" />
               <path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" />
@@ -791,7 +789,7 @@
             </svg>
             <span class="brand-word">cadux</span>
           </a>
-          <p>A quieter way to stay close. Private by default, fast by design, and open down to the last line.</p>
+          <p>A messaging project in development, with an open-source website and clear product status.</p>
           <div class="footer-socials">
             <a class="icon-btn" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener" aria-label="Cadux on GitHub">
               <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg>
@@ -802,11 +800,12 @@
 
         <nav class="footer-col" aria-label="Product links">
           <h3>Product</h3>
-          <a href="#product">Product tour</a>
-          <a href="#features">Features</a>
-          <a href="#security">Security</a>
-          <a href="#download">Download</a>
-          <a href="#faq">FAQ</a>
+          <a href="about">About Cadux</a>
+          <a href="features">Features</a>
+          <a href="security">Security</a>
+          <a href="faq">FAQ</a>
+          <a href="contact">Contact</a>
+          <a href="download">Download</a>
         </nav>
 
         <nav class="footer-col" aria-label="Developer links">
@@ -819,7 +818,21 @@
 
         <nav class="footer-col" aria-label="Resource links">
           <h3>Resources</h3>
-          <a href="https://github.com/CadenceaOfficial/cadux/blob/main/SECURITY.md" target="_blank" rel="noopener">Security policy</a>
+          <a href="terms">Terms and Conditions</a>
+          <a href="privacy-policy">Privacy Policy</a>
+          <a href="security">Security</a>
+          <a href="age-restriction">Age Restriction</a>
+          <a href="acceptable-use">Acceptable Use</a>
+          <a href="community-guidelines">Community Guidelines</a>
+          <a href="grievance-redressal">Grievance Redressal</a>
+          <a href="account-deletion">Account Deletion</a>
+          <a href="data-retention">Data Retention</a>
+          <a href="legal-requests">Legal Requests</a>
+          <a href="cookie-policy">Cookie Policy</a>
+          <a href="support">Support</a>
+          <a href="support/help">Help</a>
+          <a href="support/report-a-problem">Report a Problem</a>
+          <a href="support/safety">Safety</a>
           <a href="https://github.com/CadenceaOfficial/cadux/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
           <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">Changelog</a>
           <a href="sitemap.xml">Sitemap</a>
@@ -830,7 +843,7 @@
 
       <div class="footer-bottom">
         <p>© <span data-year>2026</span> Cadux · Made by <a href="https://github.com/CadenceaOfficial" target="_blank" rel="noopener">Shourya Sinha</a></p>
-        <p class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg> No cookies. No trackers. Just HTML.</p>
+        <p class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Product features are in development.</p>
         <a class="back-top" href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
       </div>
     </div>

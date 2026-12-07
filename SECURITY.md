@@ -1,40 +1,40 @@
-# Security policy
+# Security status and reporting
 
-## Scope
+This document describes the current development branch. It is not an independent security audit or a production readiness statement.
 
-This repository contains the **Cadux marketing website only** — static HTML, CSS,
-JavaScript, and images. It does not contain the Cadux messenger client, a server,
-an account system, or any backend service.
+## Current controls
 
-The app, platform builds, auditing statements, and download links on the website are
-currently concept/marketing content. Do not treat the site as evidence that a shipping,
-audited Cadux client exists.
+- Marketing routes are public; React route guards keep app views behind Google authentication and onboarding status checks.
+- Firestore Rules enforce owner access to private profile/onboarding records, current Terms acceptance, adult date self-declaration, conversation membership, immutable consent, valid message creation, and message deletion rules. Unmatched paths are denied.
+- User-provided IDs, document fields, group member lists, message lengths, expiry values, and profile fields are constrained by Rules and client validation.
+- Firestore previews are tied to a message created in the same write. Disappearing messages use a generic preview, and deleting the latest message clears its text preview.
+- No service-account credentials or private keys are used by browser code. Firebase web app settings are expected through public `VITE_*` client configuration.
+- Firebase Hosting headers include CSP, HSTS, frame/content-type/referrer protections, and a restrictive Permissions Policy. These headers are prepared in `firebase.json` but have not been deployed.
+- Playwright and Firestore Rules emulator tests are included; see `TESTING.md`.
 
-## Reporting a website issue
+## Known limitations and risks
 
-If you find a vulnerability in this website (for example, an XSS issue, a supply-chain
-problem, or exposed sensitive data), please **do not open a public issue**.
+- **High — app-level message encryption is not implemented.** Message bodies are readable Firestore fields. This build does not use end-to-end encryption or claim AES-256-GCM/KMS protection. Authorized Firebase services and project administrators can access stored message text. Complete server-side encryption and key management before relying on application-level encryption requirements.
+- **High — production integration is unverified.** The registered Firebase web configuration was not provided, Firestore Rules/indexes are not deployed, Google sign-in was not tested against the real project/domain, and App Check is not enforced.
+- **High — current Terms are placeholders.** The onboarding flow can record acceptance of a draft placeholder. Replace the text, bump the version/hash, update the same hash in Rules, and review existing acceptance records before production use.
+- **Medium — age is self-declared.** The date is checked against the 18+ threshold by client and Rules, but this is not independent identity or age verification.
+- **Medium — abuse controls are incomplete.** No app-specific rate limits, bot challenge, or abuse monitoring is implemented. Firebase Auth/provider protections are not a substitute for application-wide rate limiting.
+- **Medium — retention and account deletion are not automated.** Expired messages are unreadable through Rules after their timestamp, but physical cleanup needs Firestore TTL configuration. Account deletion requires a trusted cleanup service and a retention policy.
+- **Medium — backup and restore are not configured or tested.** Set up access-controlled backups and an isolated restore test before production data is stored.
+- **Medium — current GitHub Pages deployment does not publish the app.** Its workflow remains unchanged and cannot deliver the Firebase Hosting response headers configured here.
+- Cloud Storage is not enabled; uploads are not implemented. Cloud Functions and KMS are not configured.
+- Firebase Rules authorize current client operations but do not provide server-side rate limiting, admin audit trails, message encryption, or trusted deletion processing.
 
-Use GitHub's private vulnerability reporting:
+## Testing boundaries
+
+Local Rules tests use synthetic data and a demo emulator project. Browser tests check routes, guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, and representative responsive sizes. They do not verify production OAuth, production host/domain behavior, App Check enforcement, Cloud Functions, KMS, storage, backups, or a third-party security assessment.
+
+No production data, Firebase deployment, GitHub Pages setting, or external service was changed as part of the implementation work.
+
+## Reporting a vulnerability
+
+Please do not publish details of an exploitable issue before maintainers can investigate. Use the repository's private vulnerability reporting page:
 
 <https://github.com/CadenceaOfficial/cadux/security/advisories/new>
 
-Please include:
-
-- A short description of the issue and its impact
-- Steps to reproduce
-- The affected page or file
-- Any suggested fix or mitigation
-
-You can expect an acknowledgement within a few days. This is a volunteer-run project,
-so please allow reasonable time for a fix.
-
-## Supported versions
-
-The site is deployed from the latest commit on `main`. Older snapshots are not maintained.
-
-## Good-faith research
-
-Please avoid privacy violations, destructive testing, denial-of-service traffic, or
-accessing data that does not belong to you. If you are unsure whether a test is safe,
-contact the maintainers first through private reporting.
+Include the affected route/file, impact, safe reproduction steps, and a suggested mitigation when known. Avoid accessing another person's data, destructive testing, or denial-of-service activity.

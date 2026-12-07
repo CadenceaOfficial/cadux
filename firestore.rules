@@ -1,0 +1,293 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdultBirthDate(dateOfBirth) {
+      return dateOfBirth is timestamp
+        && (dateOfBirth.year() < request.time.year() - 18
+          || (dateOfBirth.year() == request.time.year() - 18
+            && (dateOfBirth.month() < request.time.month()
+              || (dateOfBirth.month() == request.time.month()
+                && dateOfBirth.day() <= request.time.day()))));
+    }
+
+    function termsAcceptancePath(userId) {
+      return /databases/$(database)/documents/user_policy_acceptances/$(userId + '_terms_terms-draft-1');
+    }
+
+    function privateUserPath(userId) {
+      return /databases/$(database)/documents/user_private/$(userId);
+    }
+
+    function hasCurrentTermsAcceptance(userId) {
+      return exists(termsAcceptancePath(userId))
+        && get(termsAcceptancePath(userId)).data.accepted == true
+        && get(termsAcceptancePath(userId)).data.policyVersion == 'terms-draft-1'
+        && get(termsAcceptancePath(userId)).data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
+    }
+
+    function isEligible(userId) {
+      return signedIn()
+        && request.auth.uid == userId
+        && exists(privateUserPath(userId))
+        && get(privateUserPath(userId)).data.adultSelfDeclaration == true
+        && isAdultBirthDate(get(privateUserPath(userId)).data.dateOfBirth)
+        && hasCurrentTermsAcceptance(userId);
+    }
+
+    function isConversationMember(conversationId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds.hasAny([request.auth.uid]);
+    }
+
+    function hasGroupMemberProfile(memberIds, memberIndex) {
+      return memberIds.size() <= memberIndex
+        || exists(/databases/$(database)/documents/profiles/$(memberIds[memberIndex]));
+    }
+
+    function groupMemberProfilesExist(memberIds) {
+      return memberIds.size() <= 7
+        && hasGroupMemberProfile(memberIds, 0)
+        && hasGroupMemberProfile(memberIds, 1)
+        && hasGroupMemberProfile(memberIds, 2)
+        && hasGroupMemberProfile(memberIds, 3)
+        && hasGroupMemberProfile(memberIds, 4)
+        && hasGroupMemberProfile(memberIds, 5)
+        && hasGroupMemberProfile(memberIds, 6);
+    }
+
+    function currentAcceptanceIsValid(userId, data, acceptanceId) {
+      return data.keys().hasOnly([
+          'userId', 'policyType', 'policyVersion', 'policyHash', 'accepted',
+          'acceptedAt', 'consentMethod', 'source', 'sessionReference', 'acceptanceId'
+        ])
+        && data.userId == userId
+        && data.policyType == 'terms'
+        && data.policyVersion == 'terms-draft-1'
+        && data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa'
+        && data.accepted == true
+        && data.acceptedAt == request.time
+        && data.consentMethod == 'explicit_checkbox'
+        && data.source == 'web_onboarding'
+        && data.sessionReference == request.auth.token.auth_time
+        && data.acceptanceId == acceptanceId
+        && acceptanceId == userId + '_terms_terms-draft-1';
+    }
+
+    function privateAdultRecordIsValid(data, userId) {
+      return data.keys().hasOnly(['userId', 'dateOfBirth', 'adultSelfDeclaration', 'createdAt'])
+        && data.userId == userId
+        && data.adultSelfDeclaration == true
+        && isAdultBirthDate(data.dateOfBirth)
+        && data.createdAt == request.time;
+    }
+
+    function acceptedTermsAfter(userId) {
+      return existsAfter(termsAcceptancePath(userId))
+        && getAfter(termsAcceptancePath(userId)).data.accepted == true
+        && getAfter(termsAcceptancePath(userId)).data.policyVersion == 'terms-draft-1'
+        && getAfter(termsAcceptancePath(userId)).data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
+    }
+
+    function eligibleAfter(userId) {
+      return existsAfter(privateUserPath(userId))
+        && getAfter(privateUserPath(userId)).data.adultSelfDeclaration == true
+        && isAdultBirthDate(getAfter(privateUserPath(userId)).data.dateOfBirth)
+        && acceptedTermsAfter(userId);
+    }
+
+    function messageIsVisible(data) {
+      return data.neverExpires == true
+        || (data.neverExpires == false && data.expiresAt is timestamp && data.expiresAt > request.time);
+    }
+
+    function latestMessageWriteIsValid(conversationId, data) {
+      let messagePath = /databases/$(database)/documents/conversations/$(conversationId)/messages/$(data.lastMessageId);
+      return data.lastMessageId is string
+        && data.lastMessageSenderId == request.auth.uid
+        && data.lastMessageAt == request.time
+        && ((!exists(messagePath)
+              && existsAfter(messagePath)
+              && getAfter(messagePath).data.senderId == request.auth.uid
+              && ((getAfter(messagePath).data.neverExpires == true
+                    && data.lastMessageText == getAfter(messagePath).data.text)
+                || (getAfter(messagePath).data.neverExpires == false
+                    && data.lastMessageText == 'Disappearing message')))
+          || (exists(messagePath)
+              && !existsAfter(messagePath)
+              && resource.data.lastMessageId == data.lastMessageId
+              && resource.data.lastMessageSenderId == request.auth.uid
+              && get(messagePath).data.senderId == request.auth.uid
+              && data.lastMessageText == 'Message deleted'));
+    }
+
+    function latestMessageDeletionIsConsistent(conversationId, messageId) {
+      let conversationPath = /databases/$(database)/documents/conversations/$(conversationId);
+      return get(conversationPath).data.lastMessageId != messageId
+        || (getAfter(conversationPath).data.lastMessageId == messageId
+          && getAfter(conversationPath).data.lastMessageText == 'Message deleted'
+          && getAfter(conversationPath).data.lastMessageSenderId == request.auth.uid
+          && getAfter(conversationPath).data.lastMessageAt == request.time);
+    }
+
+    match /user_private/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && privateAdultRecordIsValid(request.resource.data, userId)
+        && acceptedTermsAfter(userId);
+      allow update, delete: if false;
+    }
+
+    match /user_policy_acceptances/{acceptanceId} {
+      allow get: if signedIn() && resource.data.userId == request.auth.uid;
+      allow list: if false;
+      allow create: if signedIn()
+        && currentAcceptanceIsValid(request.auth.uid, request.resource.data, acceptanceId)
+        && existsAfter(privateUserPath(request.auth.uid))
+        && getAfter(privateUserPath(request.auth.uid)).data.adultSelfDeclaration == true
+        && isAdultBirthDate(getAfter(privateUserPath(request.auth.uid)).data.dateOfBirth);
+      allow update, delete: if false;
+    }
+
+    match /profiles/{userId} {
+      allow get: if isEligible(request.auth.uid);
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && eligibleAfter(userId)
+        && request.resource.data.keys().hasOnly(['displayName', 'createdAt', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 80
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isEligible(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 80
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /user_settings/{userId} {
+      allow get: if isEligible(userId);
+      allow list: if false;
+      allow create: if eligibleAfter(userId)
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['theme', 'createdAt', 'updatedAt'])
+        && request.resource.data.theme in ['light', 'dark']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isEligible(userId)
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['theme', 'updatedAt'])
+        && request.resource.data.theme in ['light', 'dark']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isEligible(request.auth.uid) && resource.data.memberIds.hasAny([request.auth.uid]);
+      allow list: if isEligible(request.auth.uid)
+        && resource.data.memberIds.hasAny([request.auth.uid])
+        && request.query.limit <= 50;
+      allow create: if isEligible(request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'kind', 'title', 'memberIds', 'createdBy', 'createdAt', 'updatedAt',
+          'lastMessageText', 'lastMessageId', 'lastMessageSenderId', 'lastMessageAt', 'disappearingAfterSeconds'
+        ])
+        && request.resource.data.kind in ['direct', 'group']
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() >= 2
+        && request.resource.data.memberIds.size() <= 20
+        && request.resource.data.memberIds.toSet().size() == request.resource.data.memberIds.size()
+        && request.resource.data.memberIds.hasAny([request.auth.uid])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastMessageText == ''
+        && request.resource.data.lastMessageId == null
+        && request.resource.data.lastMessageSenderId == ''
+        && request.resource.data.lastMessageAt == null
+        && request.resource.data.disappearingAfterSeconds in [0, 60, 3600, 86400, 604800]
+        && ((request.resource.data.kind == 'direct'
+              && request.resource.data.memberIds.size() == 2
+              && request.resource.data.title == ''
+              && exists(/databases/$(database)/documents/profiles/$(request.resource.data.memberIds[0]))
+              && exists(/databases/$(database)/documents/profiles/$(request.resource.data.memberIds[1])))
+          || (request.resource.data.kind == 'group'
+              && request.resource.data.title is string
+              && request.resource.data.title.size() >= 1
+              && request.resource.data.title.size() <= 80
+              && groupMemberProfilesExist(request.resource.data.memberIds)));
+      allow update: if isEligible(request.auth.uid)
+        && resource.data.memberIds.hasAny([request.auth.uid])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'memberIds', 'updatedAt', 'lastMessageText', 'lastMessageId',
+          'lastMessageSenderId', 'lastMessageAt', 'disappearingAfterSeconds'
+        ])
+        && request.resource.data.updatedAt == request.time
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title'])
+          || (resource.data.kind == 'group' && resource.data.createdBy == request.auth.uid
+            && request.resource.data.title is string
+            && request.resource.data.title.size() >= 1
+            && request.resource.data.title.size() <= 80))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disappearingAfterSeconds'])
+          || request.resource.data.disappearingAfterSeconds in [0, 60, 3600, 86400, 604800])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'lastMessageText', 'lastMessageId', 'lastMessageSenderId', 'lastMessageAt'
+          ])
+          || latestMessageWriteIsValid(conversationId, request.resource.data));
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function canAccessConversation() {
+          return isEligible(request.auth.uid) && isConversationMember(conversationId);
+        }
+
+        function expiryIsValid(data) {
+          let durationSeconds = get(/databases/$(database)/documents/conversations/$(conversationId)).data.disappearingAfterSeconds;
+          let allowedExpiry = request.time + duration.value(durationSeconds, 's');
+          return (durationSeconds == 0 && data.neverExpires == true && data.expiresAt == null)
+            || (durationSeconds > 0 && data.neverExpires == false && data.expiresAt is timestamp
+              && data.expiresAt >= allowedExpiry - duration.value(120, 's')
+              && data.expiresAt <= allowedExpiry + duration.value(120, 's'));
+        }
+
+        allow get: if canAccessConversation() && messageIsVisible(resource.data);
+        allow list: if canAccessConversation()
+          && request.query.limit <= 100
+          && messageIsVisible(resource.data);
+        allow create: if canAccessConversation()
+          && request.resource.data.keys().hasOnly([
+            'senderId', 'text', 'createdAt', 'neverExpires', 'expiresAt'
+          ])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time
+          && expiryIsValid(request.resource.data);
+        allow update: if false;
+        allow delete: if canAccessConversation()
+          && resource.data.senderId == request.auth.uid
+          && latestMessageDeletionIsConsistent(conversationId, messageId);
+      }
+    }
+
+    // Storage uploads and account-deletion requests require services that have
+    // not been enabled. All unmatched paths remain denied by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

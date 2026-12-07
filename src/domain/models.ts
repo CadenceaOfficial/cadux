@@ -1,0 +1,59 @@
+import type { Timestamp } from "firebase/firestore";
+
+export type ThemeName = "light" | "dark";
+export type ConversationKind = "direct" | "group";
+
+export interface UserProfile {
+  displayName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface PrivateUserRecord {
+  userId: string;
+  dateOfBirth: Timestamp;
+  adultSelfDeclaration: true;
+  createdAt: Timestamp;
+}
+
+export interface UserSettings {
+  theme: ThemeName;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface Conversation {
+  kind: ConversationKind;
+  title: string;
+  memberIds: string[];
+  createdBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  lastMessageText: string;
+  lastMessageId: string | null;
+  lastMessageSenderId: string;
+  lastMessageAt: Timestamp | null;
+  disappearingAfterSeconds: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  text: string;
+  createdAt: Timestamp;
+  neverExpires: boolean;
+  expiresAt: Timestamp | null;
+}
+
+export interface PolicyAcceptance {
+  userId: string;
+  policyType: "terms";
+  policyVersion: string;
+  policyHash: string;
+  accepted: true;
+  acceptedAt: Timestamp;
+  consentMethod: "explicit_checkbox";
+  source: "web_onboarding";
+  sessionReference: number;
+  acceptanceId: string;
+}

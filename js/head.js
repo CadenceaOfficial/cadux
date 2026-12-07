@@ -6,8 +6,10 @@
     const saved = localStorage.getItem("cadux-theme");
     if (saved === "light" || saved === "dark") {
       root.dataset.theme = saved;
+    } else {
+      root.dataset.theme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
   } catch (error) {
-    /* localStorage can be unavailable in private modes — keep the default. */
+    root.dataset.theme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
 })();

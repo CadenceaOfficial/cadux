@@ -10,9 +10,20 @@
 # Local tooling and previews
 _render/
 _site/
+dist/
 node_modules/
 .venv/
 *.log
+firebase-debug.log
+firestore-debug.log
+.firebase/
+.env
+.env.*
+!.env.example
+!.env.test.example
+playwright-report/
+test-results/
+coverage/
 
 # OS metadata
 Thumbs.db
