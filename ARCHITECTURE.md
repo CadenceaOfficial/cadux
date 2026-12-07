@@ -37,4 +37,4 @@ The web client and a future native client can use the same Firebase project and 
 
 The public site and app share the existing color, typography, icon, and theme tokens. Theme starts from a saved browser preference or system preference; authenticated app preferences also load/save through `user_settings`.
 
-`firebase.json` contains root-path rewrites, CSP and security headers for Firebase Hosting, plus local emulator ports. The current GitHub Pages workflow is intentionally unchanged and does not build or host the React app. No hosting configuration has been deployed.
+`firebase.json` contains root-path rewrites, CSP and security headers for a future Firebase Hosting target, plus local emulator ports. The GitHub Pages workflow builds the app at `/cadux/`, publishes route-directory entry points, and uses a 404 fallback script for dynamic `/app/*` paths. Firebase Hosting has not been deployed; the Pages workflow deploys from `main` only.

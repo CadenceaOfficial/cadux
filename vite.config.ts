@@ -1,4 +1,4 @@
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
@@ -8,6 +8,15 @@ const routedPaths = [
   /^\/(?:terms|privacy-policy|age-restriction|acceptable-use|community-guidelines|grievance-redressal|account-deletion|data-retention|legal-requests|cookie-policy)\/?$/,
   /^\/support(?:\/help|\/report-a-problem|\/safety)?\/?$/,
   /^\/app(?:\/.*)?$/,
+];
+
+const staticRoutePaths = [
+  "/about", "/features", "/security", "/faq", "/contact", "/download",
+  "/terms", "/privacy-policy", "/age-restriction", "/acceptable-use",
+  "/community-guidelines", "/grievance-redressal", "/account-deletion",
+  "/data-retention", "/legal-requests", "/cookie-policy",
+  "/support", "/support/help", "/support/report-a-problem", "/support/safety",
+  "/app", "/app/login", "/app/onboarding", "/app/chat", "/app/settings", "/app/profile",
 ];
 
 function routeFallback() {
@@ -31,7 +40,7 @@ function routeFallback() {
   };
 }
 
-function copyMarketingAssets() {
+function copyMarketingAssets(base: string) {
   return {
     name: "cadux-copy-existing-marketing-assets",
     async closeBundle() {
@@ -44,6 +53,19 @@ function copyMarketingAssets() {
       for (const file of ["404.html", "site.webmanifest", "robots.txt", "sitemap.xml", ".nojekyll"]) {
         await cp(path.join(root, file), path.join(output, file));
       }
+
+      const routerHtml = await readFile(path.join(output, "site-router.html"), "utf8");
+      for (const route of staticRoutePaths) {
+        const routeDirectory = path.join(output, route.slice(1));
+        await mkdir(routeDirectory, { recursive: true });
+        await writeFile(path.join(routeDirectory, "index.html"), routerHtml);
+      }
+
+      const errorPagePath = path.join(output, "404.html");
+      const errorPage = (await readFile(errorPagePath, "utf8"))
+        .replaceAll("%BASE_URL%", base)
+        .replace("</body>", `<script src="${base}js/pages-route-fallback.js" defer></script>\n</body>`);
+      await writeFile(errorPagePath, errorPage);
     },
   };
 }
@@ -54,7 +76,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: base.endsWith("/") ? base : `${base}/`,
     publicDir: false,
-    plugins: [routeFallback(), copyMarketingAssets()],
+    plugins: [routeFallback(), copyMarketingAssets(base.endsWith("/") ? base : `${base}/`)],
     build: {
       rollupOptions: {
         input: {

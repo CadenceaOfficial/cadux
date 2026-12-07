@@ -4,6 +4,7 @@ const externalBaseUrl = process.env.CADUX_E2E_BASE_URL;
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testMatch: "routes.spec.ts",
   fullyParallel: false,
   reporter: "list",
   timeout: 30_000,

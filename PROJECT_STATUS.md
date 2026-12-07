@@ -2,19 +2,21 @@
 
 **Updated:** 2026-12-07
 **Branch:** `feature/cadux-messaging-app`
-**Release state:** Development branch; commit and push are authorized. No merge or deployment has been made.
+**Release state:** Development branch; publishing was authorized. No merge or deployment has been made yet.
 
 ## In this branch
 
 - Preserved the existing promotional homepage and added public product, shared legal, and support routes.
 - Added a separately routed messaging application at `/app` with Google sign-in UI, onboarding, Firestore-backed chat services, profile/settings screens, and light/dark themes.
 - Added Firestore rules and emulator tests for adult-date self-declaration, immutable Terms acceptance, profile ownership, conversation membership, preview consistency, message deletion, disappearing messages, and group membership.
-- Prepared Firebase Hosting rewrites and response headers without changing GitHub Pages settings or workflows.
-- Verified all public, legal, support, and protected app route rewrites in the Hosting emulator; five Playwright tests cover those routes, mobile header navigation, configured response headers, themes, and representative viewport sizes.
+- Prepared Firebase Hosting rewrites and response headers for a future shared root-domain host.
+- Updated the GitHub Pages workflow to build and publish both experiences under `/cadux/`, including static route entry points and a fallback for dynamic app paths.
+- Configured Firebase web client values as repository Actions variables; they are build-time public client settings, not private credentials.
 
 ## Required before a real deployment
 
-- Provide Firebase web app client configuration in local environment variables; values were not available in this checkout.
+- Add `cadenceaofficial.github.io` to Firebase Authentication's authorized domains and verify Google OAuth on the deployed origin.
+- Local `.env.local` is still unconfigured; the registered web app's public client settings are configured as GitHub repository Actions variables for Pages builds.
 - Review and deploy Firestore rules/indexes; they are not deployed by this work.
 - Confirm the final host/domain and its authorized Google sign-in domain.
 - Configure App Check and enforcement, Firestore TTL, and backups.
@@ -25,7 +27,7 @@
 ## Known boundaries
 
 - Age eligibility is an 18+ date-of-birth self-declaration checked by Firestore Rules; it is not independent age assurance.
-- Google sign-in was not exercised against the real Firebase project because the client configuration and authorized production domain were unavailable.
-- The existing GitHub Pages workflow publishes only the promotional static files and is unchanged. It will not publish the app routes.
+- Google sign-in has not been exercised end to end against Firebase; the client configuration is supplied for Pages builds, but the GitHub Pages origin still needs authorized-domain verification.
+- Pages build and publish is now configured, but it runs only from `main`; the feature branch is not deployed until merged.
 - The current build succeeds, with a bundler size warning for the 603 kB messaging chunk and React Router module directive warnings; see `TESTING.md`.
 - See `AUDIT_REPORT.md` for the initial baseline and `SECURITY.md` for current controls and remaining risks.

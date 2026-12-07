@@ -49,10 +49,10 @@ npm run build
 
 ## Firebase readiness
 
-The Firebase project ID is `cadux-22a5d`. The project has Google Authentication and Firestore configured by the owner; this checkout does not contain the registered web app values, and production Firestore Rules/indexes have not been deployed.
+The Firebase project ID is `cadux-22a5d`. The project has Google Authentication and Firestore configured by the owner. The registered web app's public client settings are stored as GitHub repository Actions variables for the Pages build; local `.env.local` values and production Firestore Rules/indexes are not configured by this work.
 
 - Copy the Firebase web app values into ignored `.env.local`.
-- Add the final site domain to Firebase Authentication's authorized domains and test Google sign-in.
+- Add `cadenceaofficial.github.io` to Firebase Authentication's authorized domains and test Google sign-in after Pages publishes.
 - Review and deploy `firestore.rules` and `firestore.indexes.json` from an authorized environment.
 - Configure App Check in Firebase Console, set the public reCAPTCHA Enterprise site key, then enforce it after verifying legitimate traffic.
 - Configure Firestore TTL for expiring-message cleanup.
@@ -62,9 +62,9 @@ The current Terms document is a placeholder. Replace its exact content, incremen
 
 ## Hosting and release status
 
-`firebase.json` prepares Firebase Hosting routes and headers for a shared root domain. No Firebase deployment or infrastructure change has been made. The existing GitHub Pages workflow is unchanged and currently publishes only the promotional static files; it does not publish the messaging application. A production host/domain decision and an approved deployment workflow are still required.
+The GitHub Pages workflow builds and publishes both experiences under the existing `/cadux/` project path. Public route directories contain the built app shell, and the custom 404 fallback restores direct visits to dynamic `/app/*` URLs. The build receives the Firebase web app's public client settings from repository Actions variables; no Firebase deployment or infrastructure change is made. `firebase.json` also retains Firebase Hosting routes and headers for a future shared root-domain host.
 
-Do not deploy or change hosting settings from this feature branch without explicit authorization.
+Publishing changes to the Pages workflow or production requires explicit authorization. The Pages workflow deploys on updates to `main`.
 
 ## Project files
 

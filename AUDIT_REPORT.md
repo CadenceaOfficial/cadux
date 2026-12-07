@@ -131,3 +131,25 @@ The sections above record the accurate pre-change baseline. The full development
 - The implementation is on `feature/cadux-messaging-app`; the user has authorized committing and pushing this branch.
 - No merge, deployment, Firebase service change, production data access, credential rotation, or GitHub Pages configuration change occurred.
 - Production enablement requires the Firebase client settings, final Terms/policies, host/domain choice, Rules review/deployment, and service setup listed in `PROJECT_STATUS.md`, `SECURITY.md`, and `README.md`.
+
+---
+
+## Promotional app-entry repair — 2026-12-07
+
+The user reported that the Web App CTA on the live promotional site did not open the messaging application. Inspection verified that the live GitHub Pages homepage was still the pre-integration `main` copy: it contained no app CTA, and `/cadux/app` returned HTTP 404. The feature branch CTA was already linked to a correct relative `app` path; the underlying problem was that the Pages workflow only copied static files and never built or published the React application.
+
+With the user's explicit approval to update GitHub Pages and publish, the feature branch was updated to:
+
+- Build the full site with Vite using `/cadux/` as its base path.
+- Publish route-directory app shells for static routes and a 404 fallback for dynamic `/app/*` paths.
+- Include the Firebase web app's public client settings as GitHub repository Actions variables, with a build-time project-ID check. No service account or private key is used.
+- Keep app CSS within the Vite bundle so the published login page receives its product styles.
+- Verify the promotional CTA, styled login screen, and dynamic chat fallback with a local Pages-path browser test.
+
+### Repair verification and remaining release work
+
+- Full `npm run test:all` passed: typecheck, 6 unit tests, 7 Firestore Rules emulator tests, 5 root-path Hosting browser tests, and 2 GitHub Pages-path browser tests.
+- The Pages-path browser test passed both with no Firebase client config (button correctly remains disabled) and with the registered public client config (button is enabled). Google OAuth itself was not exercised.
+- The workflow change and feature code are still on `feature/cadux-messaging-app`; the live site remains unchanged until these updates are merged to `main` and the Pages workflow completes.
+- Firebase Authentication's public configuration listed `cadenceaofficial.github.io` as an authorized domain. No Firebase Authentication settings or production Firestore rules were modified.
+- Remaining release gaps from the implementation update remain: legal placeholders, unimplemented app-level server-side encryption/KMS, incomplete abuse/lifecycle services, and unverified end-to-end sign-in.

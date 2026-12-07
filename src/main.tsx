@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { ThemeProvider } from "./context/ThemeContext";
 import { routerBasename } from "./routes";
+import "./styles/app.css";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("The Cadux app mount point is missing.");
