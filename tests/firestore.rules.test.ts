@@ -6,6 +6,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -134,6 +135,19 @@ describe("Firestore authorization rules", () => {
     await assertSucceeds(getDoc(doc(db, "user_private", "new-user")));
     await assertSucceeds(getDoc(doc(db, "user_policy_acceptances", `new-user_terms_${policyVersion}`)));
     await assertFails(getDoc(doc(db, "user_policy_acceptances", `someone-else_terms_${policyVersion}`)));
+  });
+
+  it("allows exact username availability reads during onboarding but denies collection listing", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "usernames", "existingname"), { uid: "existing-user" });
+    });
+    const db = environment.authenticatedContext("new-signup").firestore();
+    const available = await assertSucceeds(getDoc(doc(db, "usernames", "freshname")));
+    const taken = await assertSucceeds(getDoc(doc(db, "usernames", "existingname")));
+
+    expect(available.exists()).toBe(false);
+    expect(taken.data()?.uid).toBe("existing-user");
+    await assertFails(getDocs(collection(db, "usernames")));
   });
 
   it("allows an eligible one-time onboarding batch with immutable Terms acceptance", async () => {
