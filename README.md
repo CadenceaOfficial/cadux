@@ -12,8 +12,8 @@ A fast, dependency-free marketing site built with hand-written HTML, CSS, and Ja
 
 - An editorial dark/light design with a remembered theme
 - An animated phone mockup and an interactive desktop chat preview
-- Feature, security, download, FAQ, and open-source sections
-- OS-aware “For you” download cards
+- Feature, security, download, and FAQ sections
+- Android download and web-app cards
 - Local-only chat demo (messages never leave the page)
 - Self-hosted fonts, SVG icon sprite, favicon, web manifest, and social card
 - Responsive layouts, reduced-motion support, and a branded 404 page
@@ -51,7 +51,7 @@ Then visit <http://localhost:4174/cadux/404.html>.
 | --- | --- |
 | Headlines, copy, FAQ answers | `index.html` |
 | Colors, spacing, typography | `css/style.css` (`:root` at the top) |
-| Theme, navigation, chat demo, OS detection | `js/main.js` |
+| Theme, navigation, chat demo | `js/main.js` |
 | Download destinations | `href` values on `.download-card` in `index.html` |
 | Social preview image | `assets/og.png` (1200 × 630) |
 | App icons | `assets/icon-192.png`, `assets/icon-512.png`, the maskable variants, `assets/apple-touch-icon.png` |
@@ -64,15 +64,16 @@ If you rename the repository or connect a custom domain, update the absolute URL
 
 ### Replacing the download links
 
-All five platform cards currently point to the GitHub Releases page. Once real builds exist,
-change each card to its direct asset URL, for example:
+The Android card points to the GitHub Releases page, and the web card points to a placeholder
+`https://app.cadux.chat` URL. Once real builds exist, change the Android card to its direct
+asset URL, for example:
 
 ```html
-<a class="download-card" data-os="windows"
-   href="https://github.com/CadenceaOfficial/cadux/releases/download/v1.0.0/Cadux-1.0.0-win-x64.exe">
+<a class="download-card download-card--primary"
+   href="https://github.com/CadenceaOfficial/cadux/releases/download/v1.0.0/Cadux-1.0.0-android.apk">
 ```
 
-The JavaScript automatically adds the “For you” badge to the card matching the visitor's OS.
+Update the web card's `href` when the browser client is live.
 
 ## Deploy to GitHub Pages
 
@@ -90,7 +91,7 @@ license, and repository metadata are not served.
 ├── 404.html
 ├── css/style.css
 ├── js/head.js          # applies the saved theme before first paint
-├── js/main.js          # navigation, reveal, downloads, chat demo
+├── js/main.js          # navigation, reveal, chat demo
 ├── assets/
 │   ├── fonts/          # Inter + Instrument Serif (SIL OFL)
 │   ├── icons.svg       # SVG sprite

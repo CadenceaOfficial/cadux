@@ -4,10 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cadux — Messaging that minds its own business</title>
-  <meta name="description" content="Cadux is a private, open-source messenger for the conversations that matter. End-to-end encrypted, beautifully fast, and yours to inspect. Free on every platform." />
+  <meta name="description" content="Cadux is a private, open-source messenger for the conversations that matter. End-to-end encrypted, beautifully fast, and yours to inspect. Free on Android and the web." />
   <meta name="author" content="Shourya Sinha" />
   <meta name="application-name" content="Cadux" />
-  <meta name="theme-color" content="#08080b" />
+  <meta name="theme-color" content="#0a0a0b" />
   <meta name="color-scheme" content="dark light" />
   <meta name="apple-mobile-web-app-title" content="Cadux" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -45,7 +45,7 @@
     "@type": "SoftwareApplication",
     "name": "Cadux",
     "applicationCategory": "CommunicationApplication",
-    "operatingSystem": "Windows, macOS, Linux, Android, iOS",
+    "operatingSystem": "Android, Web",
     "description": "A private, open-source messenger with end-to-end encryption, calls, and file sharing.",
     "url": "https://cadenceaofficial.github.io/cadux/",
     "downloadUrl": "https://github.com/CadenceaOfficial/cadux/releases",
@@ -55,13 +55,12 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <div class="noise" aria-hidden="true"></div>
 
   <header class="site-header" id="top">
     <div class="container header-inner">
       <a class="brand" href="index.html" aria-label="Cadux home">
         <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="9.5" fill="#c8ff5e" />
+          <rect width="32" height="32" rx="9.5" fill="#cdef6f" />
           <path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" />
           <circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" />
         </svg>
@@ -75,7 +74,7 @@
         <a href="#download">Download</a>
         <a href="#faq">FAQ</a>
         <div class="nav-mobile-extra">
-          <a class="btn btn--primary" href="#download">Download Cadux <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg></a>
+          <a class="btn btn--primary" href="#download">Get Cadux <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg></a>
           <a class="nav-github" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
             <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg> GitHub
           </a>
@@ -90,7 +89,7 @@
           <svg class="icon theme-icon theme-icon--sun" aria-hidden="true"><use href="assets/icons.svg#i-sun"></use></svg>
           <svg class="icon theme-icon theme-icon--moon" aria-hidden="true"><use href="assets/icons.svg#i-moon"></use></svg>
         </button>
-        <a class="btn btn--primary btn--sm header-cta" href="#download">Download</a>
+        <a class="btn btn--primary btn--sm header-cta" href="#download">Get Cadux</a>
         <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open menu">
           <span class="menu-box" aria-hidden="true"><span></span><span></span><span></span></span>
         </button>
@@ -100,20 +99,8 @@
 
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-atmosphere" aria-hidden="true">
-        <div class="hero-grid-lines"></div>
-        <div class="orb orb--lime"></div>
-        <div class="orb orb--iris"></div>
-      </div>
-
       <div class="container hero-grid">
         <div class="hero-copy reveal">
-          <a class="announce" href="#download">
-            <span class="announce-dot" aria-hidden="true"></span>
-            Cadux 1.0 <span class="announce-sep" aria-hidden="true"></span> Public beta
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
-          </a>
-
           <h1 id="hero-title">
             <span>Messaging that</span>
             <span>minds its</span>
@@ -124,8 +111,8 @@
 
           <div class="hero-actions">
             <a class="btn btn--primary btn--lg" href="#download">
-              Download Cadux
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg>
+              Download for Android
+              <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg>
             </a>
             <a class="btn btn--ghost btn--lg" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
               View the source
@@ -140,35 +127,13 @@
           </p>
 
           <ul class="platform-list" aria-label="Available platforms">
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-windows"></use></svg><span>Windows</span></li>
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-apple"></use></svg><span>macOS</span></li>
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-linux"></use></svg><span>Linux</span></li>
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg><span>Android</span></li>
-            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-apple"></use></svg><span>iOS</span></li>
+            <li><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg><span>Android app</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg><span>Web app</span></li>
           </ul>
         </div>
 
-        <div class="hero-visual reveal" data-tilt>
+        <div class="hero-visual reveal" data-tilt aria-hidden="true">
           <div class="device-stage">
-            <div class="stage-glow" aria-hidden="true"></div>
-
-            <div class="float-card float-card--secure">
-              <span class="float-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg></span>
-              <span class="float-copy">
-                <strong>End-to-end encrypted</strong>
-                <span>Just you and Mira</span>
-              </span>
-            </div>
-
-            <div class="float-card float-card--online">
-              <div class="avatar-stack" aria-hidden="true">
-                <span class="mini-avatar av--rose">M</span>
-                <span class="mini-avatar av--lilac">J</span>
-                <span class="mini-avatar av--teal">A</span>
-              </div>
-              <span class="float-copy"><strong>4 friends</strong><span>online now</span></span>
-            </div>
-
             <div class="phone-shell">
               <div class="phone">
                 <div class="phone-screen">
@@ -266,51 +231,38 @@
                 </div>
               </div>
             </div>
-
-            <div class="float-card float-card--voice">
-              <span class="voice-play"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-play"></use></svg></span>
-              <span class="voice-wave" aria-hidden="true">
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-              </span>
-              <span class="voice-time">0:12</span>
-            </div>
           </div>
         </div>
 
       </div>
 
-      <div class="hero-scroll" aria-hidden="true">
-        <span class="hero-scroll-line"></span>
-        <span>Scroll to explore</span>
-      </div>
     </section>
 
     <div class="ticker-band">
       <div class="ticker-track" aria-hidden="true">
         <div class="ticker-group">
-          <span>Private by default</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Open source</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>No ads, ever</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Everywhere you are</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Built to disappear</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
+          <span>Private by default</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>No ads, ever</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Phone and browser</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
         </div>
         <div class="ticker-group">
-          <span>Private by default</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Open source</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>No ads, ever</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Everywhere you are</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
-          <span>Built to disappear</span><svg class="icon"><use href="assets/icons.svg#i-sparkle"></use></svg>
+          <span>Private by default</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>No ads, ever</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Phone and browser</span><span class="ticker-sep" aria-hidden="true"></span>
+          <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
         </div>
       </div>
-      <p class="sr-only">Cadux is private by default, open source, ad-free, and available on all your devices.</p>
+      <p class="sr-only">Cadux is private by default, open source, ad-free, and available on Android and in the browser.</p>
     </div>
 
     <section class="section features" id="features" aria-labelledby="features-title">
       <div class="container">
         <div class="section-head section-head--split reveal">
           <div>
-            <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-sparkle"></use></svg> Why Cadux</p>
+            <p class="eyebrow">Why Cadux</p>
             <h2 class="section-title" id="features-title">Less noise.<br /><em>More you.</em></h2>
           </div>
           <p class="section-sub">Every part of Cadux is designed to get out of the way. No feeds, no algorithms, no little red badge begging for attention. Just the people you chose.</p>
@@ -425,56 +377,21 @@
             </div>
           </article>
 
-          <article class="bento-card bento-card--open reveal">
-            <div class="open-copy">
-              <p class="eyebrow eyebrow--on-dark"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-code"></use></svg> Built in the open</p>
-              <h3>Trust isn't a checkbox.</h3>
-              <p>Read every line, audit every claim, or build it yourself. Cadux is open source because privacy should be verifiable — not just promised.</p>
-              <div class="open-actions">
-                <a class="btn btn--light" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
-                  Explore the code <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
-                </a>
-                <span class="license-tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield"></use></svg> MIT licensed</span>
-              </div>
-            </div>
-            <div class="code-window" aria-hidden="true">
-              <div class="code-bar">
-                <span class="window-dots"><i></i><i></i><i></i></span>
-                <span class="code-file">trust.js</span>
-                <svg class="icon icon--fill"><use href="assets/icons.svg#i-github"></use></svg>
-              </div>
-              <pre class="code-body"><code><span class="tok-comment">// privacy isn't a feature flag</span>
-<span class="tok-kw">const</span> cadux = <span class="tok-fn">createMessenger</span>({
-  encryption: <span class="tok-str">'end-to-end'</span>,
-  ads: <span class="tok-kw">false</span>,
-  trackers: <span class="tok-kw">false</span>,
-  source: <span class="tok-str">'public'</span>,
-});
-
-<span class="tok-kw">await</span> cadux.<span class="tok-fn">connect</span>(<span class="tok-str">'you'</span>);</code></pre>
-              <div class="code-footer">
-                <span><i class="online-dot"></i> All systems transparent</span>
-                <span class="code-lang">JavaScript</span>
-              </div>
-            </div>
-          </article>
-
-
         </div>
 
         <div class="feature-chips reveal">
           <span class="chips-label">The little things</span>
           <ul>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Voice notes</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Read receipts</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Message editing</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Reactions</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Disappearing messages</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Custom themes</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Keyboard-first</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Offline drafts</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Multi-device sync</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg> Invite links</li>
+            <li>Voice notes</li>
+            <li>Read receipts</li>
+            <li>Message editing</li>
+            <li>Reactions</li>
+            <li>Disappearing messages</li>
+            <li>Custom themes</li>
+            <li>Keyboard-first</li>
+            <li>Offline drafts</li>
+            <li>Multi-device sync</li>
+            <li>Invite links</li>
           </ul>
         </div>
       </div>
@@ -484,7 +401,7 @@
       <div class="container">
         <div class="section-head section-head--split reveal">
           <div>
-            <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-message"></use></svg> A day in Cadux</p>
+            <p class="eyebrow">A day in Cadux</p>
             <h2 class="section-title" id="product-title">One calm place<br />for <em>all of it.</em></h2>
           </div>
           <p class="section-sub">Quick check-ins, group plans, a call that runs long, the photo you had to share. Switch conversations in the preview below — go on, poke around.</p>
@@ -503,9 +420,9 @@
             </div>
 
             <div class="app-body">
-              <aside class="app-rail" aria-label="Workspace navigation">
+              <div class="app-rail">
                 <span class="rail-brand" aria-hidden="true">
-                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9.5" fill="#c8ff5e" /><path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" /><circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" /></svg>
+                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9.5" fill="#cdef6f" /><path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" /><circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" /></svg>
                 </span>
                 <div class="rail-nav">
                   <button class="rail-btn is-active" type="button" aria-label="Messages" title="Messages"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-message"></use></svg></button>
@@ -517,9 +434,9 @@
                   <button class="rail-btn" type="button" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg></button>
                   <span class="avatar av--lime rail-avatar">S</span>
                 </div>
-              </aside>
+              </div>
 
-              <aside class="app-sidebar" aria-label="Conversations">
+              <div class="app-sidebar">
                 <div class="sidebar-head">
                   <h3>Messages</h3>
                   <button class="icon-btn icon-btn--sm" type="button" aria-label="New message"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg></button>
@@ -573,7 +490,7 @@
                   <span class="me-copy"><strong>Shourya</strong><span><i class="online-dot"></i> Available</span></span>
                   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg>
                 </div>
-              </aside>
+              </div>
 
               <div class="app-chat">
                 <div class="app-mobile-tabs" aria-label="Choose a conversation">
@@ -599,7 +516,7 @@
                   </div>
                 </header>
 
-                <div class="app-messages" data-messages role="log" aria-label="Conversation messages">
+                <div class="app-messages" data-messages role="log" aria-label="Conversation messages" tabindex="0">
                   <div class="thread-day"><span>Today</span></div>
 
                   <div class="app-msg">
@@ -669,7 +586,7 @@
 
               </div>
 
-              <aside class="app-info" aria-label="Conversation details">
+              <div class="app-info">
                 <div class="info-head"><h3>Details</h3><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-more"></use></svg></div>
                 <div class="info-person">
                   <span class="avatar avatar--lg group-avatar" data-info-avatar aria-hidden="true">DC</span>
@@ -690,29 +607,21 @@
                   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg>
                   <span><strong>End-to-end encrypted</strong><span>Only members can read this chat</span></span>
                 </div>
-              </aside>
+              </div>
             </div>
           </div>
 
-          <div class="call-pip" aria-hidden="true">
-            <div class="call-pip-wave"><i></i><i></i><i></i><i></i><i></i></div>
-            <span class="call-pip-copy"><strong>Design sync</strong><span>12:04 · encrypted</span></span>
-            <span class="call-pip-btn"><svg class="icon"><use href="assets/icons.svg#i-mic"></use></svg></span>
-            <span class="call-pip-btn call-pip-btn--end"><svg class="icon"><use href="assets/icons.svg#i-phone"></use></svg></span>
-          </div>
-
-          <p class="demo-hint"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-sparkle"></use></svg> Switch conversations. Try sending a message — nothing leaves this page.</p>
+          <p class="demo-hint">Switch conversations. Try sending a message — nothing leaves this page.</p>
         </div>
       </div>
     </section>
 
 
     <section class="section security" id="security" aria-labelledby="security-title">
-      <span class="security-ghost" aria-hidden="true">private</span>
       <div class="container">
         <div class="security-grid">
           <div class="security-copy reveal">
-            <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg> Security, in the open</p>
+            <p class="eyebrow">Security, in the open</p>
             <h2 class="section-title" id="security-title">We can't read your messages.<br /><em>That's the point.</em></h2>
             <p class="security-lede">Your conversations belong to you — not to an ad network, a data broker, or us. Cadux is built on end-to-end encryption and code anyone can check.</p>
 
@@ -769,12 +678,8 @@
               </div>
               <div class="terminal-footer">
                 <span><i class="online-dot"></i> 6 checks passed</span>
-                <span>Cadux 1.0</span>
+                <span>Local report</span>
               </div>
-            </div>
-            <div class="terminal-badge" aria-hidden="true">
-              <span class="float-icon"><svg class="icon"><use href="assets/icons.svg#i-key"></use></svg></span>
-              <span><strong>Your keys. Your messages.</strong><span>Not even we can peek.</span></span>
             </div>
           </div>
         </div>
@@ -784,96 +689,45 @@
     <section class="section download" id="download" aria-labelledby="download-title">
       <div class="container">
         <div class="download-panel reveal">
-          <div class="download-atmosphere" aria-hidden="true"></div>
           <div class="download-head">
             <div>
-              <p class="eyebrow eyebrow--on-dark"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg> Get Cadux</p>
-              <h2 class="section-title" id="download-title">Take the conversation<br /><em>with you.</em></h2>
-              <p>Free, open source, and ready for whatever you're on. Pick a platform — your conversations arrive the moment you sign in.</p>
+              <p class="eyebrow">Get Cadux</p>
+              <h2 class="section-title" id="download-title">Yours on Android.<br /><em>And on the web.</em></h2>
+              <p>Install the app, or open Cadux in your browser. Same conversations, same keys — no compromises.</p>
             </div>
-            <span class="download-badge"><i class="online-dot"></i> Public beta · v1.0</span>
           </div>
 
           <div class="download-grid">
-            <a class="download-card" data-os="windows" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener" aria-label="Download Cadux for Windows">
-              <span class="download-top">
-                <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-windows"></use></svg></span>
-                <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
-              </span>
-              <span class="download-meta">
-                <span class="download-name">Windows <span class="os-badge">For you</span></span>
-                <span class="download-sub">Windows 10+ · 64-bit</span>
-              </span>
-            </a>
-
-            <a class="download-card" data-os="macos" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener" aria-label="Download Cadux for macOS">
-              <span class="download-top">
-                <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-apple"></use></svg></span>
-                <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
-              </span>
-              <span class="download-meta">
-                <span class="download-name">macOS <span class="os-badge">For you</span></span>
-                <span class="download-sub">Apple silicon &amp; Intel</span>
-              </span>
-            </a>
-
-            <a class="download-card" data-os="linux" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener" aria-label="Download Cadux for Linux">
-              <span class="download-top">
-                <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-linux"></use></svg></span>
-                <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
-              </span>
-              <span class="download-meta">
-                <span class="download-name">Linux <span class="os-badge">For you</span></span>
-                <span class="download-sub">AppImage &amp; .deb</span>
-              </span>
-            </a>
-
-            <a class="download-card" data-os="android" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener" aria-label="Download Cadux for Android">
+            <a class="download-card download-card--primary" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">
               <span class="download-top">
                 <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-android"></use></svg></span>
                 <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
               </span>
               <span class="download-meta">
-                <span class="download-name">Android <span class="os-badge">For you</span></span>
-                <span class="download-sub">Android 9 and later</span>
+                <span class="download-name">Android</span>
+                <span class="download-sub">Android 9 and later · APK</span>
               </span>
+              <span class="download-cta">Download the app <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg></span>
             </a>
 
-            <a class="download-card" data-os="ios" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener" aria-label="Download Cadux for iPhone and iPad">
+            <!-- Placeholder web app URL — update when the web client ships. -->
+            <a class="download-card" href="https://app.cadux.chat" target="_blank" rel="noopener">
               <span class="download-top">
-                <span class="download-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-apple"></use></svg></span>
+                <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg></span>
                 <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
               </span>
               <span class="download-meta">
-                <span class="download-name">iOS <span class="os-badge">For you</span></span>
-                <span class="download-sub">iPhone &amp; iPad</span>
+                <span class="download-name">Web</span>
+                <span class="download-sub">Any modern browser · Nothing to install</span>
               </span>
+              <span class="download-cta">Open Cadux Web <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></span>
             </a>
           </div>
 
           <div class="download-foot">
-            <p>Every build lives on GitHub, with notes and checksums. <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">Browse releases <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></a></p>
-            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> Free forever · No ads · Open source</p>
+            <p>Free and open source. Builds are published on GitHub with notes and checksums. <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">Browse releases <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></a></p>
+            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> No ads · No trackers</p>
           </div>
-        </div>
-
-        <div class="source-strip reveal">
-          <div class="source-copy">
-            <span class="source-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-code"></use></svg></span>
-            <div>
-              <strong>This site is open source, too.</strong>
-              <p>Clone it, remix it, or host your own copy.</p>
-            </div>
-          </div>
-          <div class="source-clone">
-            <code id="clone-command">git clone https://github.com/CadenceaOfficial/cadux.git</code>
-            <button type="button" data-copy="clone-command" aria-label="Copy clone command">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg>
-            </button>
-          </div>
-          <a class="btn btn--ghost btn--sm" href="https://github.com/CadenceaOfficial/cadux/archive/refs/heads/main.zip" target="_blank" rel="noopener">
-            Download source <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg>
-          </a>
         </div>
       </div>
     </section>
@@ -881,7 +735,7 @@
     <section class="section faq" id="faq" aria-labelledby="faq-title">
       <div class="container faq-grid">
         <div class="faq-intro reveal">
-          <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-message"></use></svg> Questions</p>
+          <p class="eyebrow">Questions</p>
           <h2 class="section-title" id="faq-title">Good<br /><em>questions.</em></h2>
           <p>Everything you might want to know before you move your conversations over. Can't find it here? We're one issue away.</p>
           <a class="faq-contact" href="https://github.com/CadenceaOfficial/cadux/issues/new" target="_blank" rel="noopener">
@@ -898,7 +752,7 @@
           </details>
           <details name="faq">
             <summary><span>Which platforms can I use?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Cadux runs on Windows, macOS, Linux, Android, and iOS. Your chats, drafts, and read state sync across all of them, so you can start on your phone and finish at your desk.</p></div>
+            <div class="faq-answer"><p>Cadux runs on Android and in the browser. Install the app on your phone, or open the web app on any modern browser. Your chats, drafts, and read state sync between them, so you can start on your phone and finish at your desk.</p></div>
           </details>
           <details name="faq">
             <summary><span>How private is it, really?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
@@ -914,7 +768,7 @@
           </details>
           <details name="faq">
             <summary><span>Where do I download the app?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>From the <a href="#download">download section</a> above or the <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">GitHub Releases page</a>. Every build is published in the open, alongside its release notes.</p></div>
+            <div class="faq-answer"><p>From the <a href="#download">download section</a> above: install the Android app, or open Cadux Web in your browser. Android builds are published on the <a href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">GitHub Releases page</a> alongside their release notes.</p></div>
           </details>
           <details name="faq">
             <summary><span>Something's broken. How do I tell you?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
@@ -931,7 +785,7 @@
         <div class="footer-brand">
           <a class="brand" href="index.html" aria-label="Cadux home">
             <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="9.5" fill="#c8ff5e" />
+              <rect width="32" height="32" rx="9.5" fill="#cdef6f" />
               <path d="M21.7 10.7a7 7 0 1 0 0 10.6" fill="none" stroke="#0a0a0d" stroke-width="3.1" stroke-linecap="round" />
               <circle cx="22.7" cy="16" r="1.7" fill="#0a0a0d" />
             </svg>
@@ -984,7 +838,7 @@
 
   <div class="toast" role="status" aria-live="polite" aria-atomic="true">
     <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>
-    <span>Copied to clipboard</span>
+    <span>Preview only</span>
   </div>
 
   <script src="js/main.js"></script>

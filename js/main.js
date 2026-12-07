@@ -14,7 +14,7 @@
 
   function syncThemeUI(theme) {
     root.dataset.theme = theme;
-    if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#08080b" : "#f4f2eb");
+    if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#0a0a0b" : "#f6f5f1");
     themeToggles.forEach((button) => {
       const next = theme === "dark" ? "light" : "dark";
       button.setAttribute("aria-label", `Switch to ${next} theme`);
@@ -173,7 +173,7 @@
   }
 
   /* ----------------------------------------------------------
-     Toast + copy buttons
+     Toast
      ---------------------------------------------------------- */
   const toast = $(".toast");
   let toastTimer = 0;
@@ -185,61 +185,6 @@
     toast.classList.add("is-visible");
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2800);
-  }
-
-  async function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch (error) {
-        /* Permission can be denied in embeds and background tabs — fall through. */
-      }
-    }
-    const field = document.createElement("textarea");
-    field.value = text;
-    field.setAttribute("readonly", "");
-    field.style.position = "fixed";
-    field.style.opacity = "0";
-    document.body.appendChild(field);
-    field.select();
-    const copied = document.execCommand("copy");
-    field.remove();
-    if (!copied) throw new Error("Copy failed");
-  }
-
-  $$("[data-copy]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const source = document.getElementById(button.getAttribute("data-copy"));
-      if (!source) return;
-      try {
-        await copyText(source.textContent.trim());
-        showToast("Clone command copied");
-      } catch (error) {
-        showToast("Copy failed — select the command instead");
-      }
-    });
-  });
-
-  /* ----------------------------------------------------------
-     Recommend the right download
-     ---------------------------------------------------------- */
-  function detectOS() {
-    const ua = navigator.userAgent || "";
-    if (/android/i.test(ua)) return "android";
-    if (/iphone|ipad|ipod/i.test(ua)) return "ios";
-    if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return "ios";
-    const platform = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
-    if (platform.includes("win")) return "windows";
-    if (platform.includes("mac")) return "macos";
-    if (platform.includes("linux")) return "linux";
-    return null;
-  }
-
-  const detectedOS = detectOS();
-  if (detectedOS) {
-    const card = document.querySelector(`.download-card[data-os="${detectedOS}"]`);
-    if (card) card.classList.add("is-recommended");
   }
 
   /* ----------------------------------------------------------
