@@ -29,6 +29,8 @@ npm audit --audit-level=moderate
 - Production build: passed. Rolldown reports the lazily loaded messaging bundle at about 603 kB minified, and reports module-directive warnings in React Router. Static marketing scripts are intentionally retained as non-module files.
 - `npm audit --audit-level=moderate`: 0 vulnerabilities.
 - `git diff --check`: passed.
+- Live GitHub Pages Chrome check: homepage CTA navigated to `/cadux/app/login`, Google button was enabled, 375px page had no horizontal overflow, and direct dynamic chat route returned to login with no runtime errors. OAuth was not clicked.
+- GitHub Actions Pages workflow completed successfully after `e4de94f` was pushed to `main`.
 
 ## Not covered by local tests
 

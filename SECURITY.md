@@ -15,19 +15,19 @@ This document describes the current development branch. It is not an independent
 ## Known limitations and risks
 
 - **High — app-level message encryption is not implemented.** Message bodies are readable Firestore fields. This build does not use end-to-end encryption or claim AES-256-GCM/KMS protection. Authorized Firebase services and project administrators can access stored message text. Complete server-side encryption and key management before relying on application-level encryption requirements.
-- **High — production integration is unverified.** The registered Firebase web configuration was not provided, Firestore Rules/indexes are not deployed, Google sign-in was not tested against the real project/domain, and App Check is not enforced.
+- **High — production integration is partly unverified.** The registered Firebase web configuration is supplied to the Pages build from repository Actions variables, but Firestore Rules/indexes are not deployed, actual Google OAuth has not been completed, and App Check is not enforced.
 - **High — current Terms are placeholders.** The onboarding flow can record acceptance of a draft placeholder. Replace the text, bump the version/hash, update the same hash in Rules, and review existing acceptance records before production use.
 - **Medium — age is self-declared.** The date is checked against the 18+ threshold by client and Rules, but this is not independent identity or age verification.
 - **Medium — abuse controls are incomplete.** No app-specific rate limits, bot challenge, or abuse monitoring is implemented. Firebase Auth/provider protections are not a substitute for application-wide rate limiting.
 - **Medium — retention and account deletion are not automated.** Expired messages are unreadable through Rules after their timestamp, but physical cleanup needs Firestore TTL configuration. Account deletion requires a trusted cleanup service and a retention policy.
 - **Medium — backup and restore are not configured or tested.** Set up access-controlled backups and an isolated restore test before production data is stored.
-- **Medium — current GitHub Pages deployment does not publish the app.** Its workflow remains unchanged and cannot deliver the Firebase Hosting response headers configured here.
+- **Medium — GitHub Pages response headers are not configurable here.** The app is published under `/cadux/`, but CSP/HSTS and other Firebase Hosting response headers in `firebase.json` only apply if a future deployment uses Firebase Hosting.
 - Cloud Storage is not enabled; uploads are not implemented. Cloud Functions and KMS are not configured.
 - Firebase Rules authorize current client operations but do not provide server-side rate limiting, admin audit trails, message encryption, or trusted deletion processing.
 
 ## Testing boundaries
 
-Local Rules tests use synthetic data and a demo emulator project. Browser tests check routes, guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, and representative responsive sizes. They do not verify production OAuth, production host/domain behavior, App Check enforcement, Cloud Functions, KMS, storage, backups, or a third-party security assessment.
+Local Rules tests use synthetic data and a demo emulator project. Browser tests check routes, guards without Firebase configuration, theme persistence, configured response headers in the Hosting emulator, Pages-path routing, and representative responsive sizes. A live browser check verified the homepage CTA reaches the published login route and the Google button is enabled; it did not complete OAuth. App Check enforcement, Cloud Functions, KMS, storage, backups, and a third-party security assessment remain unverified.
 
 No production data, Firebase deployment, GitHub Pages setting, or external service was changed as part of the implementation work.
 

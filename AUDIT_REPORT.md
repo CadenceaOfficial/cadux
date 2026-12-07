@@ -153,3 +153,10 @@ With the user's explicit approval to update GitHub Pages and publish, the featur
 - The workflow change and feature code are still on `feature/cadux-messaging-app`; the live site remains unchanged until these updates are merged to `main` and the Pages workflow completes.
 - Firebase Authentication's public configuration listed `cadenceaofficial.github.io` as an authorized domain. No Firebase Authentication settings or production Firestore rules were modified.
 - Remaining release gaps from the implementation update remain: legal placeholders, unimplemented app-level server-side encryption/KMS, incomplete abuse/lifecycle services, and unverified end-to-end sign-in.
+
+### Live deployment result
+
+- The feature branch was fast-forwarded to `main` at `e4de94f`; GitHub Pages workflow run `47789828031` completed successfully.
+- Live Chrome verification confirmed the promotional CTA navigates to `https://cadenceaofficial.github.io/cadux/app/login`, the page renders the Cadux login screen, and the Google sign-in button is enabled.
+- A direct visit to a dynamic `/cadux/app/chat/...` URL loaded the Pages fallback and redirected to `/cadux/app/login`. At 375px viewport width the login page had no horizontal overflow, and the browser reported no runtime exceptions.
+- This verifies route delivery and client initialization, not completion of a Google OAuth session. Firestore Rules/indexes and Firebase Hosting configuration remain undeployed.
