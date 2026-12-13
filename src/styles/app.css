@@ -1,4 +1,6 @@
 /* The app uses the Cadux site's existing color and typography tokens. */
+@import "../../css/design-tokens.css";
+
 .app-router-body { min-width: 320px; min-height: 100vh; }
 .app-router-body #root { min-height: 100vh; }
 .public-route-page { min-height: 100vh; background: var(--bg); color: var(--text); }
