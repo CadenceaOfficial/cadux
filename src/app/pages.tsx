@@ -5,6 +5,7 @@ import { updateProfile } from "firebase/auth";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
 import { reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
+import { AccountMenuSlot, useAppShell } from "./AppFrame";
 import {
   changeUsername,
   checkDirectUsername,
@@ -339,6 +340,45 @@ function formatClock(timestamp: { toDate: () => Date } | null | undefined): stri
   return timestamp ? timestamp.toDate().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 }
 
+function formatDayLabel(timestamp: { toDate: () => Date } | null | undefined): { key: string; label: string } {
+  if (!timestamp) return { key: "today", label: "Today" };
+  const date = timestamp.toDate();
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const yesterdayKey = `${yesterday.getFullYear()}-${yesterday.getMonth()}-${yesterday.getDate()}`;
+  if (key === todayKey) return { key, label: "Today" };
+  if (key === yesterdayKey) return { key, label: "Yesterday" };
+  return {
+    key,
+    label: date.toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+      year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
+    }),
+  };
+}
+
+function useInlineDetailsViewport(): boolean {
+  const [inline, setInline] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    return window.matchMedia("(min-width: 1200px)").matches;
+  });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia("(min-width: 1200px)");
+    const update = () => setInline(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, []);
+  return inline;
+}
+
+const COMPOSER_EMOJIS = ["🙂", "😄", "❤️", "👍", "🔥", "🎉", "🙏", "👀", "☕", "✨", "💬", "✅"] as const;
+
 function cancelMessageListAutoScroll(frame: { current: number | null }) {
   if (frame.current !== null) cancelAnimationFrame(frame.current);
   frame.current = null;
@@ -487,34 +527,115 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
   collapsed: boolean;
   onToggle: () => void;
 }) {
+  const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, username: shellUsername, displayName: shellDisplayName } = useAppShell();
   const [search, setSearch] = useState("");
   const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames).toLowerCase().includes(search.toLowerCase())), [conversations, memberStates, profileNames, search, userId]);
+  const contacts = useMemo(() => {
+    const entries = new Map<string, { peerId: string; conversationId: string; name: string; avatar: string }>();
+    for (const conversation of conversations) {
+      if (conversation.kind !== "direct") continue;
+      const peerId = conversation.memberIds.find((id) => id !== userId);
+      if (!peerId || entries.has(peerId)) continue;
+      entries.set(peerId, {
+        peerId,
+        conversationId: conversation.id,
+        name: memberStates[conversation.id]?.nicknames[peerId] || profileNames[peerId] || "Cadux member",
+        avatar: profileAvatars[peerId] ?? "🙂",
+      });
+    }
+    return Array.from(entries.values());
+  }, [conversations, memberStates, profileAvatars, profileNames, userId]);
+
+  const resolvedUsername = username || shellUsername;
+  const resolvedAvatar = profileAvatar || shellAvatar;
+  const headingLabel = railSection === "calls" ? "Calls" : railSection === "contacts" ? "Contacts" : railSection === "files" ? "Files" : "Messages";
 
   return (
     <aside className={`conversation-sidebar${selectedId ? " has-selection" : ""}`} aria-label="Conversations" inert={collapsed}>
-      <div className="conversation-sidebar-head"><button className="icon-button conversation-sidebar-toggle" type="button" onClick={onToggle} aria-label="Hide conversations" title="Hide conversations"><Icon name="arrow-left" /></button><h1>Messages</h1></div>
-      <label className="conversation-search"><Icon name="search" /><span className="sr-only">Search conversations</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" /></label>
-      <NewConversationForms userId={userId} onCreated={onCreated} />
-      <div className="conversation-list" role="list" aria-label="Your conversations">
-        {filtered.map((conversation) => {
-          const title = conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames);
-          const active = selectedId === conversation.id;
-          const state = memberStates[conversation.id];
-          const unread = Boolean(conversation.lastMessageId
-            && conversation.lastMessageSenderId !== userId
-            && state?.lastReadMessageId !== conversation.lastMessageId);
-          return (
-            <Link className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} onClick={() => { try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ } }} aria-current={active ? "page" : undefined} role="listitem">
-              <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</span>
-              <span className="conversation-item-copy"><strong>{title}</strong><span>{conversation.lastMessageId && state?.hiddenMessageIds.includes(conversation.lastMessageId) ? "Message removed" : conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation")}</span></span>
-              <span className="conversation-item-time">{formatClock(conversation.lastMessageAt)}</span>
-              {unread && <span className="conversation-unread-dot" role="img" aria-label="Unread messages" />}
-            </Link>
-          );
-        })}
-        {!filtered.length && <p className="conversation-empty">{search ? "No conversations match that search." : "Your conversations will appear here."}</p>}
+      <div className="conversation-sidebar-head">
+        <h1>{headingLabel}</h1>
+        <div className="conversation-sidebar-actions">
+          <button className="icon-button conversation-sidebar-toggle" type="button" onClick={onToggle} aria-label="Hide conversations" title="Hide conversations"><Icon name="arrow-left" /></button>
+          <NewConversationForms userId={userId} onCreated={(id) => { setRailSection("messages"); onCreated(id); }} />
+        </div>
       </div>
-      <div className="conversation-sidebar-user"><span className="app-user-avatar" aria-hidden="true">{profileAvatar}</span><span className="conversation-sidebar-id"><strong>Your username</strong><span>{username ? `@${username}` : "Choose one in Settings"}</span></span></div>
+
+      {railSection === "messages" && <>
+        <label className="conversation-search"><Icon name="search" /><span className="sr-only">Search conversations</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" /></label>
+        <div className="conversation-list" role="list" aria-label="Your conversations">
+          {filtered.map((conversation) => {
+            const title = conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames);
+            const active = selectedId === conversation.id;
+            const state = memberStates[conversation.id];
+            const unread = Boolean(conversation.lastMessageId
+              && conversation.lastMessageSenderId !== userId
+              && state?.lastReadMessageId !== conversation.lastMessageId);
+            const preview = conversation.lastMessageId && state?.hiddenMessageIds.includes(conversation.lastMessageId)
+              ? "Message removed"
+              : conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation");
+            return (
+              <Link className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} onClick={() => { try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ } }} aria-current={active ? "page" : undefined} role="listitem">
+                <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</span>
+                <span className="conversation-item-copy">
+                  <span className="conversation-item-row"><strong>{title}</strong><span className="conversation-item-time">{formatClock(conversation.lastMessageAt)}</span></span>
+                  <span className="conversation-item-row"><span className="conversation-item-preview">{preview}</span>{unread && <span className="conversation-unread-dot" role="img" aria-label="Unread messages" />}</span>
+                </span>
+              </Link>
+            );
+          })}
+          {!filtered.length && <p className="conversation-empty">{search ? "No conversations match that search." : "Your conversations will appear here."}</p>}
+        </div>
+      </>}
+
+      {railSection === "calls" && (
+        <div className="rail-section-panel">
+          <span className="rail-section-icon"><Icon name="phone" /></span>
+          <h2>Voice &amp; video calls</h2>
+          <p>Voice and video calling are not enabled in this Firebase web build yet. Text conversations are ready in Messages.</p>
+          <button className="btn btn--primary btn--sm" type="button" onClick={() => setRailSection("messages")}>Open Messages</button>
+        </div>
+      )}
+
+      {railSection === "contacts" && (
+        <div className="rail-section-panel rail-section-panel--list">
+          <p className="small-note">Direct conversation contacts appear below. Use the + button above to find someone by username.</p>
+          <div className="conversation-list" role="list" aria-label="Contacts">
+            {contacts.map((contact) => (
+              <Link key={contact.peerId} className="conversation-item" to={`${ROUTES.chat}/${contact.conversationId}`} onClick={() => setRailSection("messages")} role="listitem">
+                <span className="conversation-avatar">{contact.avatar}</span>
+                <span className="conversation-item-copy">
+                  <span className="conversation-item-row"><strong>{contact.name}</strong></span>
+                  <span className="conversation-item-row"><span className="conversation-item-preview">Open direct conversation</span></span>
+                </span>
+              </Link>
+            ))}
+            {!contacts.length && <p className="conversation-empty">No direct contacts yet. Use + to start a conversation by username.</p>}
+          </div>
+          <div className="rail-section-footer-actions">
+            <Link className="btn btn--ghost btn--sm" to={ROUTES.profile}>Your profile</Link>
+            <button className="btn btn--primary btn--sm" type="button" onClick={() => setRailSection("messages")}>Messages</button>
+          </div>
+        </div>
+      )}
+
+      {railSection === "files" && (
+        <div className="rail-section-panel">
+          <span className="rail-section-icon"><Icon name="file" /></span>
+          <h2>Shared files</h2>
+          <p>File attachments and shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>
+          <button className="btn btn--primary btn--sm" type="button" onClick={() => setRailSection("messages")}>Open Messages</button>
+        </div>
+      )}
+
+      <div className="conversation-sidebar-user">
+        {isCompactViewport ? <AccountMenuSlot /> : <span className="app-user-avatar" aria-hidden="true">{resolvedAvatar}</span>}
+        <span className="conversation-sidebar-id">
+          <strong>{resolvedUsername ? `@${resolvedUsername}` : shellDisplayName}</strong>
+          <span className="user-availability"><i className="availability-dot" aria-hidden="true" />Available</span>
+        </span>
+        {isCompactViewport && <AppThemeButton compact />}
+        <Link className="icon-button sidebar-settings-link" to={ROUTES.settings} aria-label="Settings" title="Settings"><Icon name="settings" /></Link>
+      </div>
     </aside>
   );
 }
@@ -541,9 +662,20 @@ function MessageRow({ message, own, senderName, senderAvatar, grouped, onContext
   useEffect(() => () => cancelHold(), []);
   return (
     <article className={`message-row${own ? " is-own" : ""}${grouped ? " is-grouped" : ""}`}>
-      {!grouped && <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time></div>}
-      <div className="message-bubble-wrap"><p ref={bubbleRef} className="message-bubble" tabIndex={0} aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`} onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); openMenu(); } }} onContextMenu={(event) => { event.preventDefault(); if (holdTriggered.current) { holdTriggered.current = false; return; } openMenu(); }} onPointerDown={(event) => { holdTriggered.current = false; if (event.pointerType === "touch") startTouchHold(); }} onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold} onTouchStart={startTouchHold} onTouchEnd={cancelHold} onTouchCancel={cancelHold}>{message.text}</p></div>
-      {message.expiresAt && <span className="message-expiry">Expires {formatClock(message.expiresAt)}</span>}
+      {!own && <span className={`message-sender-avatar${grouped ? " is-spacer" : ""}`} aria-hidden="true">{grouped ? "" : senderAvatar}</span>}
+      <div className="message-row-body">
+        {!grouped && (
+          <div className="message-meta">
+            <strong>{own ? "You" : senderName}</strong>
+            <time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time>
+            {own && <span className="msg-tick" aria-label={message.createdAt ? "Sent" : "Sending"}><Icon name={message.createdAt ? "check-check" : "check"} /></span>}
+          </div>
+        )}
+        <div className="message-bubble-wrap">
+          <p ref={bubbleRef} className="message-bubble" tabIndex={0} aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`} onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); openMenu(); } }} onContextMenu={(event) => { event.preventDefault(); if (holdTriggered.current) { holdTriggered.current = false; return; } openMenu(); }} onPointerDown={(event) => { holdTriggered.current = false; if (event.pointerType === "touch") startTouchHold(); }} onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold} onTouchStart={startTouchHold} onTouchEnd={cancelHold} onTouchCancel={cancelHold}>{message.text}</p>
+        </div>
+        {message.expiresAt && <span className="message-expiry">Expires {formatClock(message.expiresAt)}</span>}
+      </div>
     </article>
   );
 }
@@ -568,22 +700,69 @@ function NicknameEditor({ conversationId, memberId, value, onSave, onRemove }: {
   return <form className="nickname-editor" onSubmit={(event) => void save(event)}><label className="field-label" htmlFor={`nickname-${conversationId}-${memberId}`}>Your name for this member</label><div className="nickname-editor-row"><input id={`nickname-${conversationId}-${memberId}`} className="text-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={100} placeholder="Use their Cadux name" /><button className="btn btn--primary btn--sm" type="submit" disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save"}</button>{value && <button className="btn btn--ghost btn--sm" type="button" onClick={() => void remove()} disabled={busy}>Remove</button>}</div>{status && <p className="small-note" role="status">{status}</p>}</form>;
 }
 
-function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, userId, open, onClose, onDurationChange, onSaveNickname, onRemoveNickname }: {
+function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, userId, open, isDrawer, onClose, onSearchThread, onDurationChange, onSaveNickname, onRemoveNickname }: {
   conversation: ConversationItem;
   profileNames: Record<string, string>;
   profileAvatars: Record<string, string>;
   nicknames: Record<string, string>;
   userId: string;
   open: boolean;
+  isDrawer: boolean;
   onClose: () => void;
+  onSearchThread: () => void;
   onDurationChange: (seconds: number) => void;
   onSaveNickname: (id: string, value: string) => Promise<void>;
   onRemoveNickname: (id: string) => Promise<void>;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const personalNamesRef = useRef<HTMLElement>(null);
+  const disappearingRef = useRef<HTMLSelectElement>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [mediaExpanded, setMediaExpanded] = useState(false);
+  const muteStorageKey = `cadux-muted-${userId}-${conversation.id}`;
+  const [muted, setMuted] = useState<boolean>(() => {
+    try { return localStorage.getItem(muteStorageKey) === "1"; }
+    catch { return false; }
+  });
+
   useEffect(() => {
-    if (!open) return;
+    try { setMuted(localStorage.getItem(muteStorageKey) === "1"); }
+    catch { setMuted(false); }
+    setOptionsOpen(false);
+    setPinnedExpanded(false);
+    setMediaExpanded(false);
+  }, [muteStorageKey]);
+
+  function toggleNotifications() {
+    setMuted((current) => {
+      const next = !current;
+      try {
+        if (next) localStorage.setItem(muteStorageKey, "1");
+        else localStorage.removeItem(muteStorageKey);
+      } catch { /* Ignore storage restrictions. */ }
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    if (!optionsOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!optionsRef.current?.contains(event.target as Node)) setOptionsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOptionsOpen(false); };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [optionsOpen]);
+
+  useEffect(() => {
+    if (!open || !isDrawer) return;
     const oldOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     closeRef.current?.focus();
@@ -601,25 +780,110 @@ function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, us
   // onClose only changes this component's open state, so keep the listener
   // while the dialog is open instead of re-focusing on every parent render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, isDrawer]);
+
   const members = [
     ...conversation.memberIds.map((id) => ({ id, name: id === userId ? "You" : nicknames[id] || profileNames[id] || "Cadux member", avatar: profileAvatars[id] ?? "🙂" })),
     ...Array.from({ length: conversation.deletedParticipantCount ?? 0 }, (_, index) => ({ id: `deleted-${index}`, name: "Deleted Account", avatar: "⚪" })),
   ];
+
   if (!open) return null;
-  return createPortal(
-    <div className="details-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside ref={dialogRef} className="chat-details is-open" role="dialog" aria-modal="true" aria-labelledby="details-title" aria-label="Conversation details">
-        <div className="details-head"><h2 id="details-title">Details</h2><button ref={closeRef} className="icon-button details-close" type="button" onClick={onClose} aria-label="Close details"><Icon name="close" /></button></div>
-        <div className="details-conversation-avatar">{conversationAvatar(conversation, userId, profileAvatars)}</div>
+
+  const panel = (
+    <aside
+      ref={dialogRef}
+      className={`chat-details${isDrawer ? " is-open" : ""}`}
+      role={isDrawer ? "dialog" : undefined}
+      aria-modal={isDrawer ? "true" : undefined}
+      aria-labelledby="details-title"
+      aria-label="Conversation details"
+    >
+      <div className="details-head">
+        <h2 id="details-title">Details</h2>
+        <div className="details-head-actions" ref={optionsRef}>
+          <button
+            className="icon-button details-more-button"
+            type="button"
+            onClick={() => setOptionsOpen((value) => !value)}
+            aria-haspopup="menu"
+            aria-expanded={optionsOpen}
+            aria-label="Conversation options"
+            title="Conversation options"
+          >
+            <Icon name="more" />
+          </button>
+          {optionsOpen && (
+            <div className="details-options-menu" role="menu" aria-label="Conversation options">
+              <button type="button" role="menuitem" onClick={() => { setOptionsOpen(false); onSearchThread(); if (isDrawer) onClose(); }}>
+                <Icon name="search" />Search messages
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setOptionsOpen(false); personalNamesRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }}>
+                <Icon name="users" />Personal names
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setOptionsOpen(false); disappearingRef.current?.focus(); }}>
+                <Icon name="clock" />Disappearing messages
+              </button>
+              {!isDrawer && (
+                <button type="button" role="menuitem" onClick={() => { setOptionsOpen(false); onClose(); }}>
+                  <Icon name="close" />Hide details
+                </button>
+              )}
+            </div>
+          )}
+          {isDrawer && <button ref={closeRef} className="icon-button details-close" type="button" onClick={onClose} aria-label="Close details"><Icon name="close" /></button>}
+        </div>
+      </div>
+
+      <div className="details-hero">
+        <div className={`details-conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</div>
         <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames, nicknames)}</h3>
         <p className="details-member-count">{conversation.memberIds.length} active {conversation.memberIds.length === 1 ? "member" : "members"}{conversation.deletedParticipantCount ? ` · ${conversation.deletedParticipantCount} deleted account${conversation.deletedParticipantCount === 1 ? "" : "s"}` : ""}</p>
-        <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
-        <section className="details-section"><h4>Personal names</h4><p className="small-note">Only you can see these names. They do not change anyone’s username or profile.</p>{conversation.memberIds.filter((id) => id !== userId).map((id) => <NicknameEditor key={id} conversationId={conversation.id} memberId={id} value={nicknames[id] ?? ""} onSave={onSaveNickname} onRemove={onRemoveNickname} />)}</section>
-        <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
-        <div className="encryption-note"><Icon name="lock" /><span><strong>Server-side access</strong><small>No end-to-end encryption. App-managed AES-256-GCM and Cloud KMS are not configured.</small></span></div>
-      </aside>
-    </div>, document.body,
+      </div>
+
+      <section className="details-overview" aria-label="Conversation overview">
+        <div className="details-row">
+          <span className="details-row-label"><Icon name="bell" />Notifications</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!muted}
+            aria-label="Conversation notifications"
+            className={`cadux-switch${!muted ? " is-on" : ""}`}
+            onClick={toggleNotifications}
+          />
+        </div>
+
+        <button type="button" className="details-row details-row-btn" onClick={() => setPinnedExpanded((value) => !value)} aria-expanded={pinnedExpanded}>
+          <span className="details-row-label"><Icon name="pin" />Pinned messages</span>
+          <span className="details-row-count">0</span>
+        </button>
+        {pinnedExpanded && <p className="small-note details-row-note">No pinned messages in this conversation yet.</p>}
+
+        <button type="button" className="details-row details-row-btn" onClick={() => setMediaExpanded((value) => !value)} aria-expanded={mediaExpanded}>
+          <span className="details-row-label"><Icon name="image" />Shared media</span>
+          <span className="details-row-count">0</span>
+        </button>
+        <div className="details-media-grid" aria-label="Shared media preview">
+          <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
+          <span className="details-media-tile" aria-hidden="true"><Icon name="file" /></span>
+          <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
+        </div>
+        {mediaExpanded && <p className="small-note details-row-note">Shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>}
+      </section>
+
+      <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
+      <section className="details-section" ref={personalNamesRef}><h4>Personal names</h4><p className="small-note">Only you can see these names. They do not change anyone’s username or profile.</p>{conversation.memberIds.filter((id) => id !== userId).map((id) => <NicknameEditor key={id} conversationId={conversation.id} memberId={id} value={nicknames[id] ?? ""} onSave={onSaveNickname} onRemove={onRemoveNickname} />)}</section>
+      <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select ref={disappearingRef} id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
+      <div className="encryption-note"><Icon name="lock" /><span><strong>Member-protected conversation</strong><small>Server-side access via Firestore Rules. No end-to-end encryption; AES-256-GCM and Cloud KMS are not configured.</small></span></div>
+    </aside>
+  );
+
+  if (!isDrawer) return panel;
+  return createPortal(
+    <div className="details-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      {panel}
+    </div>,
+    document.body,
   );
 }
 
@@ -627,6 +891,7 @@ export function ChatPage() {
   const { user } = useAuth();
   const { conversationId } = useParams();
   const navigate = useNavigate();
+  const inlineDetailsViewport = useInlineDetailsViewport();
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [profiles, setProfiles] = useState<Record<string, UserProfile>>({});
   const [loading, setLoading] = useState(true);
@@ -637,15 +902,24 @@ export function ChatPage() {
   const [messageError, setMessageError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsDesktopOpen, setDetailsDesktopOpen] = useState(true);
+  const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [durationError, setDurationError] = useState("");
+  const [headerNotice, setHeaderNotice] = useState<"voice" | "video" | null>(null);
+  const [threadSearchOpen, setThreadSearchOpen] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [attachNoticeOpen, setAttachNoticeOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [memberStates, setMemberStates] = useState<Record<string, ConversationViewState>>({});
   const [contextMenu, setContextMenu] = useState<{ message: ChatMessage; left: number; top: number; own: boolean } | null>(null);
   const [actionToast, setActionToast] = useState("");
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const detailsWasOpen = useRef(false);
   const messageListRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const emojiWrapRef = useRef<HTMLDivElement>(null);
+  const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const messageScrollFrame = useRef<number | null>(null);
   const shouldFollowLatest = useRef(true);
   const lastMessageScrollTop = useRef(0);
@@ -660,7 +934,14 @@ export function ChatPage() {
   const nicknames = selected ? memberStates[selected.id]?.nicknames ?? {} : {};
   const hiddenMessageIds = useMemo(() => new Set(selected ? memberStates[selected.id]?.hiddenMessageIds ?? [] : []), [selected?.id, memberStates]);
   const visibleMessages = useMemo(() => messages.filter((message) => !hiddenMessageIds.has(message.id)), [messages, hiddenMessageIds]);
+  const displayedMessages = useMemo(() => {
+    const term = threadSearch.trim().toLowerCase();
+    if (!threadSearchOpen || !term) return visibleMessages;
+    return visibleMessages.filter((message) => message.text.toLowerCase().includes(term));
+  }, [threadSearch, threadSearchOpen, visibleMessages]);
   const readUpdates = useRef(new Map<string, { messageId: string; promise: Promise<boolean> }>());
+  const showInlineDetails = Boolean(selected && inlineDetailsViewport && detailsDesktopOpen);
+  const showDrawerDetails = Boolean(selected && !inlineDetailsViewport && detailsDrawerOpen);
 
   function markReadOnce(conversationIdValue: string, userId: string, messageId: string): Promise<boolean> {
     const key = `${userId}:${conversationIdValue}`;
@@ -712,6 +993,15 @@ export function ChatPage() {
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [conversations, messages, profiles, user]);
+
+  useEffect(() => {
+    setHeaderNotice(null);
+    setThreadSearchOpen(false);
+    setThreadSearch("");
+    setAttachNoticeOpen(false);
+    setEmojiPickerOpen(false);
+    setDetailsDrawerOpen(false);
+  }, [conversationId]);
 
   useEffect(() => {
     if (!conversationId || !selected) { setMessages([]); setMessagesConversationId(""); return; }
@@ -775,9 +1065,20 @@ export function ChatPage() {
   }, [contextMenu]);
 
   useEffect(() => {
-    if (detailsWasOpen.current && !detailsOpen) detailsButtonRef.current?.focus();
-    detailsWasOpen.current = detailsOpen;
-  }, [detailsOpen]);
+    if (!emojiPickerOpen) return;
+    const close = (event: Event) => {
+      if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape") setEmojiPickerOpen(false);
+      if (event.type === "pointerdown" && !emojiWrapRef.current?.contains(event.target as Node)) setEmojiPickerOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => { document.removeEventListener("keydown", close); document.removeEventListener("pointerdown", close); };
+  }, [emojiPickerOpen]);
+
+  useEffect(() => {
+    if (detailsWasOpen.current && !detailsDrawerOpen && !inlineDetailsViewport) detailsButtonRef.current?.focus();
+    detailsWasOpen.current = detailsDrawerOpen;
+  }, [detailsDrawerOpen, inlineDetailsViewport]);
 
   useEffect(() => {
     if (!actionToast) return;
@@ -816,6 +1117,25 @@ export function ChatPage() {
     }
     catch (caught) { pendingSendScroll.current = false; setMessageError(errorText(caught, "Message could not be sent.")); }
     finally { setSending(false); }
+  }
+
+  function insertEmoji(emoji: string) {
+    const field = composerRef.current;
+    if (!field) {
+      setDraft((current) => `${current}${emoji}`);
+      setEmojiPickerOpen(false);
+      return;
+    }
+    const start = field.selectionStart ?? draft.length;
+    const end = field.selectionEnd ?? draft.length;
+    const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    setDraft(next);
+    setEmojiPickerOpen(false);
+    requestAnimationFrame(() => {
+      field.focus();
+      const caret = start + emoji.length;
+      field.setSelectionRange(caret, caret);
+    });
   }
 
   function goToConversation(id: string) { navigate(`${ROUTES.chat}/${id}`); }
@@ -875,9 +1195,30 @@ export function ChatPage() {
     await removeConversationNickname(selected.id, user.uid, memberId);
   }
 
+  function toggleDetailsPanel() {
+    if (inlineDetailsViewport) setDetailsDesktopOpen((value) => !value);
+    else setDetailsDrawerOpen((value) => !value);
+  }
+
+  function openThreadSearch() {
+    setThreadSearchOpen(true);
+    setHeaderNotice(null);
+    requestAnimationFrame(() => threadSearchInputRef.current?.focus());
+  }
+
   const title = selected && user ? conversationTitle(selected, user.uid, profileNames, nicknames) : "Choose a conversation";
+  const peerUid = selected?.kind === "direct" ? selected.memberIds.find((id) => id !== user?.uid) : undefined;
+  const peerUsername = peerUid ? profileNames[peerUid] : undefined;
+  const chatSubtitle = selected
+    ? selected.kind === "group"
+      ? `${selected.memberIds.length} active ${selected.memberIds.length === 1 ? "member" : "members"}`
+      : peerUsername && title !== peerUsername
+        ? `${peerUsername} · Direct conversation`
+        : "Direct conversation"
+    : "";
   const peerNames = selected?.memberIds.map((id) => profiles[id]?.username ? `@${profiles[id].username}` : profiles[id]?.displayName ?? (id === user?.uid ? "You" : "Cadux member")) ?? [];
   const currentProfile = user ? profiles[user.uid] : undefined;
+  const detailsProfileNames = Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)]);
 
   return (
     <div className={`chat-workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
@@ -888,10 +1229,29 @@ export function ChatPage() {
           <header className="chat-header">
             <button className="back-to-conversations" type="button" onClick={() => navigate(ROUTES.chat)} aria-label="Back to conversations"><Icon name="arrow-left" /></button>
             <span className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(selected, user?.uid ?? "", profileAvatars)}</span>
-            <div className="chat-header-copy"><h1>{title}</h1><p>{selected.kind === "group" ? `${selected.memberIds.length} members` : "Direct conversation"}</p></div>
-            <button ref={detailsButtonRef} className="icon-button details-open-button" type="button" onClick={() => setDetailsOpen(true)} aria-label="Conversation details"><Icon name="info" /></button>
+            <div className="chat-header-copy"><h1>{title}</h1><p>{chatSubtitle}</p></div>
+            <div className="chat-header-actions">
+              <button className={`icon-button${headerNotice === "voice" ? " is-active" : ""}`} type="button" onClick={() => setHeaderNotice((current) => current === "voice" ? null : "voice")} aria-label="Voice call" title="Voice call" aria-pressed={headerNotice === "voice"}><Icon name="phone" /></button>
+              <button className={`icon-button${headerNotice === "video" ? " is-active" : ""}`} type="button" onClick={() => setHeaderNotice((current) => current === "video" ? null : "video")} aria-label="Video call" title="Video call" aria-pressed={headerNotice === "video"}><Icon name="video" /></button>
+              <button className={`icon-button${threadSearchOpen ? " is-active" : ""}`} type="button" onClick={() => { if (threadSearchOpen) { setThreadSearchOpen(false); setThreadSearch(""); } else { openThreadSearch(); } }} aria-label="Search messages" title="Search messages" aria-pressed={threadSearchOpen}><Icon name="search" /></button>
+              <button ref={detailsButtonRef} className={`icon-button details-open-button${showInlineDetails || showDrawerDetails ? " is-active" : ""}`} type="button" onClick={toggleDetailsPanel} aria-label="Conversation details" title="Conversation details" aria-pressed={showInlineDetails || showDrawerDetails}><Icon name="info" /></button>
+            </div>
           </header>
-          <div className="chat-content-grid">
+          {headerNotice && (
+            <div className="chat-header-banner" role="status">
+              <span>{headerNotice === "voice" ? "Voice calling is not available yet in this web build." : "Video calling is not available yet in this web build."}</span>
+              <button type="button" className="icon-button" onClick={() => setHeaderNotice(null)} aria-label="Dismiss notice"><Icon name="close" /></button>
+            </div>
+          )}
+          {threadSearchOpen && (
+            <div className="chat-thread-search" role="search" aria-label="Search in conversation">
+              <Icon name="search" />
+              <input ref={threadSearchInputRef} value={threadSearch} onChange={(event) => setThreadSearch(event.target.value)} placeholder="Search messages in this conversation…" aria-label="Search messages in this conversation" />
+              {threadSearch && <span className="chat-thread-search-count">{displayedMessages.length} {displayedMessages.length === 1 ? "match" : "matches"}</span>}
+              <button type="button" className="icon-button" onClick={() => { setThreadSearch(""); setThreadSearchOpen(false); }} aria-label="Close message search"><Icon name="close" /></button>
+            </div>
+          )}
+          <div className={`chat-content-grid${showInlineDetails ? " is-details-open" : ""}`}>
             <div className="chat-thread">
               <div ref={messageListRef} className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text" onScroll={(event) => {
                 const list = event.currentTarget;
@@ -912,25 +1272,115 @@ export function ChatPage() {
                 if (list.scrollHeight - list.scrollTop - list.clientHeight > 96) shouldFollowLatest.current = false;
               }}>
                 {messageLoading && <Spinner label="Loading messages" />}
-                {!messageLoading && !visibleMessages.length && <div className="chat-empty"><span className="empty-chat-icon"><Icon name="message" /></span><h2>Start your conversation.</h2><p>Messages are stored in Firebase and visible to conversation members.</p></div>}
-                {visibleMessages.map((message, index) => {
-                  const previous = visibleMessages[index - 1];
-                  const grouped = Boolean(previous && previous.kind !== "system" && message.kind !== "system" && previous.senderId === message.senderId);
+                {!messageLoading && !displayedMessages.length && (
+                  <div className="chat-empty">
+                    <span className="empty-chat-icon"><Icon name="message" /></span>
+                    <h2>{threadSearch.trim() ? "No matching messages." : "Start your conversation."}</h2>
+                    <p>{threadSearch.trim() ? "Try another search term or clear the filter." : "Messages are stored in Firebase and visible to conversation members."}</p>
+                  </div>
+                )}
+                {displayedMessages.map((message, index) => {
+                  const previous = displayedMessages[index - 1];
+                  const day = formatDayLabel(message.createdAt);
+                  const prevDay = previous ? formatDayLabel(previous.createdAt) : null;
+                  const showDay = !previous || day.key !== prevDay?.key;
+                  const grouped = Boolean(!showDay && previous && previous.kind !== "system" && message.kind !== "system" && previous.senderId === message.senderId);
                   const senderId = message.senderId;
                   const senderName = senderId === "deleted-account" ? "Deleted Account" : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? peerNames[0] ?? "Cadux member");
-                  return <MessageRow key={message.id} message={message} own={senderId === user?.uid} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />;
+                  return (
+                    <div key={message.id} className="message-group-item">
+                      {showDay && <div className="thread-day"><span>{day.label}</span></div>}
+                      <MessageRow message={message} own={senderId === user?.uid} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />
+                    </div>
+                  );
                 })}
               </div>
-              {messageError && <p className="inline-error" role="alert">{messageError}</p>}
-              <p className="file-sharing-status">File sharing is unavailable until Cloud Storage is enabled and secured.</p>
+              {messageError && <p className="inline-error chat-inline-feedback" role="alert">{messageError}</p>}
+              {durationError && <p className="inline-error chat-inline-feedback" role="alert">{durationError}</p>}
+              {attachNoticeOpen && (
+                <div className="file-sharing-status" role="status">
+                  <span>File sharing is unavailable until Cloud Storage is enabled and secured.</span>
+                  <button type="button" className="icon-button" onClick={() => setAttachNoticeOpen(false)} aria-label="Dismiss attachment notice"><Icon name="close" /></button>
+                </div>
+              )}
               <form className="message-composer" onSubmit={(event) => void send(event)}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Message..." aria-label="Message..." maxLength={4000} rows={1} disabled={selected.disappearingAfterSeconds > 0} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+                <button
+                  className={`icon-button composer-attach${attachNoticeOpen ? " is-active" : ""}`}
+                  type="button"
+                  onClick={() => setAttachNoticeOpen((value) => !value)}
+                  aria-label="Attach file"
+                  title="Attach file"
+                  aria-expanded={attachNoticeOpen}
+                >
+                  <Icon name="plus" />
+                </button>
+                <div className="composer-field" ref={emojiWrapRef}>
+                  {emojiPickerOpen && (
+                    <div className="composer-emoji-popover" role="dialog" aria-label="Choose an emoji">
+                      {COMPOSER_EMOJIS.map((emoji) => (
+                        <button key={emoji} type="button" className="composer-emoji-option" onClick={() => insertEmoji(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    ref={composerRef}
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    placeholder="Message..."
+                    aria-label="Message..."
+                    maxLength={4000}
+                    rows={1}
+                    disabled={selected.disappearingAfterSeconds > 0}
+                    onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+                  />
+                  <button
+                    className={`composer-smile${emojiPickerOpen ? " is-active" : ""}`}
+                    type="button"
+                    onClick={() => setEmojiPickerOpen((value) => !value)}
+                    aria-label="Add an emoji"
+                    title="Add an emoji"
+                    aria-expanded={emojiPickerOpen}
+                    disabled={selected.disappearingAfterSeconds > 0}
+                  >
+                    <Icon name="smile" />
+                  </button>
+                </div>
                 <button className="send-message-button" type="submit" disabled={!draft.trim() || sending || selected.disappearingAfterSeconds > 0} aria-label="Send message" title="Send message"><Icon name="send" /></button>
               </form>
             </div>
+            {showInlineDetails && (
+              <ChatDetails
+                conversation={selected}
+                profileNames={detailsProfileNames}
+                profileAvatars={profileAvatars}
+                nicknames={nicknames}
+                userId={user?.uid ?? ""}
+                open={true}
+                isDrawer={false}
+                onClose={() => setDetailsDesktopOpen(false)}
+                onSearchThread={openThreadSearch}
+                onSaveNickname={saveNickname}
+                onRemoveNickname={removeNickname}
+                onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }}
+              />
+            )}
           </div>
-          <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)])} profileAvatars={profileAvatars} nicknames={nicknames} userId={user?.uid ?? ""} open={detailsOpen} onClose={() => setDetailsOpen(false)} onSaveNickname={saveNickname} onRemoveNickname={removeNickname} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />
-          {durationError && <p className="inline-error" role="alert">{durationError}</p>}
+          {showDrawerDetails && (
+            <ChatDetails
+              conversation={selected}
+              profileNames={detailsProfileNames}
+              profileAvatars={profileAvatars}
+              nicknames={nicknames}
+              userId={user?.uid ?? ""}
+              open={true}
+              isDrawer={true}
+              onClose={() => setDetailsDrawerOpen(false)}
+              onSearchThread={openThreadSearch}
+              onSaveNickname={saveNickname}
+              onRemoveNickname={removeNickname}
+              onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }}
+            />
+          )}
         </> : <div className="chat-no-selection"><span className="empty-chat-icon"><Icon name="message" /></span><h1>{loading ? "Loading conversations…" : "Your messages live here."}</h1><p>{loading ? "Checking your membership-protected conversations." : error || "Choose a conversation or start a new one."}</p>{error && <button className="btn btn--ghost" type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
       </section>
       {actionToast && <div className="chat-action-toast" role="status">{actionToast}</div>}
@@ -939,6 +1389,20 @@ export function ChatPage() {
         <button type="button" role="menuitem" onClick={() => void hideSelectedMessage(contextMenu.message)}><Icon name="close" />Delete from me</button>
         {contextMenu.own && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteSelectedMessage(contextMenu.message)}><Icon name="close" />Delete for everyone</button>}
       </div>, document.body)}
+    </div>
+  );
+}
+
+function MobileSubpageNav() {
+  const { isCompactViewport } = useAppShell();
+  if (!isCompactViewport) return null;
+  return (
+    <div className="app-mobile-subnav">
+      <Link className="btn btn--ghost btn--sm" to={ROUTES.chat}><Icon name="arrow-left" />Messages</Link>
+      <div className="app-mobile-subnav-actions">
+        <AppThemeButton compact />
+        <AccountMenuSlot />
+      </div>
     </div>
   );
 }
@@ -990,6 +1454,7 @@ export function ProfilePage() {
 
   return (
     <section className="settings-page">
+      <MobileSubpageNav />
       <p className="eyebrow">Your account</p><h1>Profile</h1><p className="settings-lede">Manage the profile information other Cadux users can see.</p>
       <section className="settings-card">
         <h2>Profile picture</h2>
@@ -1116,6 +1581,7 @@ export function SettingsPage() {
 
   return (
     <section className="settings-page">
+      <MobileSubpageNav />
       <p className="eyebrow">Preferences</p><h1>Settings</h1><p className="settings-lede">Manage your account, appearance, and support preferences.</p>
       <section className="settings-card"><h2>Account</h2><p>Signed in with Google as {user?.displayName ?? "Cadux member"}. Your email is private.</p><Link className="btn btn--ghost" to={ROUTES.profile}>Open profile</Link></section>
       <form className="settings-card username-settings" onSubmit={(event) => void saveUsername(event)}>
