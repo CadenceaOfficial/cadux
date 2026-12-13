@@ -115,7 +115,7 @@ describe("Cadux authentication and onboarding flow", () => {
 
     expect(await screen.findByText("Opening Cadux messaging")).toBeInTheDocument();
     expect(await screen.findByText("Checking your Cadux account", {}, { timeout: 10_000 })).toBeInTheDocument();
-    expect(mocks.authCallback).toBeTypeOf("function");
+    await waitFor(() => expect(mocks.authCallback).toBeTypeOf("function"));
     mocks.authCallback?.(null);
     await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
     expect(await screen.findByRole("heading", { name: "Set up your account." })).toBeInTheDocument();
