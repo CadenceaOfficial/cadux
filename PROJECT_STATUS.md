@@ -4,6 +4,7 @@
 **Working branch:** `main`
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
 **Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
+**Latest UI/messaging release:** `fc9f378` (`Polish Cadux messaging interactions`); GitHub Pages workflow [`49104018385`](https://github.com/CadenceaOfficial/cadux/actions/runs/49104018385) succeeded.
 
 ## Current integrated change set (2026-12-13)
 
@@ -51,7 +52,8 @@
 - Updated the chat UI with per-user unread indicators, grouped messages, a plus-only New Conversation control, anchored copy/delete actions for right-click and touch hold, a full-viewport conversation-details dialog with nickname editors, the exact `Message...` composer placeholder, softer transitions, and reduced-motion handling.
 - Individual DM routes omit the global app topbar; the dashboard keeps it. The details overlay locks background scrolling and returns focus to its trigger. Browser feature checks cover two separate emulator accounts and representative mobile/desktop widths.
 - The requested replacement JPEG is already present at `assets/cadux-logo.jpg` and is used by the shared app branding; no unrelated image was substituted.
-- The member-state Rules were deployed to `cadux-22a5d` after all emulator tests passed. This Rules-only deployment did not change production data, indexes, Pages settings, Functions, Storage, or KMS. The GitHub Pages release is pending the authorized push to `main`.
+- The member-state Rules were deployed to `cadux-22a5d` after all emulator tests passed. This Rules-only deployment did not change production data, indexes, Pages settings, Functions, Storage, or KMS. The Pages build and deploy completed for `fc9f378`; live homepage and direct chat route checks returned HTTP 200.
+- The Auth Emulator journey exposed a stale selected-conversation render during account switching. A membership guard now prevents read-state writes for the previous account's conversation; the complete journey passes with no browser runtime errors.
 - Firebase Storage, KMS, and other paid/deferred services remain unused. Global message deletion continues to depend on the existing Firestore Rules-authorized sender transaction.
 
 ## Backend and deployment readiness
