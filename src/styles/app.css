@@ -430,3 +430,85 @@
   .loading-ring { animation: none; }
   .public-route-nav, .theme-button, .app-rail-link, .chat-workspace, .conversation-sidebar, .conversation-sidebar-toggle .icon { transition: none; }
 }
+
+/* Soft chat polish and conversation interactions. These overrides stay scoped
+   to the authenticated messaging app and retain the existing Cadux palette. */
+.cadux-app .conversation-sidebar,
+.cadux-app .chat-panel,
+.cadux-app .chat-header,
+.cadux-app .message-composer,
+.cadux-app .chat-details,
+.cadux-app .message-context-menu {
+  border-color: color-mix(in srgb, var(--line) 76%, var(--accent) 8%);
+}
+.app-topbar.is-chat-dashboard { border-bottom-color: transparent; background: var(--bg); }
+.cadux-app--conversation .app-workspace { min-height: 0; }
+.cadux-app--conversation .app-main--chat { min-height: 0; }
+.conversation-create { position: relative; }
+.conversation-create summary { position: relative; justify-content: center; width: 40px; height: 40px; min-height: 40px; margin: 4px 0 8px auto; border: 1px solid transparent; border-radius: 13px; transition: background-color .18s ease, transform .18s ease, border-color .18s ease; }
+.conversation-create summary::-webkit-details-marker { display: none; }
+.conversation-create summary::marker { content: ""; }
+.conversation-create summary:hover, .conversation-create summary:focus-visible { border-color: var(--line); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--text); }
+.conversation-create summary:active { transform: scale(.96); }
+.conversation-create summary::after { position: absolute; z-index: 40; top: 50%; right: calc(100% + 10px); width: max-content; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); content: attr(data-tooltip); font-size: .68rem; opacity: 0; pointer-events: none; transform: translateY(-50%) translateX(3px); transition: opacity .16s ease, transform .16s ease; box-shadow: 0 8px 22px rgb(0 0 0 / .12); }
+.conversation-create summary:hover::after, .conversation-create summary:focus-visible::after { opacity: 1; transform: translateY(-50%) translateX(0); }
+.conversation-item { position: relative; border-radius: 15px; transition: background-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+.conversation-item:hover { transform: translateY(-1px); }
+.conversation-item.has-unread { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent); }
+.conversation-item.has-unread strong { color: var(--text); font-weight: 650; }
+.conversation-unread-dot { position: absolute; top: 50%; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); transform: translateY(-50%); }
+.conversation-item.has-unread .conversation-item-time { padding-right: 12px; }
+.chat-header { background: color-mix(in srgb, var(--surface) 94%, var(--accent) 2%); }
+.chat-header-copy h1, .conversation-item-copy strong { overflow-wrap: anywhere; }
+.icon-button, .back-to-conversations, .send-message-button { border-radius: 13px; transition: background-color .18s ease, color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.icon-button:hover, .back-to-conversations:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.icon-button:active, .back-to-conversations:active, .send-message-button:active { transform: scale(.96); }
+.message-list { gap: 11px; }
+.message-row { animation: message-arrive .22s cubic-bezier(.2,.75,.25,1) both; }
+.message-meta { gap: 8px; margin-bottom: 5px; }
+.message-meta time { margin-left: 3px; }
+.message-row.is-grouped { margin-top: -7px; }
+.message-row.is-grouped .message-bubble { border-radius: 13px; }
+.message-row.is-own.is-grouped .message-bubble { border-radius: 13px; }
+.message-bubble { padding: 10px 14px; border-color: color-mix(in srgb, var(--line-strong) 70%, transparent); border-radius: 15px 15px 15px 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .035); transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.message-row.is-own .message-bubble { border-radius: 15px 15px 5px 15px; }
+.message-bubble:hover { box-shadow: 0 5px 14px rgb(0 0 0 / .075); }
+.message-bubble:active { transform: scale(.995); }
+.message-bubble-wrap { width: fit-content; }
+.message-bubble { touch-action: pan-y; user-select: text; }
+.message-composer { border-top-color: color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--surface) 94%, var(--bg)); }
+.message-composer textarea { border-radius: 15px; border-color: color-mix(in srgb, var(--line-strong) 75%, transparent); transition: border-color .18s ease, box-shadow .18s ease; }
+.message-composer textarea:focus-visible { border-color: color-mix(in srgb, var(--accent) 70%, var(--line-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); outline: 0; }
+.conversation-sidebar-toggle, .details-open-button { border-radius: 12px; }
+.chat-content-grid { grid-template-columns: minmax(0, 1fr); }
+.details-overlay { position: fixed; z-index: 500; inset: 0; display: flex; justify-content: flex-end; width: 100vw; height: 100vh; height: 100dvh; overflow: auto; overscroll-behavior: contain; background: rgb(10 12 10 / .48); animation: details-fade-in .16s ease both; }
+.chat-details { display: flex; flex: 0 1 430px; flex-direction: column; gap: 14px; width: min(430px, 100%); min-width: 0; height: 100%; max-height: 100%; overflow-y: auto; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); border: 0; border-left: 1px solid var(--line); border-radius: 20px 0 0 20px; background: var(--surface); box-shadow: -18px 0 54px rgb(0 0 0 / .16); animation: details-slide-in .2s cubic-bezier(.2,.75,.25,1) both; }
+.details-head { position: sticky; top: -1px; z-index: 2; padding: 4px 0 10px; background: var(--surface); }
+.details-close { margin-left: auto; }
+.details-section { display: grid; gap: 11px; padding-top: 14px; border-top-color: color-mix(in srgb, var(--line) 72%, transparent); }
+.nickname-editor { display: grid; gap: 7px; padding: 10px; border-radius: 13px; background: var(--surface-2); }
+.nickname-editor-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.nickname-editor-row .text-input { flex: 1 1 150px; min-width: 0; }
+.message-context-menu { position: fixed; z-index: 600; display: grid; width: 210px; padding: 5px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 12px 32px rgb(0 0 0 / .2); transform-origin: top left; animation: context-pop .14s cubic-bezier(.2,.75,.25,1) both; }
+.message-context-menu button { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 10px; border-radius: 9px; color: var(--text); text-align: left; }
+.message-context-menu button:hover, .message-context-menu button:focus-visible { background: var(--surface-2); }
+.message-context-menu button.is-danger { color: #c54b4b; }
+.message-context-menu .icon { width: 16px; height: 16px; }
+.chat-action-toast { position: fixed; z-index: 650; right: 18px; bottom: max(22px, env(safe-area-inset-bottom)); padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 8px 22px rgb(0 0 0 / .16); animation: toast-rise .2s ease both; }
+.message-bubble:focus-visible, .conversation-item:focus-visible, .conversation-create summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@keyframes message-arrive { from { opacity: 0; transform: translateY(5px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes context-pop { from { opacity: 0; transform: scale(.96) translateY(-3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes details-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes details-slide-in { from { opacity: .85; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes toast-rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 680px) {
+  .chat-details { flex-basis: 100%; width: 100%; border-left: 0; border-radius: 0; }
+  .message-context-menu { width: min(210px, calc(100vw - 16px)); }
+  .chat-action-toast { right: 10px; bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-item, .conversation-create summary, .conversation-create summary::after,
+  .icon-button, .back-to-conversations, .send-message-button, .message-bubble,
+  .message-composer textarea, .message-row, .details-overlay, .chat-details,
+  .message-context-menu, .chat-action-toast { animation: none !important; transition: none !important; transform: none !important; }
+}

@@ -387,6 +387,84 @@ service cloud.firestore {
           && resource.data.senderId == request.auth.uid
           && latestMessageDeletionIsConsistent(conversationId, messageId);
       }
+
+      // Per-participant state is private to the authenticated conversation
+      // member. Nicknames, read markers, and hides never enter the shared
+      // conversation document or another participant's view.
+      match /memberState/{userId} {
+        function canAccessOwnMemberState() {
+          return isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+        }
+
+        allow get: if canAccessOwnMemberState();
+        allow list: if false;
+        allow create, update: if canAccessOwnMemberState()
+          && request.resource.data.keys().hasOnly([
+            'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+          ])
+          && request.resource.data.userId == userId
+          && request.resource.data.conversationId == conversationId
+          && request.resource.data.lastReadMessageId is string
+          && request.resource.data.lastReadAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+
+        match /nicknames/{otherUserId} {
+          function canAccessNickname() {
+            return isEligible(request.auth.uid)
+              && request.auth.uid == userId
+              && isConversationMember(conversationId)
+              && otherUserId != userId
+              && get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds.hasAny([otherUserId]);
+          }
+
+          allow get: if canAccessNickname();
+          allow list: if isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+          allow create, update: if canAccessNickname()
+            && request.resource.data.keys().hasOnly([
+              'userId', 'conversationId', 'otherUserId', 'nickname', 'updatedAt'
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.conversationId == conversationId
+            && request.resource.data.otherUserId == otherUserId
+            && request.resource.data.nickname is string
+            && request.resource.data.nickname.size() >= 1
+            && request.resource.data.nickname.size() <= 100
+            && request.resource.data.nickname.matches('(?s).*\\S.*')
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if canAccessNickname()
+            && resource.data.userId == userId
+            && resource.data.conversationId == conversationId
+            && resource.data.otherUserId == otherUserId;
+        }
+
+        match /hiddenMessages/{messageId} {
+          function canAccessHiddenMessages() {
+            return isEligible(request.auth.uid)
+              && request.auth.uid == userId
+              && isConversationMember(conversationId);
+          }
+
+          allow get: if canAccessHiddenMessages();
+          allow list: if isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+          allow create: if canAccessHiddenMessages()
+            && request.resource.data.keys().hasOnly([
+              'userId', 'conversationId', 'messageId', 'hiddenAt'
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.conversationId == conversationId
+            && request.resource.data.messageId == messageId
+            && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId))
+            && request.resource.data.hiddenAt == request.time;
+          allow update, delete: if false;
+        }
+      }
     }
 
     // Storage uploads and account-deletion requests require services that have

@@ -42,6 +42,7 @@ async function finishAdultOnboarding(page: import("@playwright/test").Page, disp
 }
 
 test("Google emulator sign-in completes onboarding, preserves refresh, and opens chat", async ({ page }) => {
+  test.setTimeout(180_000);
   const runtimeErrors: string[] = [];
   page.on("pageerror", (error) => runtimeErrors.push(error.message));
   page.on("console", (message) => {
@@ -51,10 +52,17 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.goto("/app/login");
   const accountEmail = await createGoogleEmulatorAccount(page, "Cadux Test Adult");
   const accountUsername = await finishAdultOnboarding(page, "Cadux Test Adult");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
   await expect(page.getByText("Your conversations will appear here.")).toBeVisible();
+  const initialTheme = await page.locator("html").getAttribute("data-theme");
+  const alternateTheme = initialTheme === "dark" ? "light" : "dark";
+  await page.getByRole("button", { name: `Switch to ${alternateTheme} theme` }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", alternateTheme);
+  await page.getByRole("button", { name: `Switch to ${initialTheme} theme` }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", initialTheme!);
 
   // Second independent account starts a chat with the first by username.
   await page.getByRole("button", { name: "Open account menu" }).click();
@@ -64,7 +72,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const secondUsername = await finishAdultOnboarding(page, "Cadux Second Adult");
   await expect(page).toHaveURL(/\/app\/chat$/);
 
-  await page.getByText("New conversation").click();
+  await page.locator(".conversation-create summary").click();
   const directInput = page.getByLabel("Start one-to-one");
   await directInput.fill(secondUsername);
   await expect(page.getByTestId("direct-username-status")).toHaveText("You cannot start a chat with yourself.");
@@ -79,36 +87,93 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("button", { name: "Start chat" }).click();
   await expect(page).toHaveURL(/\/app\/chat\/dm_[a-f0-9]{64}$/);
   const conversationId = page.url().split("/").pop();
-  const accountAConversation = page.locator(".conversation-item").filter({ hasText: `@${accountUsername}` });
-  await expect(accountAConversation).toBeVisible();
-  await expect(accountAConversation).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".app-topbar")).toHaveCount(0);
+  const directConversationItem = page.locator(".conversation-item").first();
+  await expect(directConversationItem).toBeVisible();
+  await expect(directConversationItem).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".chat-header h1")).toHaveText(`@${accountUsername}`);
-  await expect(page.getByRole("textbox", { name: `Message @${accountUsername}` })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
-  await page.getByRole("textbox", { name: `Message @${accountUsername}` }).fill("Hello from the second account");
+  // Conversation information covers the full viewport and nicknames remain
+  // private to this account and this conversation.
+  await page.getByRole("button", { name: "Conversation details" }).click();
+  const detailsDialog = page.locator(".chat-details[role=dialog]");
+  await expect(detailsDialog).toBeVisible();
+  const overlay = await page.locator(".details-overlay").evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  });
+  expect(overlay.left).toBe(0); expect(overlay.top).toBe(0);
+  expect(overlay.width).toBe(await page.evaluate(() => innerWidth));
+  expect(overlay.height).toBe(await page.evaluate(() => innerHeight));
+  await detailsDialog.getByPlaceholder("Use their Cadux name").fill("My Best Friend 💚");
+  await detailsDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(detailsDialog.getByRole("status")).toHaveText("Nickname saved.");
+  await page.keyboard.press("Escape");
+  await expect(detailsDialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Conversation details" })).toBeFocused();
+  await expect(page.locator(".chat-header h1")).toHaveText("My Best Friend 💚");
+  await expect(directConversationItem).toContainText("My Best Friend 💚");
+
+  const composer = page.getByRole("textbox", { name: "Message..." });
+  for (const text of ["Hey!", "How are you?", "Hello from the second account"]) {
+    await composer.fill(text);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".message-bubble").filter({ hasText: text })).toBeVisible();
+    await expect(composer).toHaveValue("");
+  }
+  await expect(page.locator(".message-row.is-own .message-meta")).toHaveCount(1);
+
+  await page.locator(".message-bubble").filter({ hasText: "Hey!" }).click({ button: "right" });
+  const messageMenu = page.getByRole("menu", { name: "Message actions" });
+  await messageMenu.getByRole("menuitem", { name: "Copy" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hey!");
+  await page.locator(".message-bubble").filter({ hasText: "How are you?" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete from me" }).click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "How are you?" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".chat-header h1")).toHaveText("My Best Friend 💚");
+  await expect(page.locator(".message-bubble").filter({ hasText: "How are you?" })).toHaveCount(0);
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hey!" })).toBeVisible();
+  await page.locator(".message-bubble").filter({ hasText: "Hello from the second account" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete from me" }).click();
+  await expect(directConversationItem).toContainText("Message removed");
+  await page.reload();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toHaveCount(0);
+  await expect(directConversationItem).toContainText("Message removed");
+
+  await composer.fill("Delete for everyone");
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Delete for everyone" })).toBeVisible();
+  await page.locator(".message-bubble").filter({ hasText: "Delete for everyone" }).click({ button: "right" });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("menuitem", { name: "Delete for everyone" }).click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Delete for everyone" })).toHaveCount(0);
+  await composer.fill("Unread message for the other account");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" })).toBeVisible();
 
   // Verify the direct route is rebuilt from Firestore after a hard reload,
   // including the sidebar entry, participant header, history, and composer.
   await page.reload();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
-  await expect(page.locator(".conversation-item").filter({ hasText: `@${accountUsername}` })).toBeVisible();
-  await expect(page.locator(".chat-header h1")).toHaveText(`@${accountUsername}`);
-  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: `Message @${accountUsername}` })).toBeVisible();
+  await expect(page.locator(".conversation-item").filter({ hasText: "My Best Friend 💚" })).toBeVisible();
+  await expect(page.locator(".chat-header h1")).toHaveText("My Best Friend 💚");
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
 
   // Repeated Start Chat clicks land on the same deterministic conversation.
   await page.goto("/app/chat");
   await expect(page.locator(".conversation-item")).toHaveCount(1);
-  await page.getByText("New conversation").click();
+  await page.locator(".conversation-create summary").click();
   await page.getByLabel("Start one-to-one").fill(accountUsername);
   await page.getByRole("button", { name: "Start chat" }).click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
   await page.goto("/app/chat");
   await expect(page.locator(".conversation-item")).toHaveCount(1);
-  await page.goto(new URL(`/app/chat/${conversationId}`, page.url()).toString());
+  await page.goto("/app/chat");
 
   // The first account sees the same conversation and message.
   await page.getByRole("button", { name: "Open account menu" }).click();
@@ -118,16 +183,35 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const backPopup = await backPopupPromise;
   await backPopup.getByText(accountEmail, { exact: true }).click();
-  // Sign-in returns to the DM the second account was viewing when it signed out.
+  await expect(page).toHaveURL(/\/app\/chat$/);
+  const unreadConversation = page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` });
+  await expect(unreadConversation.locator(".conversation-unread-dot")).toBeVisible();
+  await unreadConversation.click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
-  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
-  await expect(page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` })).toBeVisible();
+  await expect(unreadConversation.locator(".conversation-unread-dot")).toHaveCount(0);
+  await page.goto("/app/chat");
+  const readConversation = page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` });
+  await expect(readConversation.locator(".conversation-unread-dot")).toHaveCount(0);
+  await page.reload();
+  await expect(readConversation.locator(".conversation-unread-dot")).toHaveCount(0);
+  await readConversation.click();
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await expect(page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" })).toBeVisible();
+  await expect(page.locator(".message-bubble").filter({ hasText: "How are you?" })).toBeVisible();
   await expect(page.locator(".chat-header h1")).toHaveText(`@${secondUsername}`);
-  await expect(page.getByRole("textbox", { name: `Message @${secondUsername}` })).toBeVisible();
+  await page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Delete for everyone" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
   await page.locator(".message-composer textarea").fill("Reply from the first account");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  await expect(page.locator(".message-composer textarea")).toHaveValue("");
+  await expect(page.locator(".inline-error")).toHaveCount(0);
+  const accountAReplyConversation = page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` });
+  await expect(accountAReplyConversation).toContainText("Reply from the first account");
 
+  await page.goto("/app/chat");
   await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/app\/login$/);
@@ -135,11 +219,16 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const secondPopup = await secondPopupPromise;
   await secondPopup.getByText(secondEmail, { exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/chat$/);
+  const unreadReply = page.locator(".conversation-item").filter({ hasText: "My Best Friend 💚" });
+  await expect(unreadReply.locator(".conversation-unread-dot")).toBeVisible();
+  await unreadReply.click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
-  await expect(page.locator(".conversation-item").filter({ hasText: `@${accountUsername}` })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: `Message @${accountUsername}` })).toBeVisible();
-  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
+  await expect(page.locator(".conversation-item").filter({ hasText: "My Best Friend 💚" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toHaveCount(0);
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  await page.goto("/app/chat");
   await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/app\/login$/);
@@ -147,9 +236,52 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const firstAgainPopup = await firstAgainPopupPromise;
   await firstAgainPopup.getByText(accountEmail, { exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/chat$/);
+  await page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` }).click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole("button", { name: "Conversation details" }).click();
+  const mobileDetails = page.locator(".details-overlay");
+  await expect(mobileDetails).toBeVisible();
+  const mobileDetailsBounds = await mobileDetails.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  });
+  expect(mobileDetailsBounds).toEqual({ left: 0, top: 0, width: 320, height: 568 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back to conversations" }).click();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const receivedBubble = page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" });
+  await receivedBubble.dispatchEvent("touchstart");
+  const touchMenu = page.getByRole("menu", { name: "Message actions" });
+  await expect(touchMenu).toBeVisible({ timeout: 2500 });
+  const menuBounds = await touchMenu.boundingBox();
+  expect(menuBounds).not.toBeNull();
+  expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
+  expect(menuBounds!.y).toBeGreaterThanOrEqual(0);
+  expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+  await receivedBubble.dispatchEvent("touchend");
 
+  for (const size of [
+    { width: 320, height: 568 }, { width: 360, height: 800 }, { width: 375, height: 812 },
+    { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 768, height: 1024 },
+    { width: 1024, height: 1366 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `DM overflow at ${size.width}px`).toBeLessThanOrEqual(size.width);
+    await expect(page.locator(".app-topbar")).toHaveCount(0);
+  }
+
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/app/chat");
   await expect(page.locator(".conversation-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide conversations" }).click();
@@ -238,8 +370,9 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("menuitem", { name: "Switch account" }).click();
   const switchPopup = await switchPopupPromise;
   await switchPopup.getByText(accountEmail, { exact: true }).click();
+  await expect(page.getByText("Switching accounts")).toHaveCount(0, { timeout: 30_000 });
   await expect(page).toHaveURL(/\/app\/chat$/);
-  await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
+  await expect(page.locator(".conversation-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/app\/login$/);

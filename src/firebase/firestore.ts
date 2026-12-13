@@ -1,6 +1,7 @@
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   limit,
@@ -16,7 +17,7 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
-import type { ChatMessage, Conversation, UserProfile, UserSettings } from "../domain/models";
+import type { ChatMessage, Conversation, ConversationMemberState, UserProfile, UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
@@ -419,6 +420,130 @@ export function subscribeMessages(
     }, (error) => { neverError = error; publish(); }),
   ];
   return () => unsubs.forEach((unsubscribe) => unsubscribe());
+}
+
+export interface ConversationViewState {
+  lastReadMessageId: string | null;
+  lastReadAt: Timestamp | null;
+  nicknames: Record<string, string>;
+  hiddenMessageIds: string[];
+}
+
+export function subscribeConversationViewStates(
+  conversationIds: string[],
+  userId: string,
+  onValue: (states: Record<string, ConversationViewState>) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const db = requireFirestore();
+  const states = new Map<string, ConversationViewState>();
+  const publish = (conversationId: string, patch: Partial<ConversationViewState>) => {
+    const current = states.get(conversationId) ?? { lastReadMessageId: null, lastReadAt: null, nicknames: {}, hiddenMessageIds: [] };
+    states.set(conversationId, { ...current, ...patch });
+    onValue(Object.fromEntries(states));
+  };
+  const unsubs = conversationIds.map((conversationId) => {
+    const memberState = doc(db, "conversations", conversationId, "memberState", userId);
+    const stateUnsubscribe = onSnapshot(memberState, (snapshot) => {
+      const value = snapshot.exists() ? snapshot.data() as ConversationMemberState : null;
+      publish(conversationId, {
+        lastReadMessageId: value?.lastReadMessageId ?? null,
+        lastReadAt: value?.lastReadAt ?? null,
+      });
+    }, onError);
+    const nicknamesQuery = query(
+      collection(db, "conversations", conversationId, "memberState", userId, "nicknames"),
+      where("userId", "==", userId),
+      limit(20),
+    );
+    const nicknameUnsubscribe = onSnapshot(nicknamesQuery, (snapshot) => {
+      publish(conversationId, {
+        nicknames: Object.fromEntries(snapshot.docs.map((item) => [item.id, String(item.data().nickname ?? "")])),
+      });
+    }, onError);
+    const hiddenQuery = query(
+      collection(db, "conversations", conversationId, "memberState", userId, "hiddenMessages"),
+      where("userId", "==", userId),
+    );
+    const hiddenUnsubscribe = onSnapshot(hiddenQuery, (snapshot) => {
+      publish(conversationId, { hiddenMessageIds: snapshot.docs.map((item) => item.id) });
+    }, onError);
+    return [stateUnsubscribe, nicknameUnsubscribe, hiddenUnsubscribe];
+  }).flat();
+  return () => unsubs.forEach((unsubscribe) => unsubscribe());
+}
+
+export function subscribeHiddenMessageIds(
+  conversationId: string,
+  userId: string,
+  onValue: (messageIds: Set<string>) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const hiddenMessages = query(
+    collection(requireFirestore(), "conversations", conversationId, "memberState", userId, "hiddenMessages"),
+    where("userId", "==", userId),
+  );
+  return onSnapshot(hiddenMessages, (snapshot) => onValue(new Set(snapshot.docs.map((item) => item.id))), onError);
+}
+
+export async function markConversationRead(conversationId: string, userId: string, messageId: string): Promise<boolean> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/") || !messageId || messageId.includes("/")) {
+    throw new Error("A valid conversation, account, and message are required to update read state.");
+  }
+  const db = requireFirestore();
+  const reference = doc(db, "conversations", conversationId, "memberState", userId);
+  return runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists() && existing.data().lastReadMessageId === messageId) return false;
+    transaction.set(reference, {
+      userId,
+      conversationId,
+      lastReadMessageId: messageId,
+      lastReadAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+export async function saveConversationNickname(
+  conversationId: string,
+  userId: string,
+  otherUserId: string,
+  value: string,
+): Promise<void> {
+  const nickname = value.trim();
+  if (!nickname) throw new Error("Enter a nickname or use Remove nickname to clear it.");
+  if (nickname.length > 100) throw new Error("Nicknames must be 100 characters or fewer.");
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")
+    || !otherUserId || otherUserId.includes("/") || otherUserId === userId) {
+    throw new Error("Choose another member in this conversation.");
+  }
+  const reference = doc(requireFirestore(), "conversations", conversationId, "memberState", userId, "nicknames", otherUserId);
+  await setDoc(reference, { userId, conversationId, otherUserId, nickname, updatedAt: serverTimestamp() });
+}
+
+export async function removeConversationNickname(conversationId: string, userId: string, otherUserId: string): Promise<void> {
+  await deleteDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", userId, "nicknames", otherUserId));
+}
+
+export async function hideMessageForMe(conversationId: string, userId: string, messageId: string): Promise<boolean> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/") || !messageId || messageId.includes("/")) {
+    throw new Error("A valid conversation, account, and message are required.");
+  }
+  const db = requireFirestore();
+  const reference = doc(db, "conversations", conversationId, "memberState", userId, "hiddenMessages", messageId);
+  return runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) return false;
+    transaction.set(reference, {
+      userId,
+      conversationId,
+      messageId,
+      hiddenAt: serverTimestamp(),
+    });
+    return true;
+  });
 }
 
 export async function sendMessage(conversationId: string, userId: string, text: string): Promise<void> {

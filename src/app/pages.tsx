@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
@@ -13,11 +14,16 @@ import {
   createGroupConversation,
   deleteMessage,
   getUserProfile,
+  hideMessageForMe,
+  markConversationRead,
+  removeConversationNickname,
   updateProfileAvatar,
+  saveConversationNickname,
   saveTheme,
   sendMessage,
   subscribeConversations,
   subscribeMessages,
+  subscribeConversationViewStates,
   updateDisappearingDuration,
   updateUserProfile,
   type StartChatErrorCode,
@@ -25,6 +31,7 @@ import {
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
 import type { ChatMessage, Conversation, ThemeName, UserProfile } from "../domain/models";
+import type { ConversationViewState } from "../firebase/firestore";
 import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
@@ -312,12 +319,12 @@ interface ConversationItem extends Conversation {
   id: string;
 }
 
-function conversationTitle(conversation: ConversationItem, userId: string, profileNames: Record<string, string>): string {
+function conversationTitle(conversation: ConversationItem, userId: string, profileNames: Record<string, string>, nicknames: Record<string, string> = {}): string {
   if (conversation.kind === "group") return conversation.title;
   const peer = conversation.memberIds.find((member) => member !== userId)
     ?? "";
   if (!peer && (conversation.deletedParticipantCount ?? 0) > 0) return "Deleted Account";
-  return profileNames[peer] ?? "Direct conversation";
+  return nicknames[peer] || profileNames[peer] || "Direct conversation";
 }
 
 function conversationAvatar(conversation: ConversationItem, userId: string, profileAvatars: Record<string, string>): string {
@@ -390,7 +397,7 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
 
   return (
     <details className="conversation-create">
-      <summary><Icon name="plus" /> New conversation</summary>
+      <summary aria-label="New conversation" data-tooltip="New conversation" title="New conversation"><Icon name="plus" /><span className="sr-only">New conversation</span></summary>
       <form onSubmit={(event) => void createDirect(event)}>
         <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
         <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => { setDirectId(event.target.value); setError(""); }} placeholder="Other person's username" autoComplete="off" required aria-describedby="direct-username-status" />
@@ -410,10 +417,11 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
   );
 }
 
-function ConversationSidebar({ conversations, profileNames, profileAvatars, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
+function ConversationSidebar({ conversations, profileNames, profileAvatars, memberStates, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
   conversations: ConversationItem[];
   profileNames: Record<string, string>;
   profileAvatars: Record<string, string>;
+  memberStates: Record<string, ConversationViewState>;
   username: string;
   profileAvatar: string;
   userId: string;
@@ -423,7 +431,7 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, user
   onToggle: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames).toLowerCase().includes(search.toLowerCase())), [conversations, profileNames, search, userId]);
+  const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames).toLowerCase().includes(search.toLowerCase())), [conversations, memberStates, profileNames, search, userId]);
 
   return (
     <aside className={`conversation-sidebar${selectedId ? " has-selection" : ""}`} aria-label="Conversations" inert={collapsed}>
@@ -432,13 +440,18 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, user
       <NewConversationForms userId={userId} onCreated={onCreated} />
       <div className="conversation-list" role="list" aria-label="Your conversations">
         {filtered.map((conversation) => {
-          const title = conversationTitle(conversation, userId, profileNames);
+          const title = conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames);
           const active = selectedId === conversation.id;
+          const state = memberStates[conversation.id];
+          const unread = Boolean(conversation.lastMessageId
+            && conversation.lastMessageSenderId !== userId
+            && state?.lastReadMessageId !== conversation.lastMessageId);
           return (
-            <Link className={`conversation-item${active ? " is-active" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} aria-current={active ? "page" : undefined} role="listitem">
+            <Link className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} onClick={() => { try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ } }} aria-current={active ? "page" : undefined} role="listitem">
               <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</span>
-              <span className="conversation-item-copy"><strong>{title}</strong><span>{conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation")}</span></span>
+              <span className="conversation-item-copy"><strong>{title}</strong><span>{conversation.lastMessageId && state?.hiddenMessageIds.includes(conversation.lastMessageId) ? "Message removed" : conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation")}</span></span>
               <span className="conversation-item-time">{formatClock(conversation.lastMessageAt)}</span>
+              {unread && <span className="conversation-unread-dot" role="img" aria-label="Unread messages" />}
             </Link>
           );
         })}
@@ -449,49 +462,107 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, user
   );
 }
 
-function MessageRow({ message, own, senderName, senderAvatar, onDelete }: { message: ChatMessage; own: boolean; senderName: string; senderAvatar: string; onDelete: () => void }) {
-  const [confirming, setConfirming] = useState(false);
+function MessageRow({ message, own, senderName, senderAvatar, grouped, onContext }: { message: ChatMessage; own: boolean; senderName: string; senderAvatar: string; grouped: boolean; onContext: (message: ChatMessage, rect: DOMRect) => void }) {
+  const bubbleRef = useRef<HTMLParagraphElement>(null);
+  const holdTimer = useRef<number | null>(null);
+  const holdTriggered = useRef(false);
   const time = formatClock(message.createdAt);
   if (message.kind === "system") return <p className="deleted-account-notice" role="status">{message.text}</p>;
+  function openMenu() {
+    const rect = bubbleRef.current?.getBoundingClientRect();
+    if (rect) onContext(message, rect);
+  }
+  function cancelHold() {
+    if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }
+  function startTouchHold() {
+    holdTriggered.current = false;
+    cancelHold();
+    holdTimer.current = window.setTimeout(() => { holdTriggered.current = true; openMenu(); }, 520);
+  }
+  useEffect(() => () => cancelHold(), []);
   return (
-    <article className={`message-row${own ? " is-own" : ""}`}>
-      <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time></div>
-      <div className="message-bubble-wrap">
-        <p className="message-bubble">{message.text}</p>
-        {own && <button className="message-delete" type="button" onClick={() => setConfirming(true)} aria-label="Delete your message" title="Delete your message"><Icon name="close" /></button>}
-      </div>
+    <article className={`message-row${own ? " is-own" : ""}${grouped ? " is-grouped" : ""}`}>
+      {!grouped && <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time></div>}
+      <div className="message-bubble-wrap"><p ref={bubbleRef} className="message-bubble" tabIndex={0} aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`} onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); openMenu(); } }} onContextMenu={(event) => { event.preventDefault(); if (holdTriggered.current) { holdTriggered.current = false; return; } openMenu(); }} onPointerDown={(event) => { holdTriggered.current = false; if (event.pointerType === "touch") startTouchHold(); }} onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold} onTouchStart={startTouchHold} onTouchEnd={cancelHold} onTouchCancel={cancelHold}>{message.text}</p></div>
       {message.expiresAt && <span className="message-expiry">Expires {formatClock(message.expiresAt)}</span>}
-      {confirming && <div className="message-confirm" role="group" aria-label="Confirm message deletion"><span>Delete this message for everyone in the conversation?</span><button type="button" onClick={() => { onDelete(); setConfirming(false); }}>Delete</button><button type="button" onClick={() => setConfirming(false)}>Cancel</button></div>}
     </article>
   );
 }
 
-function ChatDetails({ conversation, profileNames, profileAvatars, userId, open, onClose, onDurationChange }: {
+function NicknameEditor({ conversationId, memberId, value, onSave, onRemove }: { conversationId: string; memberId: string; value: string; onSave: (id: string, value: string) => Promise<void>; onRemove: (id: string) => Promise<void> }) {
+  const [draft, setDraft] = useState(value);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDraft(value), [value]);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setStatus("");
+    try { await onSave(memberId, draft); setStatus("Nickname saved."); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "Nickname could not be saved."); }
+    finally { setBusy(false); }
+  }
+  async function remove() {
+    setBusy(true); setStatus("");
+    try { await onRemove(memberId); setDraft(""); setStatus("Nickname removed."); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "Nickname could not be removed."); }
+    finally { setBusy(false); }
+  }
+  return <form className="nickname-editor" onSubmit={(event) => void save(event)}><label className="field-label" htmlFor={`nickname-${conversationId}-${memberId}`}>Your name for this member</label><div className="nickname-editor-row"><input id={`nickname-${conversationId}-${memberId}`} className="text-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={100} placeholder="Use their Cadux name" /><button className="btn btn--primary btn--sm" type="submit" disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save"}</button>{value && <button className="btn btn--ghost btn--sm" type="button" onClick={() => void remove()} disabled={busy}>Remove</button>}</div>{status && <p className="small-note" role="status">{status}</p>}</form>;
+}
+
+function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, userId, open, onClose, onDurationChange, onSaveNickname, onRemoveNickname }: {
   conversation: ConversationItem;
   profileNames: Record<string, string>;
   profileAvatars: Record<string, string>;
+  nicknames: Record<string, string>;
   userId: string;
   open: boolean;
   onClose: () => void;
   onDurationChange: (seconds: number) => void;
+  onSaveNickname: (id: string, value: string) => Promise<void>;
+  onRemoveNickname: (id: string) => Promise<void>;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus();
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { onClose(); return; }
+      if (event.key !== "Tab" || !dialogRef.current) return;
+      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'));
+      if (!focusable.length) { event.preventDefault(); closeRef.current?.focus(); return; }
+      const first = focusable[0]; const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", keydown);
+    return () => { document.body.style.overflow = oldOverflow; document.removeEventListener("keydown", keydown); };
+  // onClose only changes this component's open state, so keep the listener
+  // while the dialog is open instead of re-focusing on every parent render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const members = [
-    ...conversation.memberIds.map((id) => ({ id, name: profileNames[id] ?? (id === conversation.createdBy ? "You" : "Cadux member"), avatar: profileAvatars[id] ?? "🙂" })),
+    ...conversation.memberIds.map((id) => ({ id, name: id === userId ? "You" : nicknames[id] || profileNames[id] || "Cadux member", avatar: profileAvatars[id] ?? "🙂" })),
     ...Array.from({ length: conversation.deletedParticipantCount ?? 0 }, (_, index) => ({ id: `deleted-${index}`, name: "Deleted Account", avatar: "⚪" })),
   ];
-  return (
-    <>
-      {open && <button className="details-backdrop" type="button" aria-label="Close conversation details" onClick={onClose} />}
-      <aside className={`chat-details${open ? " is-open" : ""}`} aria-label="Conversation details">
-        <div className="details-head"><h2>Details</h2><button className="icon-button details-close" type="button" onClick={onClose} aria-label="Close details"><Icon name="x" /></button></div>
+  if (!open) return null;
+  return createPortal(
+    <div className="details-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <aside ref={dialogRef} className="chat-details is-open" role="dialog" aria-modal="true" aria-labelledby="details-title" aria-label="Conversation details">
+        <div className="details-head"><h2 id="details-title">Details</h2><button ref={closeRef} className="icon-button details-close" type="button" onClick={onClose} aria-label="Close details"><Icon name="close" /></button></div>
         <div className="details-conversation-avatar">{conversationAvatar(conversation, userId, profileAvatars)}</div>
-        <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames)}</h3>
+        <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames, nicknames)}</h3>
         <p className="details-member-count">{conversation.memberIds.length} active {conversation.memberIds.length === 1 ? "member" : "members"}{conversation.deletedParticipantCount ? ` · ${conversation.deletedParticipantCount} deleted account${conversation.deletedParticipantCount === 1 ? "" : "s"}` : ""}</p>
         <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
+        <section className="details-section"><h4>Personal names</h4><p className="small-note">Only you can see these names. They do not change anyone’s username or profile.</p>{conversation.memberIds.filter((id) => id !== userId).map((id) => <NicknameEditor key={id} conversationId={conversation.id} memberId={id} value={nicknames[id] ?? ""} onSave={onSaveNickname} onRemove={onRemoveNickname} />)}</section>
         <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
         <div className="encryption-note"><Icon name="lock" /><span><strong>Server-side access</strong><small>No end-to-end encryption. App-managed AES-256-GCM and Cloud KMS are not configured.</small></span></div>
       </aside>
-    </>
+    </div>, document.body,
   );
 }
 
@@ -504,6 +575,7 @@ export function ChatPage() {
   const [loading, setLoading] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messageLoading, setMessageLoading] = useState(false);
+  const [messagesConversationId, setMessagesConversationId] = useState("");
   const [error, setError] = useState("");
   const [messageError, setMessageError] = useState("");
   const [draft, setDraft] = useState("");
@@ -511,17 +583,54 @@ export function ChatPage() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [durationError, setDurationError] = useState("");
+  const [memberStates, setMemberStates] = useState<Record<string, ConversationViewState>>({});
+  const [contextMenu, setContextMenu] = useState<{ message: ChatMessage; left: number; top: number; own: boolean } | null>(null);
+  const [actionToast, setActionToast] = useState("");
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
+  const detailsWasOpen = useRef(false);
   const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.username ? `@${profile.username}` : profile.displayName])), [profiles]);
   const profileAvatars = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.profileAvatar ?? "🙂"])), [profiles]);
+  const conversationIds = useMemo(() => conversations.map((item) => item.id).sort(), [conversations]);
+  const conversationIdsKey = conversationIds.join("|");
+
+  const selected = conversations.find((conversation) => conversation.id === conversationId);
+  const nicknames = selected ? memberStates[selected.id]?.nicknames ?? {} : {};
+  const hiddenMessageIds = useMemo(() => new Set(selected ? memberStates[selected.id]?.hiddenMessageIds ?? [] : []), [selected?.id, memberStates]);
+  const visibleMessages = useMemo(() => messages.filter((message) => !hiddenMessageIds.has(message.id)), [messages, hiddenMessageIds]);
+  const readUpdates = useRef(new Map<string, { messageId: string; promise: Promise<boolean> }>());
+
+  function markReadOnce(conversationIdValue: string, userId: string, messageId: string): Promise<boolean> {
+    const key = `${userId}:${conversationIdValue}`;
+    const existing = readUpdates.current.get(key);
+    if (existing?.messageId === messageId) return existing.promise;
+    let promise: Promise<boolean>;
+    const previousWrite = existing?.promise.catch(() => false) ?? Promise.resolve(false);
+    promise = previousWrite.then(() => markConversationRead(conversationIdValue, userId, messageId)).catch((caught) => {
+      if (readUpdates.current.get(key)?.promise === promise) readUpdates.current.delete(key);
+      throw caught;
+    });
+    readUpdates.current.set(key, { messageId, promise });
+    return promise;
+  }
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) { setConversations([]); setLoading(false); return; }
+    setLoading(true);
     return subscribeConversations(user.uid, (items) => { setConversations(items); setLoading(false); setError(""); }, (caught) => {
       if (import.meta.env.DEV) console.error("[cadux] conversation subscription failed", caught);
       setError(errorText(caught, "Could not load your conversations."));
       setLoading(false);
     });
   }, [user]);
+
+  useEffect(() => {
+    if (!user || !conversationIds.length) { setMemberStates({}); return; }
+    return subscribeConversationViewStates(conversationIds, user.uid, setMemberStates, (caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] conversation member state subscription failed", caught);
+    });
+  // conversationIdsKey is the stable dependency; previews do not restart listeners.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, conversationIdsKey]);
 
   useEffect(() => {
     if (!user) return;
@@ -541,16 +650,49 @@ export function ChatPage() {
     return () => { cancelled = true; };
   }, [conversations, messages, profiles, user]);
 
-  const selected = conversations.find((conversation) => conversation.id === conversationId);
   useEffect(() => {
-    if (!conversationId || !selected) { setMessages([]); return; }
+    if (!conversationId || !selected) { setMessages([]); setMessagesConversationId(""); return; }
+    setMessages([]); setMessagesConversationId("");
     setMessageLoading(true); setMessageError("");
-    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessageLoading(false); setMessageError(""); }, (caught) => {
+    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
       if (import.meta.env.DEV) console.error("[cadux] message subscription failed", caught);
       setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again."));
       setMessageLoading(false);
     });
   }, [conversationId, selected]);
+
+  useEffect(() => {
+    if (!user || !selected || !selected.memberIds.includes(user.uid)
+      || messagesConversationId !== selected.id || messageLoading
+      || document.visibilityState !== "visible" || !selected.lastMessageId
+      || (!messages.some((message) => message.id === selected.lastMessageId) && selected.lastMessageText !== "Message deleted")
+      || memberStates[selected.id]?.lastReadMessageId === selected.lastMessageId) return;
+    void markReadOnce(selected.id, user.uid, selected.lastMessageId).catch((caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] conversation read-state update failed", caught);
+    });
+  }, [user?.uid, selected?.id, selected?.lastMessageId, selected?.lastMessageText, messagesConversationId, messageLoading, memberStates, messages]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = (event: Event) => {
+      if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape") setContextMenu(null);
+      if (event.type === "pointerdown" && !(event.target instanceof Element && event.target.closest(".message-context-menu"))) setContextMenu(null);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => { document.removeEventListener("keydown", close); document.removeEventListener("pointerdown", close); };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (detailsWasOpen.current && !detailsOpen) detailsButtonRef.current?.focus();
+    detailsWasOpen.current = detailsOpen;
+  }, [detailsOpen]);
+
+  useEffect(() => {
+    if (!actionToast) return;
+    const timer = window.setTimeout(() => setActionToast(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [actionToast]);
 
   useEffect(() => {
     if (!selected || !selected.lastMessageAt) return;
@@ -569,20 +711,82 @@ export function ChatPage() {
       return;
     }
     setSending(true); setMessageError("");
-    try { await sendMessage(conversationId, user.uid, draft); setDraft(""); }
+    try {
+      if (selected?.lastMessageId && messages.some((message) => message.id === selected.lastMessageId)
+        && memberStates[selected.id]?.lastReadMessageId !== selected.lastMessageId) {
+        try { await markReadOnce(selected.id, user.uid, selected.lastMessageId); }
+        catch (caught) { if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught); }
+      }
+      await sendMessage(conversationId, user.uid, draft); setDraft("");
+    }
     catch (caught) { setMessageError(errorText(caught, "Message could not be sent.")); }
     finally { setSending(false); }
   }
 
   function goToConversation(id: string) { navigate(`${ROUTES.chat}/${id}`); }
 
-  const title = selected && user ? conversationTitle(selected, user.uid, profileNames) : "Choose a conversation";
+  function openMessageMenu(message: ChatMessage, rect: DOMRect) {
+    const width = 210;
+    const height = message.senderId === user?.uid ? 146 : 98;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, message.senderId === user?.uid ? rect.right - width : rect.left));
+    const top = rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - height - 6);
+    try { navigator.vibrate?.(8); } catch { /* Haptics are optional and must never block an action. */ }
+    setContextMenu({ message, left, top, own: message.senderId === user?.uid });
+  }
+
+  async function copyMessage(message: ChatMessage) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(message.text); }
+        catch { await fallbackCopy(message.text); }
+      } else {
+        await fallbackCopy(message.text);
+      }
+      try { navigator.vibrate?.(8); } catch { /* Haptics are optional. */ }
+      setActionToast("Copied"); setContextMenu(null);
+    } catch (caught) { setMessageError(errorText(caught, "Message could not be copied.")); setContextMenu(null); }
+  }
+
+  function fallbackCopy(value: string) {
+        const temporary = document.createElement("textarea");
+        temporary.value = value; temporary.style.position = "fixed"; temporary.style.opacity = "0";
+        document.body.appendChild(temporary); temporary.select();
+        const copied = document.execCommand("copy"); temporary.remove();
+        if (!copied) throw new Error("Copy is unavailable in this browser.");
+  }
+
+  async function hideSelectedMessage(message: ChatMessage) {
+    if (!user || !selected) return;
+    try { await hideMessageForMe(selected.id, user.uid, message.id); try { navigator.vibrate?.(8); } catch { /* Haptics are optional. */ } setActionToast("Message removed from your view"); }
+    catch (caught) { setMessageError(errorText(caught, "Message could not be hidden.")); }
+    finally { setContextMenu(null); }
+  }
+
+  async function deleteSelectedMessage(message: ChatMessage) {
+    if (!selected || message.senderId !== user?.uid) return;
+    if (!window.confirm("Delete this message for everyone in the conversation?")) return;
+    try { await deleteMessage(selected.id, message.id); try { navigator.vibrate?.(12); } catch { /* Haptics are optional. */ } setActionToast("Message deleted for everyone"); }
+    catch (caught) { setMessageError(errorText(caught, "Message could not be deleted.")); }
+    finally { setContextMenu(null); }
+  }
+
+  async function saveNickname(memberId: string, value: string) {
+    if (!user || !selected) return;
+    await saveConversationNickname(selected.id, user.uid, memberId, value);
+  }
+
+  async function removeNickname(memberId: string) {
+    if (!user || !selected) return;
+    await removeConversationNickname(selected.id, user.uid, memberId);
+  }
+
+  const title = selected && user ? conversationTitle(selected, user.uid, profileNames, nicknames) : "Choose a conversation";
   const peerNames = selected?.memberIds.map((id) => profiles[id]?.username ? `@${profiles[id].username}` : profiles[id]?.displayName ?? (id === user?.uid ? "You" : "Cadux member")) ?? [];
   const currentProfile = user ? profiles[user.uid] : undefined;
 
   return (
     <div className={`chat-workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
-      {user && <ConversationSidebar conversations={conversations} profileNames={profileNames} profileAvatars={profileAvatars} username={currentProfile?.username ?? ""} profileAvatar={currentProfile?.profileAvatar ?? "🙂"} userId={user.uid} selectedId={conversationId} onCreated={goToConversation} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed((value) => !value)} />}
+      {user && <ConversationSidebar conversations={conversations} profileNames={profileNames} profileAvatars={profileAvatars} memberStates={memberStates} username={currentProfile?.username ?? ""} profileAvatar={currentProfile?.profileAvatar ?? "🙂"} userId={user.uid} selectedId={conversationId} onCreated={goToConversation} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed((value) => !value)} />}
       <section className={`chat-panel${conversationId ? " has-selection" : ""}`} aria-label="Conversation">
         <button className="chat-sidebar-reopen" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show conversations" title="Show conversations"><Icon name="arrow-left" /></button>
         {selected ? <>
@@ -590,27 +794,39 @@ export function ChatPage() {
             <button className="back-to-conversations" type="button" onClick={() => navigate(ROUTES.chat)} aria-label="Back to conversations"><Icon name="arrow-left" /></button>
             <span className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(selected, user?.uid ?? "", profileAvatars)}</span>
             <div className="chat-header-copy"><h1>{title}</h1><p>{selected.kind === "group" ? `${selected.memberIds.length} members` : "Direct conversation"}</p></div>
-            <button className="icon-button details-open-button" type="button" onClick={() => setDetailsOpen(true)} aria-label="Conversation details"><Icon name="info" /></button>
+            <button ref={detailsButtonRef} className="icon-button details-open-button" type="button" onClick={() => setDetailsOpen(true)} aria-label="Conversation details"><Icon name="info" /></button>
           </header>
           <div className="chat-content-grid">
             <div className="chat-thread">
               <div className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text">
                 {messageLoading && <Spinner label="Loading messages" />}
-                {!messageLoading && !messages.length && <div className="chat-empty"><span className="empty-chat-icon"><Icon name="message" /></span><h2>Start your conversation.</h2><p>Messages are stored in Firebase and visible to conversation members.</p></div>}
-                {messages.map((message) => <MessageRow key={message.id} message={message} own={message.senderId === user?.uid} senderName={message.senderId === "deleted-account" ? "Deleted Account" : profiles[message.senderId]?.username ? `@${profiles[message.senderId].username}` : profiles[message.senderId]?.displayName ?? peerNames[0] ?? "Cadux member"} senderAvatar={message.senderId === "deleted-account" ? "⚪" : profiles[message.senderId]?.profileAvatar ?? "🙂"} onDelete={() => void deleteMessage(selected.id, message.id).catch((caught) => setMessageError(errorText(caught, "Message could not be deleted.")))} />)}
+                {!messageLoading && !visibleMessages.length && <div className="chat-empty"><span className="empty-chat-icon"><Icon name="message" /></span><h2>Start your conversation.</h2><p>Messages are stored in Firebase and visible to conversation members.</p></div>}
+                {visibleMessages.map((message, index) => {
+                  const previous = visibleMessages[index - 1];
+                  const grouped = Boolean(previous && previous.kind !== "system" && message.kind !== "system" && previous.senderId === message.senderId);
+                  const senderId = message.senderId;
+                  const senderName = senderId === "deleted-account" ? "Deleted Account" : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? peerNames[0] ?? "Cadux member");
+                  return <MessageRow key={message.id} message={message} own={senderId === user?.uid} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />;
+                })}
               </div>
               {messageError && <p className="inline-error" role="alert">{messageError}</p>}
               <p className="file-sharing-status">File sharing is unavailable until Cloud Storage is enabled and secured.</p>
               <form className="message-composer" onSubmit={(event) => void send(event)}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={`Message ${title}…`} aria-label={`Message ${title}`} maxLength={4000} rows={1} disabled={selected.disappearingAfterSeconds > 0} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Message..." aria-label="Message..." maxLength={4000} rows={1} disabled={selected.disappearingAfterSeconds > 0} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
                 <button className="send-message-button" type="submit" disabled={!draft.trim() || sending || selected.disappearingAfterSeconds > 0} aria-label="Send message" title="Send message"><Icon name="send" /></button>
               </form>
             </div>
-            <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)])} profileAvatars={profileAvatars} userId={user?.uid ?? ""} open={detailsOpen} onClose={() => setDetailsOpen(false)} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />
           </div>
+          <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)])} profileAvatars={profileAvatars} nicknames={nicknames} userId={user?.uid ?? ""} open={detailsOpen} onClose={() => setDetailsOpen(false)} onSaveNickname={saveNickname} onRemoveNickname={removeNickname} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />
           {durationError && <p className="inline-error" role="alert">{durationError}</p>}
         </> : <div className="chat-no-selection"><span className="empty-chat-icon"><Icon name="message" /></span><h1>{loading ? "Loading conversations…" : "Your messages live here."}</h1><p>{loading ? "Checking your membership-protected conversations." : error || "Choose a conversation or start a new one."}</p>{error && <button className="btn btn--ghost" type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
       </section>
+      {actionToast && <div className="chat-action-toast" role="status">{actionToast}</div>}
+      {contextMenu && createPortal(<div className="message-context-menu" role="menu" aria-label="Message actions" style={{ left: contextMenu.left, top: contextMenu.top }}>
+        <button type="button" role="menuitem" onClick={() => void copyMessage(contextMenu.message)}><Icon name="copy" />Copy</button>
+        <button type="button" role="menuitem" onClick={() => void hideSelectedMessage(contextMenu.message)}><Icon name="close" />Delete from me</button>
+        {contextMenu.own && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteSelectedMessage(contextMenu.message)}><Icon name="close" />Delete for everyone</button>}
+      </div>, document.body)}
     </div>
   );
 }

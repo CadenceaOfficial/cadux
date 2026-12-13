@@ -13,12 +13,12 @@
 - Account switching now invokes Google sign-in from the original click before any sign-out can invalidate the browser's popup gesture. The old chat subtree is cleared during the switch, and cancelling the popup restores the existing profile.
 - Promotional homepage app links now use the configured Vite base path for the mobile menu, header, hero, and Download web entry; click-through checks cover root hosting and the `/cadux/` Pages path.
 - A trusted expiry-aware message reader is still required for expiring-message history. Rules remain fail-closed; expiry mode reports unavailable and blocks sends. See `ARCHITECTURE.md` and `SECURITY.md`.
-- `npm run test:all` passed after the final change set: typecheck, 17 unit tests, 16 Rules tests, deletion emulator integration, one two-account Auth Emulator journey, 5 Hosting tests, 5 Pages tests, and standard plus `/cadux/` production builds. Responsive checks include 360/390/430px phones, tablet portrait/landscape, and desktop. Root and Functions dependency audits found 0 vulnerabilities.
+- `npm run test:all` passed after the final change set: typecheck, 19 unit tests, 17 Rules tests, deletion emulator integration, one two-account Auth Emulator journey, 5 Hosting tests, 5 Pages tests, and standard plus `/cadux/` production builds. Responsive checks include mobile, tablet portrait/landscape, laptop, and desktop. `npm audit --audit-level=moderate` found 0 vulnerabilities.
 
 ## Direct-message loading follow-up (2026-12-13)
 
 - Read-only inspection of `cadux-22a5d` with `firebase firestore:indexes` returned no deployed composite indexes. The live Pages site was last modified by the successful workflow for the current `main` commit (`6d73eb8`); the workflow validates the Firebase project ID as `cadux-22a5d` before building.
-- A read-only Firebase Rules API check confirmed the active production Rules source exactly matches the checked-in `firestore.rules`, including the 50-document list bound and member-only conversation listing.
+- Before the current local UI/messaging enhancement, a read-only Firebase Rules API check confirmed the production Rules source matched the then-current repository file, including the 50-document list bound and member-only conversation listing. The new member-state matches are local and are not part of that production release.
 - Root cause: conversation subscription combined `memberIds array-contains` with `updatedAt orderBy`; message subscription combined `neverExpires == true` with `createdAt orderBy`. Both require composite indexes absent from the live project, so the conversation listener failed and the route had no selected conversation to render.
 - Both subscriptions now use only single-field filters and retain their existing Rules-compatible limits. Snapshots are sorted client-side by timestamps. No Firestore Rules change or Firebase deployment was made. UI errors now distinguish failed-precondition/index errors, and development logs retain the Firebase error code/details.
 - The existing 50-conversation and 100-message bounds remain. Above either bound, a single-field query's subset is not guaranteed to be the newest because Firestore orders by document ID when no timestamp order is requested; use deployed composite indexes or a trusted paginated reader before increasing those limits.
@@ -44,6 +44,15 @@
 - Replaced the Cadux logo references with the user-supplied JPEG, preserving its ratio with contained image rendering.
 - Prepared trusted account deletion in `functions/`: blocks an account, anonymizes historical sender UIDs, preserves other participants' history and groups, removes the deleted user from active membership, deletes user data and the username reservation, and uses a retried trigger to complete Auth removal. Pending jobs can be reauthenticated and resumed.
 - Updated Firestore rules, tests, Firebase emulator configuration, and project documentation.
+
+## UI/messaging enhancement (2026-12-13)
+
+- Added Firestore-backed member read markers, per-conversation private nicknames, and append-only personal hidden-message records, with ownership and membership rules plus emulator coverage.
+- Updated the chat UI with per-user unread indicators, grouped messages, a plus-only New Conversation control, anchored copy/delete actions for right-click and touch hold, a full-viewport conversation-details dialog with nickname editors, the exact `Message...` composer placeholder, softer transitions, and reduced-motion handling.
+- Individual DM routes omit the global app topbar; the dashboard keeps it. The details overlay locks background scrolling and returns focus to its trigger. Browser feature checks cover two separate emulator accounts and representative mobile/desktop widths.
+- The requested replacement JPEG is already present at `assets/cadux-logo.jpg` and is used by the shared app branding; no unrelated image was substituted.
+- The member-state Rules were deployed to `cadux-22a5d` after all emulator tests passed. This Rules-only deployment did not change production data, indexes, Pages settings, Functions, Storage, or KMS. The GitHub Pages release is pending the authorized push to `main`.
+- Firebase Storage, KMS, and other paid/deferred services remain unused. Global message deletion continues to depend on the existing Firestore Rules-authorized sender transaction.
 
 ## Backend and deployment readiness
 

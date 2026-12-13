@@ -40,6 +40,22 @@ export interface Conversation {
   disappearingAfterSeconds: number;
 }
 
+export interface ConversationMemberState {
+  userId: string;
+  conversationId: string;
+  lastReadMessageId: string | null;
+  lastReadAt: Timestamp | null;
+  updatedAt: Timestamp;
+}
+
+export interface ConversationNickname {
+  userId: string;
+  conversationId: string;
+  otherUserId: string;
+  nickname: string;
+  updatedAt: Timestamp;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;

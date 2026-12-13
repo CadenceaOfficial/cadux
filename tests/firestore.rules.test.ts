@@ -292,6 +292,10 @@ describe("Firestore authorization rules", () => {
       updatedAt: serverTimestamp(),
     });
     await assertSucceeds(deleteBatch.commit());
+    await assertSucceeds(setDoc(doc(dbA, "conversations", conversationId, "memberState", "member-a"), {
+      userId: "member-a", conversationId, lastReadMessageId: messageRef.id,
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
   });
 
   it("supports the two-account Start Chat flow on a deterministic DM id", async () => {
@@ -348,6 +352,63 @@ describe("Firestore authorization rules", () => {
     await assertSucceeds(sendBatch.commit());
     const received = await assertSucceeds(getDoc(doc(dbA, "conversations", conversationId, "messages", messageRef.id)));
     expect(received.data()?.text).toBe("hi from B");
+  });
+
+  it("isolates read state, nicknames, and hidden messages to the owning conversation member", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b"), seedEligibleUser("outsider")]);
+    const conversationId = "dm-member-state";
+    const dbA = eligibleDb("member-a");
+    const dbB = eligibleDb("member-b");
+    const ref = doc(dbA, "conversations", conversationId);
+    await assertSucceeds(setDoc(ref, directConversation(["member-a", "member-b"], "member-a")));
+    const messageRef = doc(dbA, "conversations", conversationId, "messages", "message-one");
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "conversations", conversationId, "messages", "message-one"), {
+        senderId: "member-b", text: "hello", createdAt: Timestamp.now(), neverExpires: true, expiresAt: null,
+      });
+    });
+
+    const stateRef = doc(dbA, "conversations", conversationId, "memberState", "member-a");
+    await assertSucceeds(setDoc(stateRef, {
+      userId: "member-a", conversationId, lastReadMessageId: "message-one",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    const nicknameRef = doc(dbA, "conversations", conversationId, "memberState", "member-a", "nicknames", "member-b");
+    await assertSucceeds(setDoc(nicknameRef, {
+      userId: "member-a", conversationId, otherUserId: "member-b", nickname: "My Best Friend 💚", updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(dbA, "conversations", conversationId, "memberState", "member-a", "nicknames", "member-bad"), {
+      userId: "member-a", conversationId, otherUserId: "member-b", nickname: "   ", updatedAt: serverTimestamp(),
+    }));
+    const nicknameQuery = query(
+      collection(dbA, "conversations", conversationId, "memberState", "member-a", "nicknames"),
+      where("userId", "==", "member-a"), limit(20),
+    );
+    expect((await assertSucceeds(getDocs(nicknameQuery))).size).toBe(1);
+
+    const hiddenRef = doc(dbA, "conversations", conversationId, "memberState", "member-a", "hiddenMessages", "message-one");
+    await assertSucceeds(setDoc(hiddenRef, {
+      userId: "member-a", conversationId, messageId: "message-one", hiddenAt: serverTimestamp(),
+    }));
+    const hiddenQuery = query(
+      collection(dbA, "conversations", conversationId, "memberState", "member-a", "hiddenMessages"),
+      where("userId", "==", "member-a"),
+    );
+    expect((await assertSucceeds(getDocs(hiddenQuery))).size).toBe(1);
+    await assertFails(getDocs(query(
+      collection(dbB, "conversations", conversationId, "memberState", "member-a", "hiddenMessages"),
+      where("userId", "==", "member-a"),
+    )));
+    await assertFails(getDoc(doc(dbB, "conversations", conversationId, "memberState", "member-a")));
+    await assertFails(getDoc(doc(dbB, "conversations", conversationId, "memberState", "member-a", "nicknames", "member-b")));
+    await assertFails(getDoc(doc(eligibleDb("outsider"), "conversations", conversationId, "memberState", "member-a", "hiddenMessages", "message-one")));
+    await assertFails(updateDoc(hiddenRef, { userId: "member-b" }));
+    await assertFails(deleteDoc(hiddenRef));
+    await assertFails(setDoc(doc(dbA, "conversations", conversationId, "memberState", "member-a", "nicknames", "outsider"), {
+      userId: "member-a", conversationId, otherUserId: "outsider", nickname: "Not a member", updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(stateRef, { userId: "member-b", updatedAt: serverTimestamp() }));
+    expect((await assertSucceeds(getDoc(messageRef))).data()?.text).toBe("hello");
   });
 
   it("keeps expiring-message queries denied until an expiry-aware trusted reader exists", async () => {

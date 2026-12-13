@@ -12,6 +12,7 @@ import caduxLogo from "../../assets/cadux-logo.jpg";
 export function AppFrame({ children }: { children: ReactNode }) {
   const { user, signIn, signOut } = useAuth();
   const location = useLocation();
+  const isConversationRoute = location.pathname.startsWith(`${ROUTES.chat}/`);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuError, setMenuError] = useState("");
@@ -75,7 +76,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const avatar = profile?.accountStatus === "deleted" ? "⚪" : profile?.profileAvatar ?? "🙂";
 
   return (
-    <div className="cadux-app">
+    <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
       <aside className="app-rail" aria-label="Application navigation">
         <Link className="app-rail-brand" to={ROUTES.home} aria-label="Cadux home"><img src={caduxLogo} alt="Cadux logo" /></Link>
         <nav className="app-rail-nav" aria-label="Messaging navigation">
@@ -85,7 +86,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
         </nav>
       </aside>
       <div className="app-workspace">
-        <header className="app-topbar">
+        {!isConversationRoute && <header className={`app-topbar${location.pathname === ROUTES.chat ? " is-chat-dashboard" : ""}`}>
           <Link className="app-topbar-home" to={ROUTES.home} aria-label="Cadux home"><img src={caduxLogo} alt="Cadux logo" /></Link>
           <span className="app-topbar-label">MESSAGING</span>
           <div className="app-topbar-actions">
@@ -105,7 +106,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
               </div>}
             </div>
           </div>
-        </header>
+        </header>}
         <main className={`app-main${location.pathname.startsWith(ROUTES.chat) ? " app-main--chat" : ""}`} id="main">{switching ? <Spinner label="Switching accounts" /> : children}</main>
       </div>
     </div>
