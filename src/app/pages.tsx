@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
@@ -40,7 +40,7 @@ import { ThemeButton } from "../components/ThemeButton";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Spinner } from "../components/Spinner";
 import { ROUTES } from "../routes";
-import caduxLogo from "../../assets/cadux-logo.jpg";
+import caduxLogo from "../../assets/cadux-logo.png";
 
 function errorText(error: unknown, fallback: string): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
@@ -339,14 +339,63 @@ function formatClock(timestamp: { toDate: () => Date } | null | undefined): stri
   return timestamp ? timestamp.toDate().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 }
 
+function cancelMessageListAutoScroll(frame: { current: number | null }) {
+  if (frame.current !== null) cancelAnimationFrame(frame.current);
+  frame.current = null;
+}
+
+function scrollMessageListToLatest(list: HTMLElement, frame: { current: number | null }) {
+  cancelMessageListAutoScroll(frame);
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const start = list.scrollTop;
+  const target = Math.max(0, list.scrollHeight - list.clientHeight);
+  if (reduceMotion || Math.abs(target - start) < 2) {
+    list.scrollTop = target;
+    return;
+  }
+
+  const duration = 220;
+  let startedAt: number | null = null;
+  const step = (now: number) => {
+    if (!list.isConnected) {
+      frame.current = null;
+      return;
+    }
+    startedAt ??= now;
+    const progress = Math.min(1, (now - startedAt) / duration);
+    const eased = 1 - (1 - progress) ** 3;
+    list.scrollTop = start + (target - start) * eased;
+    if (progress < 1) frame.current = requestAnimationFrame(step);
+    else frame.current = null;
+  };
+  frame.current = requestAnimationFrame(step);
+}
+
 function NewConversationForms({ userId, onCreated }: { userId: string; onCreated: (id: string) => void }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
   const [directId, setDirectId] = useState("");
   const [directUsernameStatus, setDirectUsernameStatus] = useState<"idle" | "checking" | "found" | StartChatErrorCode>("idle");
   const [groupName, setGroupName] = useState("");
   const [groupIds, setGroupIds] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const busyRef = useRef(false);
+
+  function finishClose() {
+    if (detailsRef.current) detailsRef.current.open = false;
+    setClosing(false);
+    summaryRef.current?.focus();
+  }
+
+  function requestClose() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finishClose();
+      return;
+    }
+    setClosing(true);
+  }
 
   useEffect(() => {
     if (!directId.trim()) {
@@ -396,23 +445,31 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
   }
 
   return (
-    <details className="conversation-create">
-      <summary aria-label="New conversation" data-tooltip="New conversation" title="New conversation"><Icon name="plus" /><span className="sr-only">New conversation</span></summary>
-      <form onSubmit={(event) => void createDirect(event)}>
-        <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
-        <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => { setDirectId(event.target.value); setError(""); }} placeholder="Other person's username" autoComplete="off" required aria-describedby="direct-username-status" />
-        <p id="direct-username-status" data-testid="direct-username-status" className={`username-result${["invalid_username", "username_not_found", "self_chat", "account_unavailable", "onboarding_incomplete", "not_authorised", "server_error"].includes(directUsernameStatus) ? " is-error" : ""}`} aria-live="polite">{directUsernameStatusText(directUsernameStatus)}</p>
-        <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>{busy ? "Starting…" : "Start chat"}</button>
-      </form>
-      <form onSubmit={(event) => void createGroup(event)}>
-        <label className="field-label" htmlFor="new-group-name">Create a group</label>
-        <input id="new-group-name" className="text-input" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Group name" maxLength={80} required />
-        <label className="field-label" htmlFor="new-group-members">Member usernames</label>
-        <textarea id="new-group-members" className="text-input" value={groupIds} onChange={(event) => setGroupIds(event.target.value)} placeholder="Enter usernames separated by commas" rows={2} required />
-        <button className="btn btn--ghost btn--sm" type="submit" disabled={busy}>{busy ? "Creating…" : "Create group"}</button>
-      </form>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <p className="small-note">Enter the username a person shared with you. Cadux looks up one username at a time and never shows email addresses.</p>
+    <details ref={detailsRef} className="conversation-create" onToggle={(event) => { if (event.currentTarget.open) setClosing(false); }}>
+      <summary ref={summaryRef} aria-label="New conversation" data-tooltip="New conversation" title="New conversation"><Icon name="plus" /><span className="sr-only">New conversation</span></summary>
+      <div className={`conversation-create-panel${closing ? " is-closing" : ""}`} onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && closing) finishClose();
+      }}>
+        <div className="conversation-create-panel-head">
+          <span>New conversation</span>
+          <button className="conversation-create-close" type="button" onClick={requestClose} aria-label="Close new conversation" title="Close new conversation" disabled={closing}><Icon name="x" /></button>
+        </div>
+        <form onSubmit={(event) => void createDirect(event)}>
+          <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
+          <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => { setDirectId(event.target.value); setError(""); }} placeholder="Other person's username" autoComplete="off" required aria-describedby="direct-username-status" />
+          <p id="direct-username-status" data-testid="direct-username-status" className={`username-result${["invalid_username", "username_not_found", "self_chat", "account_unavailable", "onboarding_incomplete", "not_authorised", "server_error"].includes(directUsernameStatus) ? " is-error" : ""}`} aria-live="polite">{directUsernameStatusText(directUsernameStatus)}</p>
+          <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>{busy ? "Starting…" : "Start chat"}</button>
+        </form>
+        <form onSubmit={(event) => void createGroup(event)}>
+          <label className="field-label" htmlFor="new-group-name">Create a group</label>
+          <input id="new-group-name" className="text-input" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Group name" maxLength={80} required />
+          <label className="field-label" htmlFor="new-group-members">Member usernames</label>
+          <textarea id="new-group-members" className="text-input" value={groupIds} onChange={(event) => setGroupIds(event.target.value)} placeholder="Enter usernames separated by commas" rows={2} required />
+          <button className="btn btn--ghost btn--sm" type="submit" disabled={busy}>{busy ? "Creating…" : "Create group"}</button>
+        </form>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <p className="small-note">Enter the username a person shared with you. Cadux looks up one username at a time and never shows email addresses.</p>
+      </div>
     </details>
   );
 }
@@ -588,6 +645,12 @@ export function ChatPage() {
   const [actionToast, setActionToast] = useState("");
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const detailsWasOpen = useRef(false);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const messageScrollFrame = useRef<number | null>(null);
+  const shouldFollowLatest = useRef(true);
+  const lastMessageScrollTop = useRef(0);
+  const pendingSendScroll = useRef(false);
+  const lastRenderedMessage = useRef<{ conversationId: string; messageId: string | null }>({ conversationId: "", messageId: null });
   const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.username ? `@${profile.username}` : profile.displayName])), [profiles]);
   const profileAvatars = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.profileAvatar ?? "🙂"])), [profiles]);
   const conversationIds = useMemo(() => conversations.map((item) => item.id).sort(), [conversations]);
@@ -661,6 +724,34 @@ export function ChatPage() {
     });
   }, [conversationId, selected]);
 
+  useLayoutEffect(() => {
+    if (!selected || messagesConversationId !== selected.id || messageLoading) {
+      if (!selected) lastRenderedMessage.current = { conversationId: "", messageId: null };
+      return;
+    }
+    const latest = visibleMessages.at(-1);
+    const previous = lastRenderedMessage.current;
+    const conversationChanged = previous.conversationId !== selected.id;
+    if (conversationChanged) {
+      shouldFollowLatest.current = true;
+      lastMessageScrollTop.current = messageListRef.current?.scrollTop ?? 0;
+    }
+    const hasNewLatest = !conversationChanged && Boolean(latest?.id && latest.id !== previous.messageId);
+    const sentMessageArrived = hasNewLatest && pendingSendScroll.current && latest?.senderId === user?.uid;
+    const shouldScroll = conversationChanged || sentMessageArrived || (hasNewLatest && shouldFollowLatest.current);
+    if (shouldScroll && messageListRef.current) {
+      const list = messageListRef.current;
+      shouldFollowLatest.current = true;
+      cancelMessageListAutoScroll(messageScrollFrame);
+      messageScrollFrame.current = requestAnimationFrame(() => {
+        messageScrollFrame.current = null;
+        if (messageListRef.current === list) scrollMessageListToLatest(list, messageScrollFrame);
+      });
+    }
+    if (sentMessageArrived) pendingSendScroll.current = false;
+    lastRenderedMessage.current = { conversationId: selected.id, messageId: latest?.id ?? null };
+  }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, user?.uid]);
+
   useEffect(() => {
     if (!user || !selected || !selected.memberIds.includes(user.uid)
       || messagesConversationId !== selected.id || messageLoading
@@ -706,6 +797,8 @@ export function ChatPage() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!user || !conversationId || !draft.trim() || sending) return;
+    const submittedDraft = draft;
+    const submittedText = submittedDraft.trim();
     if (selected && selected.disappearingAfterSeconds > 0) {
       setMessageError("Disappearing messages cannot be sent until the secure expiry-aware message reader is deployed.");
       return;
@@ -717,9 +810,11 @@ export function ChatPage() {
         try { await markReadOnce(selected.id, user.uid, selected.lastMessageId); }
         catch (caught) { if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught); }
       }
-      await sendMessage(conversationId, user.uid, draft); setDraft("");
+      pendingSendScroll.current = true;
+      await sendMessage(conversationId, user.uid, submittedText);
+      setDraft((current) => current === submittedDraft ? "" : current);
     }
-    catch (caught) { setMessageError(errorText(caught, "Message could not be sent.")); }
+    catch (caught) { pendingSendScroll.current = false; setMessageError(errorText(caught, "Message could not be sent.")); }
     finally { setSending(false); }
   }
 
@@ -788,7 +883,7 @@ export function ChatPage() {
     <div className={`chat-workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
       {user && <ConversationSidebar conversations={conversations} profileNames={profileNames} profileAvatars={profileAvatars} memberStates={memberStates} username={currentProfile?.username ?? ""} profileAvatar={currentProfile?.profileAvatar ?? "🙂"} userId={user.uid} selectedId={conversationId} onCreated={goToConversation} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed((value) => !value)} />}
       <section className={`chat-panel${conversationId ? " has-selection" : ""}`} aria-label="Conversation">
-        <button className="chat-sidebar-reopen" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show conversations" title="Show conversations"><Icon name="arrow-left" /></button>
+        <button className="chat-sidebar-reopen" type="button" onClick={() => setSidebarCollapsed(false)} aria-label="Show conversations" title="Show conversations"><Icon name="sidebar" /></button>
         {selected ? <>
           <header className="chat-header">
             <button className="back-to-conversations" type="button" onClick={() => navigate(ROUTES.chat)} aria-label="Back to conversations"><Icon name="arrow-left" /></button>
@@ -798,7 +893,24 @@ export function ChatPage() {
           </header>
           <div className="chat-content-grid">
             <div className="chat-thread">
-              <div className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text">
+              <div ref={messageListRef} className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text" onScroll={(event) => {
+                const list = event.currentTarget;
+                const previousTop = lastMessageScrollTop.current;
+                const distanceFromLatest = list.scrollHeight - list.scrollTop - list.clientHeight;
+                if (messageScrollFrame.current !== null) shouldFollowLatest.current = true;
+                else if (list.scrollTop < previousTop - 1) shouldFollowLatest.current = false;
+                else if (list.scrollTop > previousTop + 1 && distanceFromLatest <= 96) shouldFollowLatest.current = true;
+                else if (distanceFromLatest > 96) shouldFollowLatest.current = false;
+                lastMessageScrollTop.current = list.scrollTop;
+              }} onWheel={(event) => {
+                const list = event.currentTarget;
+                cancelMessageListAutoScroll(messageScrollFrame);
+                if (event.deltaY < 0 || list.scrollHeight - list.scrollTop - list.clientHeight > 96) shouldFollowLatest.current = false;
+              }} onTouchMove={(event) => {
+                const list = event.currentTarget;
+                cancelMessageListAutoScroll(messageScrollFrame);
+                if (list.scrollHeight - list.scrollTop - list.clientHeight > 96) shouldFollowLatest.current = false;
+              }}>
                 {messageLoading && <Spinner label="Loading messages" />}
                 {!messageLoading && !visibleMessages.length && <div className="chat-empty"><span className="empty-chat-icon"><Icon name="message" /></span><h2>Start your conversation.</h2><p>Messages are stored in Firebase and visible to conversation members.</p></div>}
                 {visibleMessages.map((message, index) => {

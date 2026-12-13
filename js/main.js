@@ -14,7 +14,7 @@
 
   function syncThemeUI(theme) {
     root.dataset.theme = theme;
-    if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#0a0a0b" : "#f6f5f1");
+    if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#0C0C0C" : "#FBF8F6");
     themeToggles.forEach((button) => {
       const next = theme === "dark" ? "light" : "dark";
       button.setAttribute("aria-label", `Switch to ${next} theme`);

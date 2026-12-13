@@ -1,10 +1,19 @@
 # Project status
 
 **Updated:** 2026-12-13
-**Working branch:** `main`
+**Working branch:** `codex/cadux-brand-mobile-polish`
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
 **Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
 **Latest UI/messaging release:** `fc9f378` (`Polish Cadux messaging interactions`); GitHub Pages workflow [`49104018385`](https://github.com/CadenceaOfficial/cadux/actions/runs/49104018385) succeeded.
+
+## Local brand and responsive polish (2026-12-13)
+
+- Active work is on `codex/cadux-brand-mobile-polish`; no commit, push, merge, Firebase deployment, or Pages deployment has been made for this change.
+- `css/design-tokens.css` is the shared source for the official black, brown, rust, and coral palette and the dark/light semantic surfaces. The static site and React app both consume it through `css/style.css`.
+- The supplied transparent PNG is retained unchanged as `assets/cadux-logo-source.png`. The visible-pixel crop in `assets/cadux-logo.png` and generated browser/PWA assets use the exact supplied pixels without stretching; a warm light tile keeps the dark wordmark legible on dark surfaces.
+- The New Conversation plus is right-aligned with a CSS tooltip; its expanded panel has an accessible animated close control and retains draft fields. The message list follows initial/latest sent messages and only follows incoming updates while near its bottom.
+- Mobile composer spacing uses safe-area padding without the obsolete 64px avatar offset. The collapsed-sidebar control uses the dedicated drawer glyph. Landscape and narrow composer checks were added.
+- Automated verification: pending final requested test runs.
 
 ## Current integrated change set (2026-12-13)
 

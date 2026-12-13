@@ -41,8 +41,8 @@ async function finishAdultOnboarding(page: import("@playwright/test").Page, disp
   return username;
 }
 
-test("Google emulator sign-in completes onboarding, preserves refresh, and opens chat", async ({ page }) => {
-  test.setTimeout(180_000);
+test("Google emulator sign-in completes onboarding, preserves refresh, and opens chat", async ({ page, browser }) => {
+  test.setTimeout(240_000);
   const runtimeErrors: string[] = [];
   page.on("pageerror", (error) => runtimeErrors.push(error.message));
   page.on("console", (message) => {
@@ -72,8 +72,26 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const secondUsername = await finishAdultOnboarding(page, "Cadux Second Adult");
   await expect(page).toHaveURL(/\/app\/chat$/);
 
-  await page.locator(".conversation-create summary").click();
+  const createConversation = page.locator(".conversation-create");
+  const createToggle = createConversation.locator("summary");
+  const sidebarBounds = await page.locator(".conversation-sidebar").boundingBox();
+  const toggleBounds = await createToggle.boundingBox();
+  expect(sidebarBounds).not.toBeNull();
+  expect(toggleBounds).not.toBeNull();
+  expect(toggleBounds!.x + toggleBounds!.width).toBeLessThanOrEqual(sidebarBounds!.x + sidebarBounds!.width - 13);
+  await expect(createConversation.getByRole("button", { name: "Close new conversation" })).toBeHidden();
+  await expect(createToggle).toHaveAttribute("data-tooltip", "New conversation");
+  await createToggle.hover();
+  await expect.poll(() => createToggle.evaluate((element) => getComputedStyle(element, "::after").content)).toBe('"New conversation"');
+  await createToggle.click();
+  await expect(createConversation.getByRole("button", { name: "Close new conversation" })).toBeVisible();
   const directInput = page.getByLabel("Start one-to-one");
+  await directInput.fill("draftcandidate");
+  await createConversation.getByRole("button", { name: "Close new conversation" }).click();
+  await expect(createConversation).not.toHaveAttribute("open");
+  await expect(createConversation.getByRole("button", { name: "Close new conversation" })).toBeHidden();
+  await createToggle.click();
+  await expect(directInput).toHaveValue("draftcandidate");
   await directInput.fill(secondUsername);
   await expect(page.getByTestId("direct-username-status")).toHaveText("You cannot start a chat with yourself.");
   await page.getByRole("button", { name: "Start chat" }).click();
@@ -116,9 +134,17 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(directConversationItem).toContainText("My Best Friend 💚");
 
   const composer = page.getByRole("textbox", { name: "Message..." });
+  const sendButton = page.getByRole("button", { name: "Send message" });
+  const longMessage = "scroll-check ".repeat(150);
+  await composer.fill(longMessage);
+  await expect(sendButton).toBeEnabled();
+  await sendButton.click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "scroll-check" })).toBeVisible();
+  await expect.poll(() => page.locator(".message-list").evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThanOrEqual(2);
   for (const text of ["Hey!", "How are you?", "Hello from the second account"]) {
     await composer.fill(text);
-    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(sendButton).toBeEnabled();
+    await sendButton.click();
     await expect(page.locator(".message-bubble").filter({ hasText: text })).toBeVisible();
     await expect(composer).toHaveValue("");
   }
@@ -240,6 +266,51 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` }).click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+
+  // A separate synthetic account sends into a live Account A session. Verify
+  // the view follows incoming updates at the bottom, but stays put in history.
+  let scrollPeerUsername = "";
+  const peerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4175", viewport: { width: 1280, height: 800 } });
+  try {
+    const peer = await peerContext.newPage();
+    await peer.goto("/app/login");
+    await createGoogleEmulatorAccount(peer, "Cadux Scroll Peer");
+    scrollPeerUsername = await finishAdultOnboarding(peer, "Cadux Scroll Peer");
+    await peer.locator(".conversation-create summary").click();
+    const peerUsernameInput = peer.getByLabel("Start one-to-one");
+    await peerUsernameInput.fill(accountUsername);
+    await expect(peer.getByTestId("direct-username-status")).toHaveText("User found. You can start a conversation.");
+    await peer.getByRole("button", { name: "Start chat" }).click();
+    await expect(peer).toHaveURL(/\/app\/chat\/dm_[a-f0-9]{64}$/);
+    const peerComposer = peer.getByRole("textbox", { name: "Message..." });
+    await peerComposer.fill("peer-history ".repeat(150));
+    await peer.getByRole("button", { name: "Send message" }).click();
+    await expect(peer.locator(".message-bubble").filter({ hasText: "peer-history" })).toBeVisible();
+
+    const peerConversation = page.locator(".conversation-item").filter({ hasText: `@${scrollPeerUsername}` });
+    await expect(peerConversation).toBeVisible();
+    await peerConversation.click();
+    await expect(page).toHaveURL(/\/app\/chat\/dm_[a-f0-9]{64}$/);
+    await expect(page.locator(".message-bubble").filter({ hasText: "peer-history" })).toBeVisible();
+    const liveMessageList = page.locator(".message-list");
+    await expect.poll(() => liveMessageList.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThanOrEqual(2);
+
+    await peerComposer.fill("Incoming while at the bottom");
+    await peer.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".message-bubble").filter({ hasText: "Incoming while at the bottom" })).toBeVisible();
+    await expect.poll(() => liveMessageList.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThanOrEqual(2);
+
+    await liveMessageList.hover();
+    await page.mouse.wheel(0, -2000);
+    await expect.poll(() => liveMessageList.evaluate((list) => list.scrollTop)).toBe(0);
+    await peerComposer.fill("Incoming while reading history");
+    await peer.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".message-bubble").filter({ hasText: "Incoming while reading history" })).toBeVisible();
+    await expect.poll(() => liveMessageList.evaluate((list) => list.scrollTop)).toBe(0);
+  } finally {
+    await peerContext.close();
+  }
+
   await page.setViewportSize({ width: 320, height: 568 });
   await page.getByRole("button", { name: "Conversation details" }).click();
   const mobileDetails = page.locator(".details-overlay");
@@ -272,20 +343,35 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
 
   for (const size of [
     { width: 320, height: 568 }, { width: 360, height: 800 }, { width: 375, height: 812 },
-    { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 768, height: 1024 },
+    { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 667, height: 375 }, { width: 768, height: 1024 },
     { width: 1024, height: 1366 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 },
   ]) {
     await page.setViewportSize(size);
     await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), `DM overflow at ${size.width}px`).toBeLessThanOrEqual(size.width);
+    if (size.width <= 768) {
+      const composerBounds = await page.locator(".message-composer").boundingBox();
+      const textareaBounds = await page.getByRole("textbox", { name: "Message..." }).boundingBox();
+      const sendBounds = await page.getByRole("button", { name: "Send message" }).boundingBox();
+      expect(composerBounds).not.toBeNull();
+      expect(textareaBounds).not.toBeNull();
+      expect(sendBounds).not.toBeNull();
+      expect(textareaBounds!.x).toBeGreaterThanOrEqual(12);
+      expect(sendBounds!.x + sendBounds!.width).toBeLessThanOrEqual(size.width - 12);
+      expect(textareaBounds!.x + textareaBounds!.width).toBeLessThanOrEqual(sendBounds!.x);
+      expect(composerBounds!.y + composerBounds!.height).toBeLessThanOrEqual(size.height + 1);
+    }
     await expect(page.locator(".app-topbar")).toHaveCount(0);
   }
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/app/chat");
-  await expect(page.locator(".conversation-item")).toHaveCount(1);
+  await expect(page.locator(".conversation-item")).toHaveCount(2);
+  await expect(page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` })).toBeVisible();
+  await expect(page.locator(".conversation-item").filter({ hasText: `@${scrollPeerUsername}` })).toBeVisible();
   await page.getByRole("button", { name: "Hide conversations" }).click();
   await expect(page.getByRole("button", { name: "Show conversations" })).toBeVisible();
+  await expect(page.locator(".chat-sidebar-reopen use")).toHaveAttribute("href", /#i-sidebar$/);
   await page.getByRole("button", { name: "Show conversations" }).click();
 
   for (const size of [
@@ -369,7 +455,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const switchPopupPromise = page.waitForEvent("popup");
   await page.getByRole("menuitem", { name: "Switch account" }).click();
   const switchPopup = await switchPopupPromise;
-  await switchPopup.getByText(accountEmail, { exact: true }).click();
+  await switchPopup.getByText(secondEmail, { exact: true }).click();
   await expect(page.getByText("Switching accounts")).toHaveCount(0, { timeout: 30_000 });
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.locator(".conversation-item")).toHaveCount(1);
