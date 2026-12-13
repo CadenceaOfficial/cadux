@@ -315,11 +315,31 @@
   .details-open-button { display: grid; }
 }
 @media (max-width: 1024px) {
-  .app-rail { display: none; }
+  /* Remove the permanent left rail entirely (no width, border or background
+     remains) on phones and tablets. The two-class selector also wins over
+     the marketing stylesheet's .app-rail rule loaded by site-router.html. */
+  .cadux-app .app-rail { display: none; }
+  .app-workspace { width: 100%; }
+  /* Theme stays in the top bar; the account avatar moves to the same
+     bottom-left spot it occupies on desktop, minus the rail beneath it. */
   .app-topbar-actions { position: static; flex-direction: row; margin-left: auto; gap: 8px; }
   .app-topbar-actions > .app-theme-control .theme-button { border-color: var(--line); }
-  .app-topbar-actions .account-menu-popover { position: fixed; top: 60px; right: 8px; bottom: auto; left: auto; }
+  .account-control { position: fixed; z-index: 170; bottom: 14px; left: 12px; }
+  .app-topbar-actions .account-menu-popover {
+    position: fixed;
+    left: 12px;
+    bottom: 66px;
+    width: min(300px, calc(100vw - 24px));
+    margin: 0;
+  }
   .account-menu-route-links { display: grid; }
+  /* The fixed avatar overlays the bottom-left corner: reserve space only
+     where it would otherwise cover controls, and drop the now-redundant
+     sidebar identity row that rendered in the same spot. */
+  .conversation-sidebar-user { display: none; }
+  .cadux-app .conversation-sidebar { padding-bottom: 64px; }
+  .app-main:not(.app-main--chat) { padding-bottom: 72px; }
+  .chat-panel .message-composer { padding-left: 64px; }
 }
 @media (max-width: 1020px) {
   .public-route-nav { gap: 12px; }

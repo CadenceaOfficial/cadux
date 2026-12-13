@@ -181,39 +181,149 @@ export async function findProfileByUsername(value: string): Promise<UserProfile 
   return profile?.accountStatus === "pendingDeletion" || profile?.accountStatus === "deleted" ? null : profile;
 }
 
+export type StartChatErrorCode =
+  | "invalid_username"
+  | "username_not_found"
+  | "self_chat"
+  | "account_unavailable"
+  | "onboarding_incomplete"
+  | "not_authorised"
+  | "server_error";
+
+export class StartChatError extends Error {
+  readonly caduxCode: StartChatErrorCode;
+
+  constructor(caduxCode: StartChatErrorCode, message: string) {
+    super(message);
+    this.name = "StartChatError";
+    this.caduxCode = caduxCode;
+  }
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && String(error.code).includes("permission-denied");
+}
+
+function isAccountActive(profile: UserProfile | null): boolean {
+  return profile !== null && (!profile.accountStatus || profile.accountStatus === "active");
+}
+
+async function resolveDirectPeer(currentUserId: string, otherUsername: string): Promise<string> {
+  if (!currentUserId || currentUserId.includes("/")) {
+    throw new StartChatError("not_authorised", "You are not authorised to perform this action.");
+  }
+
+  // Check the caller's onboarding before resolving any other account. The
+  // profile read is protected by Firestore Rules and acts as a backend check.
+  let currentProfile: UserProfile | null;
+  try {
+    currentProfile = await findProfileById(currentUserId);
+  } catch (error) {
+    if (isPermissionDenied(error)) {
+      throw new StartChatError("onboarding_incomplete", "Complete your onboarding first.");
+    }
+    throw error;
+  }
+  if (!isAccountActive(currentProfile)) {
+    throw new StartChatError(
+      currentProfile ? "account_unavailable" : "onboarding_incomplete",
+      currentProfile ? "This account is unavailable." : "Complete your onboarding first.",
+    );
+  }
+
+  const username = normalizeUsername(otherUsername).replace(/^@/, "");
+
+  // Step B: validate and resolve the username through the dedicated lookup
+  // collection, never by querying profiles or exposing an email address.
+  if (usernameValidationError(username)) {
+    throw new StartChatError(
+      "invalid_username",
+      "Enter a valid Cadux username (3-20 characters, letters, numbers, _ or @, starting and ending with a letter or number).",
+    );
+  }
+  const db = requireFirestore();
+  const reservation = await getDoc(doc(db, "usernames", username));
+  if (!reservation.exists()) {
+    throw new StartChatError("username_not_found", "Username not found. That user is not registered with Cadux.");
+  }
+  const peerUid = reservation.data().uid;
+  if (typeof peerUid !== "string" || !peerUid || peerUid.includes("/")) {
+    throw new StartChatError("account_unavailable", "This account is unavailable.");
+  }
+  if (peerUid === currentUserId) {
+    throw new StartChatError("self_chat", "You cannot start a chat with yourself.");
+  }
+
+  const peerProfile = await findProfileById(peerUid);
+  if (!isAccountActive(peerProfile)) {
+    throw new StartChatError("account_unavailable", "This account is unavailable.");
+  }
+
+  return peerUid;
+}
+
+export async function checkDirectUsername(currentUserId: string, otherUsername: string): Promise<StartChatErrorCode | "found"> {
+  try {
+    await resolveDirectPeer(currentUserId, otherUsername);
+    return "found";
+  } catch (error) {
+    if (error instanceof StartChatError) return error.caduxCode;
+    if (isPermissionDenied(error)) return "not_authorised";
+    throw error;
+  }
+}
+
 export async function createDirectConversation(currentUserId: string, otherUsername: string): Promise<string> {
   const db = requireFirestore();
-  const username = normalizeUsername(otherUsername).replace(/^@/, "");
-  const reservation = usernameValidationError(username) ? null : await getDoc(doc(db, "usernames", username));
-  const peer = reservation?.exists() ? String(reservation.data().uid ?? "") : "";
-  if (!peer || peer === currentUserId || peer.includes("/")) throw new Error("Enter another Cadux user's exact username.");
-  const profile = await findProfileById(peer);
-  if (!profile || profile.accountStatus === "pendingDeletion" || profile.accountStatus === "deleted") throw new Error("That user was not found or is not eligible to use Cadux.");
+  const peerUid = await resolveDirectPeer(currentUserId, otherUsername);
 
-  const ids = [currentUserId, peer].sort();
+  const ids = [currentUserId, peerUid].sort();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ids.join(":")));
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const conversationId = `dm_${key}`;
   const reference = doc(db, "conversations", conversationId);
-  const existing = await getDoc(reference);
-  if (existing.exists()) return conversationId;
 
-  await setDoc(reference, {
-    kind: "direct",
-    title: "",
-    memberIds: ids,
-    createdBy: currentUserId,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    lastMessageText: "",
-    lastMessageId: null,
-    lastMessageSenderId: "",
-    lastMessageAt: null,
-    disappearingAfterSeconds: 0,
-  });
-  return conversationId;
+  // Atomic create-if-absent on the deterministic id: repeated clicks and
+  // simultaneous requests from both users converge on one conversation.
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(reference);
+      if (existing.exists()) {
+        const existingConversation = existing.data() as Conversation;
+        const memberIds = existingConversation.memberIds;
+        if (existingConversation.kind !== "direct" || !Array.isArray(memberIds)
+          || memberIds.length !== 2 || !memberIds.includes(currentUserId) || !memberIds.includes(peerUid)) {
+          throw new StartChatError("not_authorised", "You are not authorised to perform this action.");
+        }
+        return conversationId;
+      }
+      transaction.set(reference, {
+        kind: "direct",
+        title: "",
+        memberIds: ids,
+        createdBy: currentUserId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        lastMessageText: "",
+        lastMessageId: null,
+        lastMessageSenderId: "",
+        lastMessageAt: null,
+        disappearingAfterSeconds: 0,
+      });
+      return conversationId;
+    });
+  } catch (error) {
+    if (error instanceof StartChatError) throw error;
+    if (isPermissionDenied(error)) {
+      throw new StartChatError("not_authorised", "You are not authorised to perform this action.");
+    }
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+    if (code.includes("unavailable") || code.includes("network-request-failed") || code.includes("deadline-exceeded")) {
+      throw new StartChatError("server_error", "A temporary server error occurred. Please try again.");
+    }
+    throw error;
+  }
 }
-
 export async function createGroupConversation(currentUserId: string, title: string, usernames: string[]): Promise<string> {
   const db = requireFirestore();
   const resolvedMembers = await Promise.all(usernames.map(async (username) => {
@@ -230,7 +340,7 @@ export async function createGroupConversation(currentUserId: string, title: stri
   if (members.some((id) => id.includes("/"))) throw new Error("One of the user IDs is invalid.");
   const otherUsers = members.filter((id) => id !== currentUserId);
   const profiles = await Promise.all(otherUsers.map(findProfileById));
-  if (profiles.some((profile) => profile === null)) throw new Error("A group member was not found or is not eligible to use Cadux.");
+  if (profiles.some((profile) => !isAccountActive(profile))) throw new Error("A group member was not found or is not eligible to use Cadux.");
 
   const reference = doc(collection(db, "conversations"));
   await setDoc(reference, {
@@ -268,39 +378,37 @@ export function subscribeConversations(
 
 export function subscribeMessages(
   conversationId: string,
+  disappearingAfterSeconds: number,
   onValue: (messages: ChatMessage[]) => void,
   onError: (error: Error) => void,
 ): Unsubscribe {
+  if (disappearingAfterSeconds > 0) {
+    onError(new Error("Disappearing-message history is unavailable until an expiry-aware trusted message reader is deployed."));
+    return () => undefined;
+  }
   const db = requireFirestore();
   const messages = new Map<string, ChatMessage>();
   let neverReady = false;
-  let expiringReady = false;
+  const expiringReady = true;
   let neverError: Error | null = null;
-  let expiringError: Error | null = null;
 
   const publish = () => {
-    if (neverError || expiringError) return onError(neverError ?? expiringError ?? new Error("Could not load messages."));
+    if (neverError) return onError(neverError);
     if (!neverReady || !expiringReady) return;
-    onValue(Array.from(messages.values()).sort((left, right) => left.createdAt.toMillis() - right.createdAt.toMillis()));
+    onValue(Array.from(messages.values()).sort((left, right) =>
+      (left.createdAt?.toMillis?.() ?? 0) - (right.createdAt?.toMillis?.() ?? 0)));
   };
 
   const base = collection(db, "conversations", conversationId, "messages");
-  const unexpiredQuery = query(base, where("neverExpires", "==", false), where("expiresAt", ">", Timestamp.now()), orderBy("expiresAt"), orderBy("createdAt", "desc"), limit(100));
   const permanentQuery = query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), limit(100));
 
   const unsubs = [
     onSnapshot(permanentQuery, (snapshot) => {
       for (const [id, message] of messages) if (message.neverExpires) messages.delete(id);
-      snapshot.docs.forEach((item) => messages.set(item.id, { id: item.id, ...item.data() as Omit<ChatMessage, "id"> }));
+      snapshot.docs.forEach((item) => messages.set(item.id, { id: item.id, ...item.data({ serverTimestamps: "estimate" }) as Omit<ChatMessage, "id"> }));
       neverReady = true;
       publish();
     }, (error) => { neverError = error; publish(); }),
-    onSnapshot(unexpiredQuery, (snapshot) => {
-      for (const [id, message] of messages) if (!message.neverExpires) messages.delete(id);
-      snapshot.docs.forEach((item) => messages.set(item.id, { id: item.id, ...item.data() as Omit<ChatMessage, "id"> }));
-      expiringReady = true;
-      publish();
-    }, (error) => { expiringError = error; publish(); }),
   ];
   return () => unsubs.forEach((unsubscribe) => unsubscribe());
 }
@@ -347,7 +455,7 @@ export async function deleteMessage(conversationId: string, messageId: string): 
     transaction.delete(messageRef);
     if (!conversationSnapshot.exists()) return;
     const conversation = conversationSnapshot.data() as Conversation;
-    if (conversation.lastMessageAt?.isEqual(message.createdAt) && conversation.lastMessageSenderId === message.senderId) {
+    if (message.createdAt && conversation.lastMessageAt?.isEqual(message.createdAt) && conversation.lastMessageSenderId === message.senderId) {
       transaction.update(conversationRef, {
         lastMessageText: "Message deleted",
         lastMessageId: messageId,

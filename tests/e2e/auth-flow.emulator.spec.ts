@@ -38,6 +38,7 @@ async function finishAdultOnboarding(page: import("@playwright/test").Page, disp
   await page.getByLabel(/I have read and agree to the Cadux/).check();
   await expect(continueButton).toBeEnabled();
   await continueButton.click();
+  return username;
 }
 
 test("Google emulator sign-in completes onboarding, preserves refresh, and opens chat", async ({ page }) => {
@@ -49,21 +50,99 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
 
   await page.goto("/app/login");
   const accountEmail = await createGoogleEmulatorAccount(page, "Cadux Test Adult");
-  await finishAdultOnboarding(page, "Cadux Test Adult");
+  const accountUsername = await finishAdultOnboarding(page, "Cadux Test Adult");
 
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
   await expect(page.getByText("Your conversations will appear here.")).toBeVisible();
 
+  // Second independent account starts a chat with the first by username.
+  await page.getByRole("button", { name: "Open account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  const secondEmail = await createGoogleEmulatorAccount(page, "Cadux Second Adult");
+  const secondUsername = await finishAdultOnboarding(page, "Cadux Second Adult");
+  await expect(page).toHaveURL(/\/app\/chat$/);
+
+  await page.getByText("New conversation").click();
+  const directInput = page.getByLabel("Start one-to-one");
+  await directInput.fill(secondUsername);
+  await expect(page.getByTestId("direct-username-status")).toHaveText("You cannot start a chat with yourself.");
+  await page.getByRole("button", { name: "Start chat" }).click();
+  await expect(page.getByRole("alert")).toHaveText("You cannot start a chat with yourself.");
+  await directInput.fill("nosuchuser999");
+  await expect(page.getByTestId("direct-username-status")).toHaveText("Username not found.");
+  await page.getByRole("button", { name: "Start chat" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Username not found. That user is not registered with Cadux.");
+  await directInput.fill(accountUsername.toUpperCase());
+  await expect(page.getByTestId("direct-username-status")).toHaveText("User found. You can start a conversation.");
+  await page.getByRole("button", { name: "Start chat" }).click();
+  await expect(page).toHaveURL(/\/app\/chat\/dm_[a-f0-9]{64}$/);
+  const conversationId = page.url().split("/").pop();
+  await page.locator(".message-composer textarea").fill("Hello from the second account");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
+
+  // Repeated Start Chat clicks land on the same deterministic conversation.
+  await page.goto("/app/chat");
+  await expect(page.locator(".conversation-item")).toHaveCount(1);
+  await page.getByText("New conversation").click();
+  await page.getByLabel("Start one-to-one").fill(accountUsername);
+  await page.getByRole("button", { name: "Start chat" }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await page.goto("/app/chat");
+  await expect(page.locator(".conversation-item")).toHaveCount(1);
+  await page.goto(new URL(`/app/chat/${conversationId}`, page.url()).toString());
+
+  // The first account sees the same conversation and message.
+  await page.getByRole("button", { name: "Open account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  const backPopupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  const backPopup = await backPopupPromise;
+  await backPopup.getByText(accountEmail, { exact: true }).click();
+  // Sign-in returns to the DM the second account was viewing when it signed out.
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
+  await page.locator(".message-composer textarea").fill("Reply from the first account");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Open account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  const secondPopupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  const secondPopup = await secondPopupPromise;
+  await secondPopup.getByText(secondEmail, { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await expect(page.locator(".message-bubble").filter({ hasText: "Hello from the second account" })).toBeVisible();
+  await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  await page.getByRole("button", { name: "Open account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  const firstAgainPopupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  const firstAgainPopup = await firstAgainPopupPromise;
+  await firstAgainPopup.getByText(accountEmail, { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
+  await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+
+  await page.goto("/app/chat");
+  await expect(page.locator(".conversation-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide conversations" }).click();
   await expect(page.getByRole("button", { name: "Show conversations" })).toBeVisible();
   await page.getByRole("button", { name: "Show conversations" }).click();
 
   for (const size of [
     { width: 320, height: 568 },
+    { width: 360, height: 800 },
     { width: 375, height: 812 },
+    { width: 390, height: 844 },
     { width: 430, height: 932 },
     { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
     { width: 1024, height: 1366 },
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },
@@ -72,15 +151,50 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     await page.setViewportSize(size);
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth, `chat page horizontal overflow at ${size.width}x${size.height}`).toBeLessThanOrEqual(size.width);
-    if (size.width <= 1024) await expect(page.locator(".app-rail")).toBeHidden();
-    else await expect(page.locator(".app-rail")).toBeVisible();
-    if (size.width <= 1024) await expect(page.locator(".app-rail")).toBeHidden();
-    else await expect(page.locator(".app-rail")).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const app = document.querySelector(".cadux-app")!.getBoundingClientRect();
+      const rail = document.querySelector(".app-rail")!.getBoundingClientRect();
+      const workspace = document.querySelector(".app-workspace")!.getBoundingClientRect();
+      return {
+        appLeft: app.left,
+        appWidth: app.width,
+        railWidth: rail.width,
+        railDisplay: getComputedStyle(document.querySelector(".app-rail")!).display,
+        workspaceLeft: workspace.left,
+        workspaceWidth: workspace.width,
+      };
+    });
+    if (size.width <= 1024) {
+      await expect(page.locator(".app-rail")).toBeHidden();
+      expect(layout.railWidth, `rail retains width at ${size.width}x${size.height}`).toBe(0);
+      expect(layout.workspaceLeft, `workspace keeps rail offset at ${size.width}x${size.height}`).toBeCloseTo(layout.appLeft, 1);
+      expect(layout.workspaceWidth, `workspace does not fill viewport at ${size.width}x${size.height}`).toBeCloseTo(layout.appWidth, 1);
+    } else {
+      await expect(page.locator(".app-rail")).toBeVisible();
+      expect(layout.railWidth, "desktop rail width changed").toBeCloseTo(64, 0);
+      expect(layout.workspaceLeft, "desktop workspace no longer follows the left rail").toBeCloseTo(layout.appLeft + 64, 0);
+    }
     if (size.width <= 700) {
       await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-      await expect(page.getByText("Your conversations will appear here.")).toBeVisible();
+      await expect(page.locator(".conversation-item").first()).toBeVisible();
     } else {
       await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
+    }
+    if (size.width <= 1024) {
+      await page.getByRole("button", { name: "Open account menu" }).click();
+      for (const item of ["Profile", "Settings", "Switch account", "Help", "Sign out"]) {
+        await expect(page.getByRole("menuitem", { name: item })).toBeVisible();
+      }
+      const menuBounds = await page.locator(".account-menu-popover").evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      });
+      expect(menuBounds.left).toBeGreaterThanOrEqual(0);
+      expect(menuBounds.top).toBeGreaterThanOrEqual(0);
+      expect(menuBounds.right).toBeLessThanOrEqual(size.width);
+      expect(menuBounds.bottom).toBeLessThanOrEqual(size.height);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menuitem", { name: "Profile" })).toBeHidden();
     }
   }
 

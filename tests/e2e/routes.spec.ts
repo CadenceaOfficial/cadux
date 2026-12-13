@@ -45,8 +45,23 @@ test("public, shared legal, and support routes render their own page", async ({ 
 
 test("marketing links stay public while protected app routes require sign-in", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Open Web App" }).first()).toHaveAttribute("href", "app");
-  await expect(page.getByRole("link", { name: "Sign In" }).first()).toHaveAttribute("href", "app/login");
+  await expect(page.getByRole("link", { name: "Open Web App" }).first()).toHaveAttribute("href", "/app");
+  await expect(page.getByRole("link", { name: "Sign In" }).first()).toHaveAttribute("href", "/app/login");
+
+  await page.getByRole("link", { name: "Open Web App" }).last().click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome to Cadux." })).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign In" }).last().click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome to Cadux." })).toBeVisible();
+
+  await page.goto("/");
+  const webDownloadEntry = page.locator(".download-grid a.download-card");
+  await expect(webDownloadEntry).toHaveAttribute("href", "/app");
+  await webDownloadEntry.click();
+  await expect(page).toHaveURL(/\/app\/login$/);
 
   await page.goto("/app");
   await expect(page).toHaveURL(/\/app\/login$/);
@@ -80,6 +95,9 @@ test("theme preference follows the system, persists, and public navigation works
   await expect(page.getByRole("button", { name: "Close menu" })).toHaveAttribute("aria-expanded", "true");
   await expect(navigation.getByRole("link", { name: "Sign In" })).toHaveAttribute("href", "/app/login");
   await expect(navigation.getByRole("link", { name: "Open Web App" })).toHaveAttribute("href", "/app");
+  await navigation.getByRole("link", { name: "Open Web App" }).click();
+  await expect(page).toHaveURL(/\/app\/login$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome to Cadux." })).toBeVisible();
 });
 
 test("Firebase Hosting sends the configured security headers", async ({ request }) => {

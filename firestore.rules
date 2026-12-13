@@ -100,6 +100,14 @@ service cloud.firestore {
         && (!('accountStatus' in get(path).data.keys()) || get(path).data.accountStatus == 'active');
     }
 
+    function directParticipantIsEligible(userId) {
+      // Active profiles are created only by the atomic DOB + current-Terms
+      // onboarding batch and their status is client-immutable. The deletion
+      // job check blocks accounts as soon as trusted deletion starts.
+      return profileCanJoinConversation(userId)
+        && !exists(accountDeletionJobPath(userId));
+    }
+
     function hasGroupMemberProfile(memberIds, memberIndex) {
       return memberIds.size() <= memberIndex || profileCanJoinConversation(memberIds[memberIndex]);
     }
@@ -285,7 +293,14 @@ service cloud.firestore {
     }
 
     match /conversations/{conversationId} {
-      allow get: if isEligible(request.auth.uid) && resource.data.memberIds.hasAny([request.auth.uid]);
+      // A deterministic DM id is probed with getDoc/transaction.get before it
+      // exists. Dereferencing resource.data on a missing document errors and
+      // Firestore denies the read, which previously made every first Start
+      // Chat fail before creation was attempted. Allow the empty snapshot;
+      // existing documents still require membership.
+      allow get: if isEligible(request.auth.uid)
+        && (!exists(/databases/$(database)/documents/conversations/$(conversationId))
+          || resource.data.memberIds.hasAny([request.auth.uid]));
       allow list: if isEligible(request.auth.uid)
         && resource.data.memberIds.hasAny([request.auth.uid])
         && request.query.limit <= 50;
@@ -311,8 +326,8 @@ service cloud.firestore {
         && ((request.resource.data.kind == 'direct'
               && request.resource.data.memberIds.size() == 2
               && request.resource.data.title == ''
-              && profileCanJoinConversation(request.resource.data.memberIds[0])
-              && profileCanJoinConversation(request.resource.data.memberIds[1]))
+              && directParticipantIsEligible(request.resource.data.memberIds[0])
+              && directParticipantIsEligible(request.resource.data.memberIds[1]))
           || (request.resource.data.kind == 'group'
               && request.resource.data.title is string
               && request.resource.data.title.size() >= 1

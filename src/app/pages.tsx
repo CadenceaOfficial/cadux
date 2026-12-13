@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
@@ -6,6 +6,7 @@ import { reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
 import {
   changeUsername,
+  checkDirectUsername,
   checkUsernameAvailability,
   completeOnboarding,
   createDirectConversation,
@@ -19,6 +20,7 @@ import {
   subscribeMessages,
   updateDisappearingDuration,
   updateUserProfile,
+  type StartChatErrorCode,
 } from "../firebase/firestore";
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
@@ -35,10 +37,56 @@ import caduxLogo from "../../assets/cadux-logo.jpg";
 
 function errorText(error: unknown, fallback: string): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
-  if (code.includes("permission-denied")) return "Cadux could not authorize this action. Check your onboarding and conversation access.";
-  if (code.includes("network-request-failed") || code.includes("unavailable")) return "Cadux could not reach Firebase. Check your connection and try again.";
+  if (code.includes("permission-denied")) return "You are not authorised to perform this action.";
+  if (code.includes("network-request-failed") || code.includes("unavailable") || code.includes("deadline-exceeded")) return "A temporary server error occurred. Please try again.";
   if (code.includes("popup-closed-by-user")) return "The Google sign-in window was closed before sign-in finished.";
+  // Service-layer errors are Error objects (or StartChatError with a
+  // caduxCode); match on their message so users see the specific reason.
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  if (message) {
+    const lower = message.toLowerCase();
+    if (lower.includes("username not found") || lower.includes("that user is not registered")) return "Username not found. That user is not registered with Cadux.";
+    if (lower.includes("you cannot start a chat with yourself")) return "You cannot start a chat with yourself.";
+    if (lower.includes("account is unavailable") || lower.includes("account unavailable")) return "This account is unavailable.";
+    if (lower.includes("complete your onboarding")) return "Complete your onboarding first.";
+    if (lower.includes("not authorised") || lower.includes("not authorized")) return "You are not authorised to perform this action.";
+    if (lower.includes("temporary server error")) return "A temporary server error occurred. Please try again.";
+    if (lower.includes("expiry-aware trusted message reader")) return "Disappearing-message history is unavailable until the secure message reader is deployed. Ask a conversation member to turn disappearing messages off after the applicable retention decision.";
+    if (lower.includes("valid cadux username")) return message;
+  }
   return fallback;
+}
+
+function startChatErrorText(error: unknown): string {
+  const caduxCode = typeof error === "object" && error !== null && "caduxCode" in error ? String(error.caduxCode) : "";
+  if (import.meta.env.DEV && !["invalid_username", "username_not_found", "self_chat", "account_unavailable"].includes(caduxCode)) {
+    console.error("[cadux] start chat failed", error);
+  }
+  switch (caduxCode) {
+    case "username_not_found": return "Username not found. That user is not registered with Cadux.";
+    case "self_chat": return "You cannot start a chat with yourself.";
+    case "account_unavailable": return "This account is unavailable.";
+    case "onboarding_incomplete": return "Complete your onboarding first.";
+    case "not_authorised": return "You are not authorised to perform this action.";
+    case "server_error": return "A temporary server error occurred. Please try again.";
+    case "invalid_username": return "Enter a valid Cadux username (3–20 characters, letters, numbers, _ or @, starting and ending with a letter or number).";
+    default: return errorText(error, "A temporary server error occurred. Please try again.");
+  }
+}
+
+function directUsernameStatusText(status: "idle" | "checking" | "found" | StartChatErrorCode): string {
+  switch (status) {
+    case "idle": return "Enter a username to check whether a conversation can be started.";
+    case "checking": return "Checking username…";
+    case "found": return "User found. You can start a conversation.";
+    case "invalid_username": return "Invalid username.";
+    case "username_not_found": return "Username not found.";
+    case "self_chat": return "You cannot start a chat with yourself.";
+    case "account_unavailable": return "This account is unavailable.";
+    case "onboarding_incomplete": return "Complete your onboarding first.";
+    case "not_authorised": return "You are not authorised to perform this action.";
+    case "server_error": return "A temporary server error occurred. Please try again.";
+  }
 }
 
 function AuthBrand() {
@@ -285,28 +333,58 @@ function formatClock(timestamp: { toDate: () => Date } | null | undefined): stri
 
 function NewConversationForms({ userId, onCreated }: { userId: string; onCreated: (id: string) => void }) {
   const [directId, setDirectId] = useState("");
+  const [directUsernameStatus, setDirectUsernameStatus] = useState<"idle" | "checking" | "found" | StartChatErrorCode>("idle");
   const [groupName, setGroupName] = useState("");
   const [groupIds, setGroupIds] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    if (!directId.trim()) {
+      setDirectUsernameStatus("idle");
+      return;
+    }
+    const normalized = normalizeUsername(directId).replace(/^@/, "");
+    if (usernameValidationError(normalized)) {
+      setDirectUsernameStatus("invalid_username");
+      return;
+    }
+    let cancelled = false;
+    setDirectUsernameStatus("checking");
+    const timer = window.setTimeout(() => {
+      void checkDirectUsername(userId, normalized).then((status) => {
+        if (!cancelled) setDirectUsernameStatus(status);
+      }).catch((caught) => {
+        if (cancelled) return;
+        const code = typeof caught === "object" && caught !== null && "code" in caught ? String(caught.code) : "";
+        setDirectUsernameStatus(code.includes("permission-denied") ? "not_authorised" : "server_error");
+      });
+    }, 300);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [directId, userId]);
 
   async function createDirect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     try { onCreated(await createDirectConversation(userId, directId)); setDirectId(""); }
-    catch (caught) { setError(errorText(caught, "Cadux could not start this conversation.")); }
-    finally { setBusy(false); }
+    catch (caught) { setError(startChatErrorText(caught)); }
+    finally { busyRef.current = false; setBusy(false); }
   }
 
   async function createGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     try {
       const ids = groupIds.split(/[\s,]+/).map((value) => value.trim()).filter(Boolean);
       onCreated(await createGroupConversation(userId, groupName, ids));
       setGroupName(""); setGroupIds("");
     } catch (caught) { setError(errorText(caught, "Cadux could not create this group.")); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }
 
   return (
@@ -314,7 +392,8 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
       <summary><Icon name="plus" /> New conversation</summary>
       <form onSubmit={(event) => void createDirect(event)}>
         <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
-        <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => setDirectId(event.target.value)} placeholder="Other person's username" autoComplete="off" required />
+        <input id="new-direct-id" className="text-input" value={directId} onChange={(event) => { setDirectId(event.target.value); setError(""); }} placeholder="Other person's username" autoComplete="off" required aria-describedby="direct-username-status" />
+        <p id="direct-username-status" data-testid="direct-username-status" className={`username-result${["invalid_username", "username_not_found", "self_chat", "account_unavailable", "onboarding_incomplete", "not_authorised", "server_error"].includes(directUsernameStatus) ? " is-error" : ""}`} aria-live="polite">{directUsernameStatusText(directUsernameStatus)}</p>
         <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>{busy ? "Starting…" : "Start chat"}</button>
       </form>
       <form onSubmit={(event) => void createGroup(event)}>
@@ -375,7 +454,7 @@ function MessageRow({ message, own, senderName, senderAvatar, onDelete }: { mess
   if (message.kind === "system") return <p className="deleted-account-notice" role="status">{message.text}</p>;
   return (
     <article className={`message-row${own ? " is-own" : ""}`}>
-      <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt.toDate().toISOString()}>{time}</time></div>
+      <div className="message-meta"><span className="message-sender-avatar" aria-hidden="true">{senderAvatar}</span><strong>{own ? "You" : senderName}</strong><time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time></div>
       <div className="message-bubble-wrap">
         <p className="message-bubble">{message.text}</p>
         {own && <button className="message-delete" type="button" onClick={() => setConfirming(true)} aria-label="Delete your message" title="Delete your message"><Icon name="close" /></button>}
@@ -408,7 +487,7 @@ function ChatDetails({ conversation, profileNames, profileAvatars, userId, open,
         <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames)}</h3>
         <p className="details-member-count">{conversation.memberIds.length} active {conversation.memberIds.length === 1 ? "member" : "members"}{conversation.deletedParticipantCount ? ` · ${conversation.deletedParticipantCount} deleted account${conversation.deletedParticipantCount === 1 ? "" : "s"}` : ""}</p>
         <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
-        <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expired messages become unreadable through Firestore Rules. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
+        <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
         <div className="encryption-note"><Icon name="lock" /><span><strong>Server-side access</strong><small>No end-to-end encryption. App-managed AES-256-GCM and Cloud KMS are not configured.</small></span></div>
       </aside>
     </>
@@ -461,7 +540,7 @@ export function ChatPage() {
   useEffect(() => {
     if (!conversationId || !selected) { setMessages([]); return; }
     setMessageLoading(true); setMessageError("");
-    return subscribeMessages(conversationId, (items) => { setMessages(items); setMessageLoading(false); setMessageError(""); }, (caught) => { setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again.")); setMessageLoading(false); });
+    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessageLoading(false); setMessageError(""); }, (caught) => { setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again.")); setMessageLoading(false); });
   }, [conversationId, selected]);
 
   useEffect(() => {
@@ -476,6 +555,10 @@ export function ChatPage() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!user || !conversationId || !draft.trim() || sending) return;
+    if (selected && selected.disappearingAfterSeconds > 0) {
+      setMessageError("Disappearing messages cannot be sent until the secure expiry-aware message reader is deployed.");
+      return;
+    }
     setSending(true); setMessageError("");
     try { await sendMessage(conversationId, user.uid, draft); setDraft(""); }
     catch (caught) { setMessageError(errorText(caught, "Message could not be sent.")); }
@@ -510,8 +593,8 @@ export function ChatPage() {
               {messageError && <p className="inline-error" role="alert">{messageError}</p>}
               <p className="file-sharing-status">File sharing is unavailable until Cloud Storage is enabled and secured.</p>
               <form className="message-composer" onSubmit={(event) => void send(event)}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={`Message ${title}…`} aria-label={`Message ${title}`} maxLength={4000} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-                <button className="send-message-button" type="submit" disabled={!draft.trim() || sending} aria-label="Send message" title="Send message"><Icon name="send" /></button>
+                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={`Message ${title}…`} aria-label={`Message ${title}`} maxLength={4000} rows={1} disabled={selected.disappearingAfterSeconds > 0} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+                <button className="send-message-button" type="submit" disabled={!draft.trim() || sending || selected.disappearingAfterSeconds > 0} aria-label="Send message" title="Send message"><Icon name="send" /></button>
               </form>
             </div>
             <ChatDetails conversation={selected} profileNames={Object.fromEntries([[user?.uid ?? "", currentProfile?.username ? `@${currentProfile.username}` : user?.displayName ?? "You"], ...Object.entries(profileNames)])} profileAvatars={profileAvatars} userId={user?.uid ?? ""} open={detailsOpen} onClose={() => setDetailsOpen(false)} onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }} />

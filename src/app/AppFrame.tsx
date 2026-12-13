@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Icon } from "../components/Icon";
+import { Spinner } from "../components/Spinner";
 import { getUserProfile } from "../firebase/firestore";
 import type { UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
@@ -11,7 +12,6 @@ import caduxLogo from "../../assets/cadux-logo.jpg";
 export function AppFrame({ children }: { children: ReactNode }) {
   const { user, signIn, signOut } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuError, setMenuError] = useState("");
@@ -44,13 +44,17 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setSwitching(true);
     setMenuError("");
     setProfile(null);
+    setMenuOpen(false);
     try {
-      await signOut();
-      setMenuOpen(false);
+      // Start the popup synchronously from the menu click. Signing out first
+      // loses the browser's user-gesture activation and popup blockers reject it.
       await signIn();
     } catch {
-      setMenuOpen(false);
-      navigate(ROUTES.login, { replace: true, state: { switchAccountError: true } });
+      if (user) {
+        try { setProfile(await getUserProfile(user.uid)); } catch { /* Keep private data cleared on recovery errors. */ }
+      }
+      setMenuError("Account switching was cancelled or failed. Your current account is still signed in.");
+      setMenuOpen(true);
     } finally {
       setSwitching(false);
     }
@@ -102,7 +106,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
-        <main className={`app-main${location.pathname.startsWith(ROUTES.chat) ? " app-main--chat" : ""}`} id="main">{children}</main>
+        <main className={`app-main${location.pathname.startsWith(ROUTES.chat) ? " app-main--chat" : ""}`} id="main">{switching ? <Spinner label="Switching accounts" /> : children}</main>
       </div>
     </div>
   );

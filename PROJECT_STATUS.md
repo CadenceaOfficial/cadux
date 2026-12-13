@@ -5,6 +5,16 @@
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
 **Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
 
+## Current integrated change set (2026-12-13)
+
+- Fixed first-time direct-message creation by allowing an eligible caller to read an absent deterministic conversation document while keeping existing reads membership-gated. The client resolves normalized usernames, checks active profiles and caller onboarding, rejects self-chat, and atomically reuses or creates the sorted-UID hash conversation ID.
+- Added Firestore Rules coverage for absent-path probing, the two-account DM flow, outsider denial, pending-deletion target denial, and expiry-query denial. Added Auth Emulator coverage that verifies both participants see and send actual message bubbles and that no duplicate conversation is created on repeat entry.
+- Removed the app rail completely at widths through 1024px, with browser assertions for zero rail width/no workspace offset and accessible account-menu controls. Desktop rail geometry remains 64px.
+- Account switching now invokes Google sign-in from the original click before any sign-out can invalidate the browser's popup gesture. The old chat subtree is cleared during the switch, and cancelling the popup restores the existing profile.
+- Promotional homepage app links now use the configured Vite base path for the mobile menu, header, hero, and Download web entry; click-through checks cover root hosting and the `/cadux/` Pages path.
+- A trusted expiry-aware message reader is still required for expiring-message history. Rules remain fail-closed; expiry mode reports unavailable and blocks sends. See `ARCHITECTURE.md` and `SECURITY.md`.
+- `npm run test:all` passed after the final change set: typecheck, 17 unit tests, 16 Rules tests, deletion emulator integration, one two-account Auth Emulator journey, 5 Hosting tests, 5 Pages tests, and standard plus `/cadux/` production builds. Responsive checks include 360/390/430px phones, tablet portrait/landscape, and desktop. Root and Functions dependency audits found 0 vulnerabilities.
+
 ## Release result
 
 - GitHub Pages workflow run [`47827256864`](https://github.com/CadenceaOfficial/cadux/actions/runs/47827256864) completed successfully for merge commit `31aa926`.

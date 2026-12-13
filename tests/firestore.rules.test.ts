@@ -7,9 +7,14 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from "firebase/firestore";
 import {
@@ -287,6 +292,117 @@ describe("Firestore authorization rules", () => {
       updatedAt: serverTimestamp(),
     });
     await assertSucceeds(deleteBatch.commit());
+  });
+
+  it("supports the two-account Start Chat flow on a deterministic DM id", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b"), seedEligibleUser("outsider")]);
+    const dbA = eligibleDb("member-a");
+    const dbB = eligibleDb("member-b");
+    const conversationId = "dm_two-account-start-chat";
+    const referenceA = doc(dbA, "conversations", conversationId);
+    const referenceB = doc(dbB, "conversations", conversationId);
+    const members = ["member-a", "member-b"];
+
+    // Username resolution through the dedicated lookup collection.
+    const reservation = await assertSucceeds(getDoc(doc(dbA, "usernames", "memberb")));
+    expect(reservation.data()?.uid).toBe("member-b");
+    await assertSucceeds(getDoc(doc(dbA, "profiles", "member-b")));
+
+    // Regression: probing the not-yet-created conversation must return an
+    // empty snapshot, not permission-denied, or Start Chat can never create it.
+    const probe = await assertSucceeds(getDoc(referenceA));
+    expect(probe.exists()).toBe(false);
+
+    const createIfAbsent = (db: ReturnType<typeof eligibleDb>, createdBy: string) => runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(doc(db, "conversations", conversationId));
+      if (!snapshot.exists()) transaction.set(doc(db, "conversations", conversationId), directConversation(members, createdBy));
+      return conversationId;
+    });
+    await assertSucceeds(createIfAbsent(dbA, "member-a"));
+    // Repeated clicks and the peer opening the same DM converge on one document.
+    await assertSucceeds(createIfAbsent(dbA, "member-a"));
+    await assertSucceeds(createIfAbsent(dbB, "member-b"));
+
+    const created = await assertSucceeds(getDoc(referenceB));
+    expect(created.data()?.memberIds).toEqual(members);
+    expect(created.data()?.createdBy).toBe("member-a");
+    await assertFails(getDoc(doc(eligibleDb("outsider"), "conversations", conversationId)));
+
+    // Both participants can exchange messages on the shared conversation.
+    const messageRef = doc(collection(dbB, "conversations", conversationId, "messages"));
+    const sendBatch = writeBatch(dbB);
+    sendBatch.set(messageRef, {
+      senderId: "member-b",
+      text: "hi from B",
+      createdAt: serverTimestamp(),
+      neverExpires: true,
+      expiresAt: null,
+    });
+    sendBatch.update(referenceB, {
+      lastMessageText: "hi from B",
+      lastMessageId: messageRef.id,
+      lastMessageSenderId: "member-b",
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(sendBatch.commit());
+    const received = await assertSucceeds(getDoc(doc(dbA, "conversations", conversationId, "messages", messageRef.id)));
+    expect(received.data()?.text).toBe("hi from B");
+  });
+
+  it("keeps expiring-message queries denied until an expiry-aware trusted reader exists", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b")]);
+    const db = eligibleDb("member-a");
+    const conversationRef = doc(db, "conversations", "expiring-listener-test");
+    await assertSucceeds(setDoc(conversationRef, {
+      ...directConversation(["member-a", "member-b"], "member-a"),
+      disappearingAfterSeconds: 60,
+    }));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "conversations", "expiring-listener-test", "messages", "live-message"), {
+        senderId: "member-b",
+        text: "Still visible",
+        createdAt: Timestamp.now(),
+        neverExpires: false,
+        expiresAt: Timestamp.fromMillis(Date.now() + 60_000),
+      });
+    });
+
+    const messages = collection(db, "conversations", "expiring-listener-test", "messages");
+    const clientNowQuery = query(messages,
+      where("neverExpires", "==", false),
+      where("expiresAt", ">", Timestamp.now()),
+      orderBy("expiresAt"),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    );
+    const clientNowResult = await getDocs(clientNowQuery).then(() => "allowed", (error: { code?: string }) => `denied:${error.code ?? "unknown"}`);
+    expect(clientNowResult).toContain("denied:");
+
+    const safeFutureFloor = Timestamp.fromMillis(Date.now() + 2_000);
+    const liveQuery = query(messages,
+      where("neverExpires", "==", false),
+      where("expiresAt", ">", safeFutureFloor),
+      orderBy("expiresAt"),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    );
+    const liveResult = await getDocs(liveQuery).then(
+      (snapshot) => snapshot.docs.map((message) => message.id),
+      (error: { code?: string }) => `denied:${error.code ?? "unknown"}`,
+    );
+    expect(liveResult).toBe("denied:permission-denied");
+  });
+
+  it("blocks conversation creation when the target is pending deletion even if its profile is active", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-d")]);
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "account_deletion_jobs", "member-d"), { status: "pending" });
+    });
+    const dbA = eligibleDb("member-a");
+    await assertFails(setDoc(doc(dbA, "conversations", "dm_deleted-target"), directConversation(["member-a", "member-d"], "member-a")));
+    await assertFails(setDoc(doc(eligibleDb("member-d"), "conversations", "dm_deleted-target"), directConversation(["member-a", "member-d"], "member-d")));
   });
 
   it("does not allow a group creator to add members through a client update", async () => {
