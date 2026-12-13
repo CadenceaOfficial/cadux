@@ -1,6 +1,6 @@
 # Project status
 
-**Updated:** 2026-12-07
+**Updated:** 2026-12-13
 **Working branch:** `main`
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
 **Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
@@ -14,6 +14,16 @@
 - Promotional homepage app links now use the configured Vite base path for the mobile menu, header, hero, and Download web entry; click-through checks cover root hosting and the `/cadux/` Pages path.
 - A trusted expiry-aware message reader is still required for expiring-message history. Rules remain fail-closed; expiry mode reports unavailable and blocks sends. See `ARCHITECTURE.md` and `SECURITY.md`.
 - `npm run test:all` passed after the final change set: typecheck, 17 unit tests, 16 Rules tests, deletion emulator integration, one two-account Auth Emulator journey, 5 Hosting tests, 5 Pages tests, and standard plus `/cadux/` production builds. Responsive checks include 360/390/430px phones, tablet portrait/landscape, and desktop. Root and Functions dependency audits found 0 vulnerabilities.
+
+## Direct-message loading follow-up (2026-12-13)
+
+- Read-only inspection of `cadux-22a5d` with `firebase firestore:indexes` returned no deployed composite indexes. The live Pages site was last modified by the successful workflow for the current `main` commit (`6d73eb8`); the workflow validates the Firebase project ID as `cadux-22a5d` before building.
+- A read-only Firebase Rules API check confirmed the active production Rules source exactly matches the checked-in `firestore.rules`, including the 50-document list bound and member-only conversation listing.
+- Root cause: conversation subscription combined `memberIds array-contains` with `updatedAt orderBy`; message subscription combined `neverExpires == true` with `createdAt orderBy`. Both require composite indexes absent from the live project, so the conversation listener failed and the route had no selected conversation to render.
+- Both subscriptions now use only single-field filters and retain their existing Rules-compatible limits. Snapshots are sorted client-side by timestamps. No Firestore Rules change or Firebase deployment was made. UI errors now distinguish failed-precondition/index errors, and development logs retain the Firebase error code/details.
+- The existing 50-conversation and 100-message bounds remain. Above either bound, a single-field query's subset is not guaranteed to be the newest because Firestore orders by document ID when no timestamp order is requested; use deployed composite indexes or a trusted paginated reader before increasing those limits.
+- Auth Emulator coverage asserts the deterministic conversation entry, active selection, participant header, composer/send button, and persisted message after refreshing the direct route. It verifies both users can exchange messages and repeated starts reuse one conversation.
+- `npm run test:all` passed: typecheck; 19 unit tests; 16 Rules tests; account-deletion Functions Emulator integration; the two-account Auth Emulator journey; 5 Hosting tests; 5 Pages tests; standard build and `/cadux/` Pages build. The standalone `npm run build` and `npm run build:pages` also passed. No production data, rules, indexes, Pages settings, or Git refs were changed.
 
 ## Release result
 

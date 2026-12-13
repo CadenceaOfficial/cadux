@@ -38,6 +38,7 @@ import caduxLogo from "../../assets/cadux-logo.jpg";
 function errorText(error: unknown, fallback: string): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
   if (code.includes("permission-denied")) return "You are not authorised to perform this action.";
+  if (code.includes("failed-precondition")) return "Cadux could not load this data because a required Firestore index is missing or still building. Contact support if the problem continues.";
   if (code.includes("network-request-failed") || code.includes("unavailable") || code.includes("deadline-exceeded")) return "A temporary server error occurred. Please try again.";
   if (code.includes("popup-closed-by-user")) return "The Google sign-in window was closed before sign-in finished.";
   // Service-layer errors are Error objects (or StartChatError with a
@@ -515,7 +516,11 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!user) return;
-    return subscribeConversations(user.uid, (items) => { setConversations(items); setLoading(false); setError(""); }, (caught) => { setError(errorText(caught, "Could not load your conversations.")); setLoading(false); });
+    return subscribeConversations(user.uid, (items) => { setConversations(items); setLoading(false); setError(""); }, (caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] conversation subscription failed", caught);
+      setError(errorText(caught, "Could not load your conversations."));
+      setLoading(false);
+    });
   }, [user]);
 
   useEffect(() => {
@@ -540,7 +545,11 @@ export function ChatPage() {
   useEffect(() => {
     if (!conversationId || !selected) { setMessages([]); return; }
     setMessageLoading(true); setMessageError("");
-    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessageLoading(false); setMessageError(""); }, (caught) => { setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again.")); setMessageLoading(false); });
+    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessageLoading(false); setMessageError(""); }, (caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] message subscription failed", caught);
+      setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again."));
+      setMessageLoading(false);
+    });
   }, [conversationId, selected]);
 
   useEffect(() => {

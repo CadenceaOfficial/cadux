@@ -5,7 +5,6 @@ import {
   getDoc,
   limit,
   onSnapshot,
-  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -368,11 +367,17 @@ export function subscribeConversations(
   const conversationsQuery = query(
     collection(db, "conversations"),
     where("memberIds", "array-contains", userId),
-    orderBy("updatedAt", "desc"),
     limit(50),
   );
   return onSnapshot(conversationsQuery, (snapshot) => {
-    onValue(snapshot.docs.map((item) => ({ id: item.id, ...item.data() as Conversation })));
+    // Use only the automatic memberIds array index. A composite index for
+    // updatedAt may not have been deployed to the production Firebase project.
+    const items = snapshot.docs.map((item) => ({ id: item.id, ...item.data() as Conversation }));
+    items.sort((left, right) => {
+      const updatedDifference = (right.updatedAt?.toMillis?.() ?? 0) - (left.updatedAt?.toMillis?.() ?? 0);
+      return updatedDifference || left.id.localeCompare(right.id);
+    });
+    onValue(items);
   }, onError);
 }
 
@@ -400,7 +405,10 @@ export function subscribeMessages(
   };
 
   const base = collection(db, "conversations", conversationId, "messages");
-  const permanentQuery = query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), limit(100));
+  // Keep this to a single-field filter so message history also works when a
+  // composite index release has not been deployed. Sort after receiving the
+  // bounded snapshot.
+  const permanentQuery = query(base, where("neverExpires", "==", true), limit(100));
 
   const unsubs = [
     onSnapshot(permanentQuery, (snapshot) => {
