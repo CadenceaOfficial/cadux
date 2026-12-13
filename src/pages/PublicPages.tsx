@@ -108,13 +108,13 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
   return (
     <PublicLayout pageTitle={title}>
       {page === "about" && <>
-        <PageIntro eyebrow="About Cadux" title={<>Messaging, made with <em>care.</em></>}>Cadux is an independent messaging project. The web application is being built in the open, and this site will keep its status clear as work continues.</PageIntro>
-        <section className="public-content-card"><h2>Built in the open</h2><p>The promotional site and messaging application live in this repository. The messaging experience is still in development and requires Firebase configuration before sign-in can be used.</p><Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link></section>
+        <PageIntro eyebrow="About Cadux" title={<>Messaging, made with <em>care.</em></>}>Cadux is an independent messaging project. The public website and Firebase-backed web application are available here, with the product status kept clear as it evolves.</PageIntro>
+        <section className="public-content-card"><h2>Built in the open</h2><p>The promotional site and messaging application live in this repository. The web app is available when its Firebase configuration and registered domain are ready; local development uses the documented environment template.</p><Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link></section>
       </>}
       {page === "features" && <>
-        <PageIntro eyebrow="Product" title={<>A quieter way to <em>stay close.</em></>}>The web application is being developed around direct conversations, groups, thoughtful controls, and clear account settings.</PageIntro>
+        <PageIntro eyebrow="Product" title={<>A quieter way to <em>stay close.</em></>}>The web application brings together direct conversations, groups, thoughtful controls, and clear account settings.</PageIntro>
         <div className="public-card-grid">
-          <article className="public-content-card"><h2>One-to-one and group conversations</h2><p>Firestore-backed messaging workflows are part of this web application build. The app remains unavailable until Firebase configuration is supplied.</p></article>
+          <article className="public-content-card"><h2>One-to-one and group conversations</h2><p>Firestore-backed messaging workflows power direct and group conversations in the web application. Sign in with Google and complete the adult onboarding flow to use them.</p></article>
           <article className="public-content-card"><h2>Message controls</h2><p>Deletion and expiring-message controls are included in the application. Physical cleanup of expired records requires a Firestore TTL policy.</p></article>
           <article className="public-content-card"><h2>Files and mobile</h2><p>File sharing is disabled until Cloud Storage is enabled and secured. The native mobile application is coming soon.</p></article>
         </div>
@@ -138,9 +138,9 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
         </section>
       </>}
       {page === "faq" && <>
-        <PageIntro eyebrow="Questions" title={<>Good <em>questions.</em></>}>Product availability and security status will be updated as implementation and service setup are completed.</PageIntro>
+        <PageIntro eyebrow="Questions" title={<>Good <em>questions.</em></>}>The web app is available today. These answers describe the services that are ready and the capabilities still awaiting setup.</PageIntro>
         <div className="faq-list public-faq-list">
-          <details open><summary>Can I use the messaging app now?</summary><div className="faq-answer"><p>The app source is in development. Google sign-in and Firestore require the web app configuration in `.env.local` and the registered domain setup.</p></div></details>
+          <details open><summary>Can I use the messaging app now?</summary><div className="faq-answer"><p>Yes. Open the web app, sign in with Google, and complete the required adult onboarding and Terms acceptance. Local development still needs the Firebase web configuration in `.env.local`.</p></div></details>
           <details><summary>Does Cadux use end-to-end encryption?</summary><div className="faq-answer"><p>No. Cadux is designed for server-side message access. Application-level AES-256-GCM and Cloud KMS are not yet configured.</p></div></details>
           <details><summary>Who can use Cadux?</summary><div className="faq-answer"><p>The app requires an adult age self-declaration and Terms acceptance. The date of birth is checked against the 18+ threshold, but Cadux does not independently verify identity or age.</p></div></details>
           <details><summary>Can I share files?</summary><div className="faq-answer"><p>Not yet. Cloud Storage is disabled, so the attachment control is unavailable.</p></div></details>
@@ -152,7 +152,7 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
         <section className="public-content-card"><h2>Contact placeholder</h2><p>[Contact address and instructions to be provided by the Cadux owner.]</p><p>For help pages, visit <Link to="/support">Support</Link>.</p></section>
       </>}
       {page === "download" && <>
-        <PageIntro eyebrow="Get Cadux" title={<>Take Cadux <em>with you.</em></>}>The web application is being prepared. Native applications are not available for download yet.</PageIntro>
+        <PageIntro eyebrow="Get Cadux" title={<>Take Cadux <em>with you.</em></>}>The web application is available today. Native applications are not available for download yet.</PageIntro>
         <section className="public-content-card download-coming-soon"><span className="download-icon"><Icon name="phone" /></span><h2>Mobile application coming soon.</h2><p>We will add official store links here when native apps are released.</p><Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link><Link className="btn btn--ghost" to={ROUTES.login}>Sign In</Link></section>
       </>}
     </PublicLayout>
