@@ -404,9 +404,13 @@ function scrollMessageListToLatest(list: HTMLElement, frame: { current: number |
     startedAt ??= now;
     const progress = Math.min(1, (now - startedAt) / duration);
     const eased = 1 - (1 - progress) ** 3;
-    list.scrollTop = start + (target - start) * eased;
+    const currentTarget = Math.max(0, list.scrollHeight - list.clientHeight);
+    list.scrollTop = start + (currentTarget - start) * eased;
     if (progress < 1) frame.current = requestAnimationFrame(step);
-    else frame.current = null;
+    else {
+      list.scrollTop = currentTarget;
+      frame.current = null;
+    }
   };
   frame.current = requestAnimationFrame(step);
 }
@@ -492,7 +496,7 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
       }}>
         <div className="conversation-create-panel-head">
           <span>New conversation</span>
-          <button className="conversation-create-close" type="button" onClick={requestClose} aria-label="Close new conversation" title="Close new conversation" disabled={closing}><Icon name="x" /></button>
+          <button className="conversation-create-close" type="button" onClick={requestClose} aria-label="Close new conversation" title="Close new conversation" disabled={closing}><Icon name="minus" /></button>
         </div>
         <form onSubmit={(event) => void createDirect(event)}>
           <label className="field-label" htmlFor="new-direct-id">Start one-to-one</label>
@@ -633,8 +637,6 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
           <strong>{resolvedUsername ? `@${resolvedUsername}` : shellDisplayName}</strong>
           <span className="user-availability"><i className="availability-dot" aria-hidden="true" />Available</span>
         </span>
-        {isCompactViewport && <AppThemeButton compact />}
-        <Link className="icon-button sidebar-settings-link" to={ROUTES.settings} aria-label="Settings" title="Settings"><Icon name="settings" /></Link>
       </div>
     </aside>
   );
@@ -1003,16 +1005,19 @@ export function ChatPage() {
     setDetailsDrawerOpen(false);
   }, [conversationId]);
 
+  const selectedId = selected?.id ?? "";
+  const selectedDisappearingSeconds = selected?.disappearingAfterSeconds ?? 0;
+
   useEffect(() => {
-    if (!conversationId || !selected) { setMessages([]); setMessagesConversationId(""); return; }
+    if (!conversationId || !selectedId) { setMessages([]); setMessagesConversationId(""); return; }
     setMessages([]); setMessagesConversationId("");
     setMessageLoading(true); setMessageError("");
-    return subscribeMessages(conversationId, selected.disappearingAfterSeconds, (items) => { setMessages(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
+    return subscribeMessages(conversationId, selectedDisappearingSeconds, (items) => { setMessages(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
       if (import.meta.env.DEV) console.error("[cadux] message subscription failed", caught);
       setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again."));
       setMessageLoading(false);
     });
-  }, [conversationId, selected]);
+  }, [conversationId, selectedId, selectedDisappearingSeconds]);
 
   useLayoutEffect(() => {
     if (!selected || messagesConversationId !== selected.id || messageLoading) {
@@ -1400,7 +1405,6 @@ function MobileSubpageNav() {
     <div className="app-mobile-subnav">
       <Link className="btn btn--ghost btn--sm" to={ROUTES.chat}><Icon name="arrow-left" />Messages</Link>
       <div className="app-mobile-subnav-actions">
-        <AppThemeButton compact />
         <AccountMenuSlot />
       </div>
     </div>
