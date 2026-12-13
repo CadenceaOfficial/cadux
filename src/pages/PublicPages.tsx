@@ -4,7 +4,7 @@ import { LEGAL_DOCUMENTS, SUPPORT_PAGES, type PolicySlug } from "../domain/polic
 import { ROUTES } from "../routes";
 import { Icon } from "../components/Icon";
 import { ThemeButton } from "../components/ThemeButton";
-import caduxLogo from "../../assets/cadux-logo.jpg";
+import caduxLogo from "../../assets/cadux-logo.png";
 
 const marketingNav = [
   ["About", ROUTES.about],

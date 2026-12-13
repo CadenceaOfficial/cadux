@@ -1,6 +1,8 @@
 /* ============================================================
    Cadux — fonts
    ============================================================ */
+@import "./design-tokens.css";
+
 @font-face {
   font-family: "Inter";
   src: url("../assets/fonts/inter-latin.woff2") format("woff2");
@@ -21,54 +23,6 @@
   font-weight: 400;
   font-style: italic;
   font-display: swap;
-}
-
-/* ============================================================
-   Design tokens
-   ============================================================ */
-:root {
-  --bg: #0a0a0b;
-  --bg-alt: #0e0e10;
-  --surface: #121214;
-  --surface-2: #18181b;
-  --surface-3: #202024;
-  --text: #f3f2ed;
-  --muted: #a09e97;
-  --muted-strong: #cfcdc5;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --accent: #cdef6f;
-  --accent-strong: #dcf98e;
-  --accent-ink: #101204;
-  --accent-text: #d7f58a;
-  --focus: #cdef6f;
-  --header-h: 72px;
-  --container: 1120px;
-  --page-pad: clamp(20px, 4vw, 40px);
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --ease: cubic-bezier(0.22, 0.72, 0.24, 1);
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
-  color-scheme: dark;
-}
-
-[data-theme="light"] {
-  --bg: #f6f5f1;
-  --bg-alt: #efeee9;
-  --surface: #fbfaf7;
-  --surface-2: #f2f1ec;
-  --surface-3: #e8e6df;
-  --text: #141414;
-  --muted: #65635d;
-  --muted-strong: #3e3d38;
-  --line: rgba(20, 20, 20, 0.09);
-  --line-strong: rgba(20, 20, 20, 0.18);
-  --accent-ink: #101204;
-  --accent-text: #4e6400;
-  --focus: #4e6400;
-  color-scheme: light;
 }
 
 /* ============================================================
@@ -318,6 +272,9 @@ img { max-width: 100%; }
   display: block;
   width: 48px;
   height: 48px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--brand-logo-surface);
   object-fit: contain;
   transition: transform 0.3s var(--ease);
 }
@@ -506,7 +463,7 @@ img { max-width: 100%; }
   height: 622px;
   padding: 9px;
   border-radius: 46px;
-  background: #232327;
+  background: var(--brand-dark-brown);
   box-shadow:
     0 36px 72px -44px rgba(0, 0, 0, 0.75),
     0 0 0 1px rgba(255, 255, 255, 0.11),
@@ -525,7 +482,7 @@ img { max-width: 100%; }
   height: 100%;
   overflow: hidden;
   border-radius: 38px;
-  background: #0c0c0e;
+  background: var(--brand-deep-black);
   border: 1px solid rgba(255, 255, 255, 0.05);
   color: #f3f1eb;
   isolation: isolate;
@@ -591,8 +548,8 @@ img { max-width: 100%; }
 .phone-person { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .phone-person-copy { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
 .phone-person-copy strong { font-size: 12.5px; font-weight: 580; letter-spacing: -0.01em; }
-.phone-person-copy span { display: flex; align-items: center; gap: 4px; color: #918e9d; font-size: 9.5px; }
-.phone-head-actions { display: flex; align-items: center; gap: 12px; color: #c2bfc9; }
+.phone-person-copy span { display: flex; align-items: center; gap: 4px; color: #B9A39B; font-size: 9.5px; }
+.phone-head-actions { display: flex; align-items: center; gap: 12px; color: #DDC7BF; }
 .phone-head-actions .icon { width: 16px; height: 16px; }
 
 .phone-thread {
@@ -609,7 +566,7 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px;
   margin: 2px 0 7px;
-  color: #908c9a;
+  color: #B9A39B;
   font-family: var(--font-mono);
   font-size: 8px;
   text-transform: uppercase;
@@ -634,7 +591,7 @@ img { max-width: 100%; }
   border: 1px solid rgba(255, 255, 255, 0.065);
   border-bottom-left-radius: 5px;
   background: rgba(255, 255, 255, 0.065);
-  color: #e5e2ec;
+  color: #FBF3F0;
 }
 .bubble--out {
   border-bottom-right-radius: 5px;
@@ -647,21 +604,21 @@ img { max-width: 100%; }
   align-items: center;
   gap: 3px;
   margin-top: 2px;
-  color: #908c9a;
+  color: #B9A39B;
   font-size: 8.5px;
 }
-.bubble-meta .icon { width: 11px; height: 11px; color: #b9e85e; stroke-width: 2.2; }
-.tiny-time { color: #908c9a; font-size: 8.5px; }
+.bubble-meta .icon { width: 11px; height: 11px; color: var(--accent-text); stroke-width: 2.2; }
+.tiny-time { color: #B9A39B; font-size: 8.5px; }
 .photo-bubble {
   width: 212px;
   margin-top: 3px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 15px 15px 15px 5px;
-  background: #13121a;
+  background: var(--brand-dark-brown);
 }
 .photo-bubble svg { display: block; width: 100%; height: auto; }
-.photo-bubble figcaption { padding: 5px 9px 6px; color: #938f9e; font-size: 9px; }
+.photo-bubble figcaption { padding: 5px 9px 6px; color: #B9A39B; font-size: 9px; }
 .typing {
   display: inline-flex;
   align-items: center;
@@ -675,7 +632,7 @@ img { max-width: 100%; }
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #8c8998;
+  background: var(--brand-coral-orange);
   animation: typing-bounce 1.35s ease-in-out infinite;
 }
 .typing i:nth-child(2) { animation-delay: 0.16s; }
@@ -692,7 +649,7 @@ img { max-width: 100%; }
   border: 1px solid rgba(255, 255, 255, 0.075);
   border-radius: 15px;
   background: rgba(255, 255, 255, 0.045);
-  color: #908c9a;
+  color: #B9A39B;
   font-size: 10.5px;
 }
 .composer-plus {
@@ -702,7 +659,7 @@ img { max-width: 100%; }
   height: 23px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.075);
-  color: #c6c3ce;
+  color: #DDC7BF;
 }
 .composer-plus .icon { width: 12px; height: 12px; }
 .composer-text { flex: 1; }
@@ -737,15 +694,15 @@ img { max-width: 100%; }
   margin-left: -5px;
   border: 2px solid var(--surface);
   border-radius: 50%;
-  color: #16111c;
+  color: var(--brand-deep-black);
   font-size: 8px;
   font-weight: 650;
 }
-.av--rose { background: #d5bcc0; color: #2b1a1c; }
-.av--lilac { background: #c9c4d4; color: #221f2a; }
-.av--teal { background: #b8c9c1; color: #17241d; }
-.av--amber { background: #d5c8ad; color: #2a2417; }
-.av--lime { background: var(--accent); color: var(--accent-ink); }
+.av--rose { background: #d5bcc0; color: #481e14; }
+.av--lilac { background: #e9b58e; color: #481e14; }
+.av--teal { background: #d5bcc0; color: #481e14; }
+.av--amber { background: #d5c8ad; color: #481e14; }
+.av--coral { background: var(--accent); color: var(--accent-ink); }
 
 /* ============================================================
    Keyframes
@@ -770,7 +727,7 @@ img { max-width: 100%; }
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  color: #16111c;
+  color: var(--brand-deep-black);
   font-size: 0.78rem;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -946,8 +903,8 @@ img { max-width: 100%; }
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: #c9c4d4;
-  color: #221f2a;
+  background: #e9b58e;
+  color: #481e14;
   font-size: 0.62rem;
   font-weight: 650;
 }
@@ -1246,7 +1203,7 @@ img { max-width: 100%; }
   overflow: hidden;
   border-radius: 7px;
 }
-.rail-brand svg { display: block; width: 100%; height: 100%; }
+.rail-brand svg, .rail-brand img { display: block; width: 100%; height: 100%; padding: 2px; border-radius: inherit; background: var(--brand-logo-surface); object-fit: contain; }
 .rail-nav, .rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .rail-bottom { margin-top: auto; }
 .rail-btn {

@@ -9,8 +9,10 @@ npm run test:rules
 npm run test:e2e:auth
 npm run test:e2e
 npm run build
+npm run build:pages
 npm run test:e2e:hosting
 npm run test:e2e:pages
+npm run test:all
 npm audit --audit-level=moderate
 ```
 
@@ -21,11 +23,11 @@ npm audit --audit-level=moderate
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection, saved theme restoration.
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection/restoration, username normalization/reserved names/suggestions, login/onboarding/legacy username routing, and pending-deletion recovery state.
 - Firestore Rules emulator: atomic onboarding/username reservation, case-insensitive collision, reserved-identity rejection, username transaction changes, under-18 rejection, immutable consent, profile/avatar ownership, conversation and message access, message update/delete boundaries, preview spoofing, expiry-query denial (kept fail-closed), group member profiles, deleted-user blocking, preserved anonymized history for peers, and member-state ownership for read markers, nicknames, and hidden messages.
-- Auth Emulator Playwright: two independent Google-provider accounts, onboarding and case-insensitive username resolution, self/nonexistent username errors, deterministic one-to-one creation, both participants sending and receiving messages, repeat access without duplicate conversations, refresh persistence, per-user unread/read state, nickname privacy and persistence, message grouping, clipboard, personal hiding persistence, sender-only global deletion, right-click/long-press actions, full-screen details at phone size, light/dark switching, logout/account switching, and account-menu access to Profile/Settings/Help/Switch/Sign out. Responsive checks cover 320px through 1920px and preserve the desktop rail.
+- Auth Emulator Playwright: two independent Google-provider accounts, onboarding and case-insensitive username resolution, self/nonexistent username errors, deterministic one-to-one creation, both participants sending and receiving messages, repeat access without duplicate conversations, refresh persistence, per-user unread/read state, nickname privacy and persistence, message grouping, clipboard, personal hiding persistence, sender-only global deletion, right-click/long-press actions, full-screen details at phone size, light/dark switching, logout/account switching, and account-menu access to Profile/Settings/Help/Switch/Sign out. Regression checks cover the right-aligned plus/tooltip, close-and-reopen draft retention, post-send bottom scrolling, mobile composer bounds, and the drawer icon. Responsive checks cover 320px through 1920px plus 667×375 landscape and preserve the desktop rail.
 - Functions Emulator integration: creates two synthetic accounts and direct/group conversations, seeds an interrupted deletion job, checks authenticated status recovery, resumes deletion, verifies Firebase Auth removal, profile/private/settings/policy/username removal, sender UID anonymization, peer history retention, active-membership removal, single system notices, and job completion.
-- Firebase Hosting Playwright (5 tests): public/legal/support route rendering, `/app` auth guard when config is absent, reachable mobile public navigation with both app entry links, theme persistence, configured headers, and marketing/public/login fit at 320×568, 375×812, 430×932, 768×1024, 1024×1366, 1366×768, 1440×900, and 1920×1080.
+- Firebase Hosting Playwright: public/legal/support route rendering, `/app` auth guard when config is absent, reachable mobile public navigation with both app entry links, shared brand token values in both themes, supplied logo rendering, theme persistence, configured headers, and marketing/public/login fit at 320×568, 375×812, 430×932, 768×1024, 1024×1366, 1366×768, 1440×900, and 1920×1080.
 - Hosting emulator: route rewrites and configured CSP, HSTS, frame, content-type, and referrer headers are exercised against the built artifact; it does not contact production Firebase.
-- GitHub Pages Playwright (5 tests): builds at `/cadux/` and checks Open Web App, Sign In, the Download web entry, mobile-menu navigation, and dynamic app route fallback through `404.html`. Production-origin OAuth remains untested; emulator Google OAuth is covered by the Auth Emulator browser test.
+- GitHub Pages Playwright: builds at `/cadux/` and checks Open Web App, Sign In, the Download web entry, mobile-menu navigation, dynamic app route fallback through `404.html`, and successful favicon, Apple touch, and PWA icon asset requests. Production-origin OAuth remains untested; emulator Google OAuth is covered by the Auth Emulator browser test.
 
 ## Current follow-up verification (2026-12-13)
 

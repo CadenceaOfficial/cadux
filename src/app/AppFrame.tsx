@@ -7,7 +7,7 @@ import { Spinner } from "../components/Spinner";
 import { getUserProfile } from "../firebase/firestore";
 import type { UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
-import caduxLogo from "../../assets/cadux-logo.jpg";
+import caduxLogo from "../../assets/cadux-logo.png";
 
 export function AppFrame({ children }: { children: ReactNode }) {
   const { user, signIn, signOut } = useAuth();
@@ -18,6 +18,13 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [menuError, setMenuError] = useState("");
   const [switching, setSwitching] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const switchingFromUid = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!switching || !user || !switchingFromUid.current || user.uid === switchingFromUid.current) return;
+    switchingFromUid.current = null;
+    setSwitching(false);
+  }, [switching, user?.uid]);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,6 +49,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, [menuOpen]);
 
   async function switchAccount() {
+    switchingFromUid.current = user?.uid ?? null;
     setSwitching(true);
     setMenuError("");
     setProfile(null);
@@ -57,6 +65,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       setMenuError("Account switching was cancelled or failed. Your current account is still signed in.");
       setMenuOpen(true);
     } finally {
+      switchingFromUid.current = null;
       setSwitching(false);
     }
   }

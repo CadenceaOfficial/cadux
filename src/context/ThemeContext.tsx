@@ -26,7 +26,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    metaTheme?.setAttribute("content", theme === "dark" ? "#0a0a0b" : "#f6f5f1");
+    metaTheme?.setAttribute("content", theme === "dark" ? "#0C0C0C" : "#FBF8F6");
     try {
       localStorage.setItem("cadux-theme", theme);
     } catch {

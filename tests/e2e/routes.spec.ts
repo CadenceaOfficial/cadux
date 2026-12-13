@@ -43,6 +43,39 @@ test("public, shared legal, and support routes render their own page", async ({ 
   expect(runtimeErrors).toEqual([]);
 });
 
+test("public and app surfaces share the supplied logo and Cadux brand palette in both themes", async ({ page }) => {
+  await page.goto("/");
+  const readTokens = () => page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return Object.fromEntries(["--brand-deep-black", "--brand-dark-brown", "--brand-rust-red", "--brand-coral-orange", "--accent"].map((name) => [name, style.getPropertyValue(name).trim().toUpperCase()]));
+  });
+  const expected = {
+    "--brand-deep-black": "#0C0C0C",
+    "--brand-dark-brown": "#481E14",
+    "--brand-rust-red": "#9B3922",
+    "--brand-coral-orange": "#F2613F",
+    "--accent": "#F2613F",
+  };
+  expect(await readTokens()).toEqual(expected);
+  const publicLogo = page.locator(".brand-logo-image").first();
+  await expect(publicLogo).toHaveAttribute("src", /cadux-logo(?:-[^/]+)?\.png/);
+  expect(await publicLogo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  if (await page.locator("html").getAttribute("data-theme") !== "light") {
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--accent-text").trim().toUpperCase())).toBe("#9B3922");
+
+  await page.goto("/app/login");
+  expect(await readTokens()).toEqual(expected);
+  await expect(page.locator(".auth-brand img")).toHaveAttribute("src", /cadux-logo(?:-[^/]+)?\.png/);
+  expect(await page.locator(".auth-brand img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  if (await page.locator("html").getAttribute("data-theme") !== "dark") {
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
 test("marketing links stay public while protected app routes require sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Open Web App" }).first()).toHaveAttribute("href", "/app");
@@ -113,6 +146,8 @@ test("Firebase Hosting sends the configured security headers", async ({ request 
 });
 
 test("marketing and login layouts fit all requested viewport widths", async ({ page }) => {
+  // The first route lazily compiles the full messaging bundle in the dev server.
+  test.setTimeout(90_000);
   const sizes = [
     { width: 320, height: 568 },
     { width: 375, height: 812 },
@@ -136,6 +171,7 @@ test("marketing and login layouts fit all requested viewport widths", async ({ p
     expect(publicWidth, `public page overflow at ${size.width}x${size.height}`).toBeLessThanOrEqual(size.width);
 
     await page.goto("/app/login");
+    await expect(page.locator(".auth-card")).toBeVisible({ timeout: 60_000 });
     const loginCard = await page.locator(".auth-card").boundingBox();
     expect(loginCard, `login card missing at ${size.width}x${size.height}`).not.toBeNull();
     expect(loginCard!.x, `login card left edge at ${size.width}x${size.height}`).toBeGreaterThanOrEqual(0);
