@@ -59,13 +59,17 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(page.getByText("Your conversations will appear here.")).toBeVisible();
   const initialTheme = await page.locator("html").getAttribute("data-theme");
   const alternateTheme = initialTheme === "dark" ? "light" : "dark";
+  await expect(page.locator(".app-rail").getByRole("link", { name: "Settings" })).toHaveCount(0);
+  await expect(page.locator(".app-rail").getByRole("button", { name: `Switch to ${alternateTheme} theme` })).toHaveCount(0);
+  await expect(page.locator(".conversation-sidebar-user").getByRole("link", { name: "Settings" })).toHaveCount(0);
+  await expect(page.locator(".conversation-sidebar-user").getByRole("button", { name: `Switch to ${alternateTheme} theme` })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("button", { name: `Switch to ${alternateTheme} theme` }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", alternateTheme);
   await page.getByRole("button", { name: `Switch to ${initialTheme} theme` }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", initialTheme!);
 
   // Second independent account starts a chat with the first by username.
-  await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/app\/login$/);
   const secondEmail = await createGoogleEmulatorAccount(page, "Cadux Second Adult");
@@ -84,10 +88,16 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await createToggle.hover();
   await expect.poll(() => createToggle.evaluate((element) => getComputedStyle(element, "::after").content)).toBe('"New conversation"');
   await createToggle.click();
-  await expect(createConversation.getByRole("button", { name: "Close new conversation" })).toBeVisible();
+  const closeNewConversation = createConversation.getByRole("button", { name: "Close new conversation" });
+  await expect(closeNewConversation).toBeVisible();
+  await expect(closeNewConversation.locator("use")).toHaveAttribute("href", /#i-minus$/);
+  const createPanelBounds = await createConversation.locator(".conversation-create-panel").boundingBox();
+  expect(createPanelBounds).not.toBeNull();
+  expect(createPanelBounds!.x).toBeGreaterThanOrEqual(sidebarBounds!.x);
+  expect(createPanelBounds!.x + createPanelBounds!.width).toBeLessThanOrEqual(sidebarBounds!.x + sidebarBounds!.width);
   const directInput = page.getByLabel("Start one-to-one");
   await directInput.fill("draftcandidate");
-  await createConversation.getByRole("button", { name: "Close new conversation" }).click();
+  await closeNewConversation.click();
   await expect(createConversation).not.toHaveAttribute("open");
   await expect(createConversation.getByRole("button", { name: "Close new conversation" })).toBeHidden();
   await createToggle.click();
@@ -338,15 +348,60 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.keyboard.press("Escape");
   await receivedBubble.dispatchEvent("touchend");
 
+  // Ensure the thread is taller than even a 1080p desktop viewport so scroll
+  // containment can be verified at every desktop and mobile size.
+  const scrollListCheck = page.locator(".message-list");
+  await expect(scrollListCheck).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const fillerComposer = page.getByRole("textbox", { name: "Message..." });
+  for (let i = 1; i <= 14; i += 1) {
+    await fillerComposer.fill(`Scroll lock check line ${i}\nAdditional line for vertical height`);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".message-bubble").filter({ hasText: `Scroll lock check line ${i}` })).toBeVisible();
+  }
+
   for (const size of [
     { width: 320, height: 568 }, { width: 360, height: 800 }, { width: 375, height: 812 },
-    { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 667, height: 375 }, { width: 768, height: 1024 },
+    { width: 390, height: 844 }, { width: 390, height: 420 }, { width: 430, height: 932 },
+    { width: 667, height: 375 }, { width: 768, height: 1024 },
     { width: 1024, height: 1366 }, { width: 1280, height: 800 }, { width: 1366, height: 768 },
     { width: 1440, height: 900 }, { width: 1600, height: 900 }, { width: 1920, height: 1080 },
   ]) {
     await page.setViewportSize(size);
     await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), `DM overflow at ${size.width}px`).toBeLessThanOrEqual(size.width);
+
+    const headerBefore = await page.locator(".chat-header").boundingBox();
+    const listBefore = await page.locator(".message-list").boundingBox();
+    const composerBefore = await page.locator(".message-composer").boundingBox();
+    expect(headerBefore).not.toBeNull();
+    expect(listBefore).not.toBeNull();
+    expect(composerBefore).not.toBeNull();
+    expect(headerBefore!.y).toBeGreaterThanOrEqual(0);
+    expect(listBefore!.y).toBeGreaterThanOrEqual(headerBefore!.y + headerBefore!.height - 1);
+    expect(listBefore!.y + listBefore!.height).toBeLessThanOrEqual(composerBefore!.y + 1);
+    expect(composerBefore!.y + composerBefore!.height).toBeLessThanOrEqual(size.height + 1);
+
+    const scrollMetrics = await page.locator(".message-list").evaluate((list) => {
+      const maxScroll = list.scrollHeight - list.clientHeight;
+      list.scrollTop = 0;
+      const topScroll = list.scrollTop;
+      list.scrollTop = maxScroll;
+      return { maxScroll, topScroll, bottomScroll: list.scrollTop, windowScrollY: window.scrollY };
+    });
+    expect(scrollMetrics.maxScroll, `message list should scroll at ${size.width}x${size.height}`).toBeGreaterThan(20);
+    expect(scrollMetrics.topScroll).toBe(0);
+    expect(scrollMetrics.windowScrollY).toBe(0);
+
+    await page.locator(".message-list").evaluate((list) => { list.scrollTop = 0; });
+    const headerAtTop = await page.locator(".chat-header").boundingBox();
+    const composerAtTop = await page.locator(".message-composer").boundingBox();
+    expect(headerAtTop!.y).toBeCloseTo(headerBefore!.y, 1);
+    expect(composerAtTop!.y).toBeCloseTo(composerBefore!.y, 1);
+    await expect(page.locator(".composer-attach")).toBeVisible();
+    await expect(page.locator(".composer-smile")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
+
     if (size.width <= 768) {
       const composerBounds = await page.locator(".message-composer").boundingBox();
       const textareaBounds = await page.getByRole("textbox", { name: "Message..." }).boundingBox();
@@ -432,6 +487,23 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     } else {
       await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
     }
+    await page.locator(".conversation-create summary").click();
+    const expandedPanel = page.locator(".conversation-create-panel");
+    await expect(expandedPanel).toBeVisible();
+    const panelBounds = await page.evaluate(() => {
+      const sidebar = document.querySelector(".conversation-sidebar")!.getBoundingClientRect();
+      const panel = document.querySelector(".conversation-create-panel")!.getBoundingClientRect();
+      return {
+        sidebarLeft: sidebar.left,
+        sidebarRight: sidebar.right,
+        panelLeft: panel.left,
+        panelRight: panel.right,
+      };
+    });
+    expect(panelBounds.panelLeft, `New Conversation panel clipped left at ${size.width}px`).toBeGreaterThanOrEqual(panelBounds.sidebarLeft + 8);
+    expect(panelBounds.panelRight, `New Conversation panel clipped right at ${size.width}px`).toBeLessThanOrEqual(panelBounds.sidebarRight - 8);
+    await page.getByRole("button", { name: "Close new conversation" }).click();
+    await expect(page.locator(".conversation-create")).not.toHaveAttribute("open");
     if (size.width <= 1024) {
       await page.getByRole("button", { name: "Open account menu" }).click();
       for (const item of ["Profile", "Settings", "Switch account", "Help", "Sign out"]) {

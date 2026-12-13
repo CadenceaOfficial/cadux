@@ -69,6 +69,29 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const switchingFromUid = useRef<string | null>(null);
 
   useEffect(() => {
+    document.documentElement.classList.add("is-cadux-app");
+    document.body.classList.add("is-cadux-app");
+    const viewport = window.visualViewport;
+    const syncViewportHeight = () => {
+      if (!viewport) return;
+      const keyboardLikelyOpen = viewport.height < window.innerHeight - 60;
+      if (keyboardLikelyOpen) {
+        document.documentElement.style.setProperty("--app-vvh", `${Math.round(viewport.height)}px`);
+      } else {
+        document.documentElement.style.removeProperty("--app-vvh");
+      }
+    };
+    syncViewportHeight();
+    viewport?.addEventListener("resize", syncViewportHeight);
+    return () => {
+      viewport?.removeEventListener("resize", syncViewportHeight);
+      document.documentElement.style.removeProperty("--app-vvh");
+      document.documentElement.classList.remove("is-cadux-app");
+      document.body.classList.remove("is-cadux-app");
+    };
+  }, []);
+
+  useEffect(() => {
     if (!switching || !user || !switchingFromUid.current || user.uid === switchingFromUid.current) return;
     switchingFromUid.current = null;
     setSwitching(false);
@@ -164,6 +187,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
             <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
             <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
           </div>
+          <AppThemeButton />
           <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
           <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
           <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
@@ -243,16 +267,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
               </button>
             </nav>
             <div className="app-rail-bottom">
-              {!isCompactViewport && <AppThemeButton compact />}
-              <NavLink
-                to={ROUTES.settings}
-                className={({ isActive }) => `app-rail-link${isActive ? " is-active" : ""}`}
-                aria-label="Settings"
-                title="Settings"
-                data-tooltip="Settings"
-              >
-                <Icon name="settings" />
-              </NavLink>
               {!isCompactViewport && renderAccountMenu()}
             </div>
           </aside>
