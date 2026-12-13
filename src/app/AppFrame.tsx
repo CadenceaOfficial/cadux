@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Icon } from "../components/Icon";
@@ -9,10 +9,58 @@ import type { UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
 import caduxLogo from "../../assets/cadux-logo.png";
 
+export type RailSection = "messages" | "calls" | "contacts" | "files";
+
+interface AppShellContextValue {
+  railSection: RailSection;
+  setRailSection: (section: RailSection) => void;
+  isCompactViewport: boolean;
+  avatar: string;
+  username: string;
+  displayName: string;
+}
+
+const AppShellContext = createContext<AppShellContextValue | null>(null);
+
+export function useAppShell(): AppShellContextValue {
+  const value = useContext(AppShellContext);
+  if (!value) throw new Error("useAppShell must be used inside AppFrame.");
+  return value;
+}
+
+const AccountMenuTriggerContext = createContext<(() => ReactNode) | null>(null);
+
+export function AccountMenuSlot() {
+  const renderTrigger = useContext(AccountMenuTriggerContext);
+  return renderTrigger ? <>{renderTrigger()}</> : null;
+}
+
+function useMediaMatches(query: string): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
+}
+
 export function AppFrame({ children }: { children: ReactNode }) {
   const { user, signIn, signOut } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const isChatRoute = location.pathname.startsWith(ROUTES.chat);
   const isConversationRoute = location.pathname.startsWith(`${ROUTES.chat}/`);
+  const isCompactViewport = useMediaMatches("(max-width: 1024px)");
+  const [railSection, setRailSection] = useState<RailSection>("messages");
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuError, setMenuError] = useState("");
@@ -81,43 +129,140 @@ export function AppFrame({ children }: { children: ReactNode }) {
     }
   }
 
+  function selectRailSection(section: RailSection) {
+    setRailSection(section);
+    if (!isChatRoute) navigate(ROUTES.chat);
+  }
+
   const username = profile?.username ? `@${profile.username}` : "Choose username in Settings";
+  const displayName = profile?.displayName || user?.displayName || "Cadux account";
   const avatar = profile?.accountStatus === "deleted" ? "⚪" : profile?.profileAvatar ?? "🙂";
 
-  return (
-    <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
-      <aside className="app-rail" aria-label="Application navigation">
-        <Link className="app-rail-brand" to={ROUTES.home} aria-label="Cadux home"><img src={caduxLogo} alt="Cadux logo" /></Link>
-        <nav className="app-rail-nav" aria-label="Messaging navigation">
-          <NavLink to={ROUTES.chat} className={({ isActive }) => `app-rail-link${isActive ? " is-active" : ""}`} aria-label="Messages" title="Messages"><Icon name="message" /></NavLink>
-          <NavLink to={ROUTES.profile} className={({ isActive }) => `app-rail-link${isActive ? " is-active" : ""}`} aria-label="Profile" title="Profile"><Icon name="users" /></NavLink>
-          <NavLink to={ROUTES.settings} className={({ isActive }) => `app-rail-link${isActive ? " is-active" : ""}`} aria-label="Settings" title="Settings"><Icon name="settings" /></NavLink>
-        </nav>
-      </aside>
-      <div className="app-workspace">
-        {!isConversationRoute && <header className={`app-topbar${location.pathname === ROUTES.chat ? " is-chat-dashboard" : ""}`}>
-          <Link className="app-topbar-home" to={ROUTES.home} aria-label="Cadux home"><img src={caduxLogo} alt="Cadux logo" /></Link>
-          <span className="app-topbar-label">MESSAGING</span>
-          <div className="app-topbar-actions">
-            <AppThemeButton compact />
-            <div className="account-control" ref={menuRef}>
-              <button className="app-user-avatar" type="button" onClick={() => { setMenuError(""); setMenuOpen((value) => !value); }} aria-haspopup="menu" aria-expanded={menuOpen} title="Account menu" aria-label="Open account menu">{avatar}</button>
-              {menuOpen && <div className="account-menu-popover" role="menu" aria-label="Account menu">
-                <div className="account-menu-identity"><span className="account-menu-avatar" aria-hidden="true">{avatar}</span><span className="account-menu-identity-copy"><strong>{username}</strong><span>Cadux account</span></span></div>
-                <div className="account-menu-route-links">
-                  <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
-                  <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
-                </div>
-                <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
-                <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
-                <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
-                {menuError && <p className="account-menu-error" role="alert">{menuError}</p>}
-              </div>}
-            </div>
+  const renderAccountMenu = () => (
+    <div className="account-control" ref={menuRef}>
+      <button
+        className="app-user-avatar"
+        type="button"
+        onClick={() => { setMenuError(""); setMenuOpen((value) => !value); }}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title="Account menu"
+        aria-label="Open account menu"
+      >
+        {avatar}
+      </button>
+      {menuOpen && (
+        <div className="account-menu-popover" role="menu" aria-label="Account menu">
+          <div className="account-menu-identity">
+            <span className="account-menu-avatar" aria-hidden="true">{avatar}</span>
+            <span className="account-menu-identity-copy">
+              <strong>{username}</strong>
+              <span>Cadux account</span>
+            </span>
           </div>
-        </header>}
-        <main className={`app-main${location.pathname.startsWith(ROUTES.chat) ? " app-main--chat" : ""}`} id="main">{switching ? <Spinner label="Switching accounts" /> : children}</main>
-      </div>
+          <div className="account-menu-route-links">
+            <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
+            <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
+          </div>
+          <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
+          <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
+          <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
+          {menuError && <p className="account-menu-error" role="alert">{menuError}</p>}
+        </div>
+      )}
     </div>
+  );
+
+  const shellValue = useMemo<AppShellContextValue>(() => ({
+    railSection,
+    setRailSection,
+    isCompactViewport,
+    avatar,
+    username: profile?.username ?? "",
+    displayName,
+  }), [railSection, isCompactViewport, avatar, profile?.username, displayName]);
+
+  return (
+    <AppShellContext.Provider value={shellValue}>
+      <AccountMenuTriggerContext.Provider value={renderAccountMenu}>
+        <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
+          <aside className="app-rail" aria-label="Application navigation">
+            <Link
+              className="app-rail-brand"
+              to={ROUTES.chat}
+              onClick={() => setRailSection("messages")}
+              aria-label="Cadux messages"
+              title="Cadux messages"
+            >
+              <img src={caduxLogo} alt="Cadux logo" />
+            </Link>
+            <nav className="app-rail-nav" aria-label="Messaging navigation">
+              <button
+                type="button"
+                className={`app-rail-link${isChatRoute && railSection === "messages" ? " is-active" : ""}`}
+                onClick={() => selectRailSection("messages")}
+                aria-label="Messages"
+                aria-current={isChatRoute && railSection === "messages" ? "page" : undefined}
+                title="Messages"
+                data-tooltip="Messages"
+              >
+                <Icon name="message" />
+              </button>
+              <button
+                type="button"
+                className={`app-rail-link${isChatRoute && railSection === "calls" ? " is-active" : ""}`}
+                onClick={() => selectRailSection("calls")}
+                aria-label="Calls"
+                aria-current={isChatRoute && railSection === "calls" ? "page" : undefined}
+                title="Calls"
+                data-tooltip="Calls"
+              >
+                <Icon name="phone" />
+              </button>
+              <button
+                type="button"
+                className={`app-rail-link${isChatRoute && railSection === "contacts" ? " is-active" : ""}`}
+                onClick={() => selectRailSection("contacts")}
+                aria-label="Contacts"
+                aria-current={isChatRoute && railSection === "contacts" ? "page" : undefined}
+                title="Contacts"
+                data-tooltip="Contacts"
+              >
+                <Icon name="users" />
+              </button>
+              <button
+                type="button"
+                className={`app-rail-link${isChatRoute && railSection === "files" ? " is-active" : ""}`}
+                onClick={() => selectRailSection("files")}
+                aria-label="Files"
+                aria-current={isChatRoute && railSection === "files" ? "page" : undefined}
+                title="Files"
+                data-tooltip="Files"
+              >
+                <Icon name="file" />
+              </button>
+            </nav>
+            <div className="app-rail-bottom">
+              {!isCompactViewport && <AppThemeButton compact />}
+              <NavLink
+                to={ROUTES.settings}
+                className={({ isActive }) => `app-rail-link${isActive ? " is-active" : ""}`}
+                aria-label="Settings"
+                title="Settings"
+                data-tooltip="Settings"
+              >
+                <Icon name="settings" />
+              </NavLink>
+              {!isCompactViewport && renderAccountMenu()}
+            </div>
+          </aside>
+          <div className="app-workspace">
+            <main className={`app-main${isChatRoute ? " app-main--chat" : ""}`} id="main">
+              {switching ? <Spinner label="Switching accounts" /> : children}
+            </main>
+          </div>
+        </div>
+      </AccountMenuTriggerContext.Provider>
+    </AppShellContext.Provider>
   );
 }

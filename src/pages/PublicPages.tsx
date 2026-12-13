@@ -38,9 +38,15 @@ function PublicHeader() {
           <div className="public-route-nav-actions">
             <Link className="btn btn--ghost btn--sm" to={ROUTES.login}>Sign In</Link>
             <Link className="btn btn--primary btn--sm" to={ROUTES.app}>Open Web App</Link>
+            <a className="nav-github" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
+              <Icon name="github" className="icon--fill" /> GitHub
+            </a>
           </div>
         </nav>
         <div className="public-header-actions">
+          <a className="icon-btn header-github" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener" aria-label="Cadux on GitHub" title="Cadux on GitHub">
+            <Icon name="github" className="icon--fill" />
+          </a>
           <ThemeButton compact />
           <Link className="btn btn--ghost btn--sm public-sign-in" to={ROUTES.login}>Sign In</Link>
           <Link className="btn btn--primary btn--sm public-open-app" to={ROUTES.app}>Open Web App</Link>

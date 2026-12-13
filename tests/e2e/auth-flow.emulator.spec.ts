@@ -106,30 +106,27 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(page).toHaveURL(/\/app\/chat\/dm_[a-f0-9]{64}$/);
   const conversationId = page.url().split("/").pop();
   await expect(page.locator(".app-topbar")).toHaveCount(0);
+  await expect(page.locator(".public-route-header, .site-header")).toHaveCount(0);
+  for (const promoLabel of ["About", "Features", "Security", "FAQ", "Download", "Contact", "Open Web App"]) {
+    await expect(page.getByRole("link", { name: promoLabel, exact: true })).toHaveCount(0);
+  }
   const directConversationItem = page.locator(".conversation-item").first();
   await expect(directConversationItem).toBeVisible();
   await expect(directConversationItem).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".chat-header h1")).toHaveText(`@${accountUsername}`);
   await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
-  // Conversation information covers the full viewport and nicknames remain
-  // private to this account and this conversation.
+  // On desktop (>= 1200px), the 4th column Details sidebar is inline; clicking
+  // Conversation details toggles it and nicknames remain private to this account.
+  const desktopDetails = page.locator(".chat-details");
+  await expect(desktopDetails).toBeVisible();
+  await desktopDetails.getByPlaceholder("Use their Cadux name").fill("My Best Friend 💚");
+  await desktopDetails.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(desktopDetails.getByRole("status")).toHaveText("Nickname saved.");
   await page.getByRole("button", { name: "Conversation details" }).click();
-  const detailsDialog = page.locator(".chat-details[role=dialog]");
-  await expect(detailsDialog).toBeVisible();
-  const overlay = await page.locator(".details-overlay").evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-  });
-  expect(overlay.left).toBe(0); expect(overlay.top).toBe(0);
-  expect(overlay.width).toBe(await page.evaluate(() => innerWidth));
-  expect(overlay.height).toBe(await page.evaluate(() => innerHeight));
-  await detailsDialog.getByPlaceholder("Use their Cadux name").fill("My Best Friend 💚");
-  await detailsDialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(detailsDialog.getByRole("status")).toHaveText("Nickname saved.");
-  await page.keyboard.press("Escape");
-  await expect(detailsDialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Conversation details" })).toBeFocused();
+  await expect(desktopDetails).toHaveCount(0);
+  await page.getByRole("button", { name: "Conversation details" }).click();
+  await expect(desktopDetails).toBeVisible();
   await expect(page.locator(".chat-header h1")).toHaveText("My Best Friend 💚");
   await expect(directConversationItem).toContainText("My Best Friend 💚");
 
@@ -344,7 +341,8 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   for (const size of [
     { width: 320, height: 568 }, { width: 360, height: 800 }, { width: 375, height: 812 },
     { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 667, height: 375 }, { width: 768, height: 1024 },
-    { width: 1024, height: 1366 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 },
+    { width: 1024, height: 1366 }, { width: 1280, height: 800 }, { width: 1366, height: 768 },
+    { width: 1440, height: 900 }, { width: 1600, height: 900 }, { width: 1920, height: 1080 },
   ]) {
     await page.setViewportSize(size);
     await expect(page.getByRole("textbox", { name: "Message..." })).toBeVisible();
@@ -360,6 +358,19 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
       expect(sendBounds!.x + sendBounds!.width).toBeLessThanOrEqual(size.width - 12);
       expect(textareaBounds!.x + textareaBounds!.width).toBeLessThanOrEqual(sendBounds!.x);
       expect(composerBounds!.y + composerBounds!.height).toBeLessThanOrEqual(size.height + 1);
+    }
+    if (size.width >= 1200) {
+      const columns = await page.evaluate(() => {
+        const rail = document.querySelector(".app-rail")!.getBoundingClientRect();
+        const sidebar = document.querySelector(".conversation-sidebar")!.getBoundingClientRect();
+        const thread = document.querySelector(".chat-thread")!.getBoundingClientRect();
+        const details = document.querySelector(".chat-details")!.getBoundingClientRect();
+        return { rail, sidebar, thread, details };
+      });
+      expect(columns.rail.right).toBeLessThanOrEqual(columns.sidebar.left + 1);
+      expect(columns.sidebar.right).toBeLessThanOrEqual(columns.thread.left + 1);
+      expect(columns.thread.right).toBeLessThanOrEqual(columns.details.left + 1);
+      expect(columns.details.right).toBeLessThanOrEqual(size.width + 1);
     }
     await expect(page.locator(".app-topbar")).toHaveCount(0);
   }
@@ -383,8 +394,10 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     { width: 768, height: 1024 },
     { width: 1024, height: 768 },
     { width: 1024, height: 1366 },
+    { width: 1280, height: 800 },
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },
+    { width: 1600, height: 900 },
     { width: 1920, height: 1080 },
   ]) {
     await page.setViewportSize(size);
@@ -410,8 +423,8 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
       expect(layout.workspaceWidth, `workspace does not fill viewport at ${size.width}x${size.height}`).toBeCloseTo(layout.appWidth, 1);
     } else {
       await expect(page.locator(".app-rail")).toBeVisible();
-      expect(layout.railWidth, "desktop rail width changed").toBeCloseTo(64, 0);
-      expect(layout.workspaceLeft, "desktop workspace no longer follows the left rail").toBeCloseTo(layout.appLeft + 64, 0);
+      expect(layout.railWidth, "desktop rail width changed").toBeCloseTo(80, 0);
+      expect(layout.workspaceLeft, "desktop workspace no longer follows the left rail").toBeCloseTo(layout.appLeft + 80, 0);
     }
     if (size.width <= 700) {
       await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
