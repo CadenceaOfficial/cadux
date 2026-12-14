@@ -1,24 +1,17 @@
 import { useEffect, useState } from "react";
 import {
   checkAndroidUpdate,
-  downloadAndInstallAndroidUpdate,
   isAndroidNative,
   type AndroidUpdateInfo,
-  type AndroidUpdateProgress,
 } from "../native/android";
+import { formatMegabytes, useAndroidUpdateInstaller } from "../hooks/useAndroidUpdateInstaller";
 
-export function formatMegabytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "";
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatMegabytes };
 
 export function AndroidUpdateBanner() {
   const [update, setUpdate] = useState<AndroidUpdateInfo | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<AndroidUpdateProgress | null>(null);
-  const [statusMessage, setStatusMessage] = useState("");
-  const [error, setError] = useState("");
+  const { downloading, progressPercent, statusMessage, error, installUpdate } = useAndroidUpdateInstaller();
 
   useEffect(() => {
     if (!isAndroidNative()) return;
@@ -38,28 +31,7 @@ export function AndroidUpdateBanner() {
 
   if (!isAndroidNative() || !update || dismissed) return null;
 
-  async function installUpdate() {
-    if (!update || downloading) return;
-    setDownloading(true);
-    setError("");
-    setStatusMessage("");
-    setProgress({ progress: 0, bytesDownloaded: 0, totalBytes: update.assetSize });
-    try {
-      const outcome = await downloadAndInstallAndroidUpdate(update.downloadUrl, (next) => setProgress(next));
-      setStatusMessage(
-        outcome === "permission_requested"
-          ? "Allow Cadux to install app updates in Android settings; installation will resume automatically."
-          : "Android installer opened.",
-      );
-    } catch (caught) {
-      setError(caught instanceof Error && caught.message ? caught.message : "Could not download the update.");
-    } finally {
-      setDownloading(false);
-    }
-  }
-
   const sizeLabel = formatMegabytes(update.assetSize);
-  const pct = progress && progress.progress >= 0 ? progress.progress : null;
 
   return (
     <aside className="android-update-banner" role="region" aria-label="App update available">
@@ -73,15 +45,15 @@ export function AndroidUpdateBanner() {
       {downloading && (
         <div className="android-update-progress-wrap" aria-live="polite">
           <div className="android-update-progress-track">
-            <div className="android-update-progress-fill" style={{ width: `${pct ?? 100}%` }} />
+            <div className="android-update-progress-fill" style={{ width: `${progressPercent ?? 100}%` }} />
           </div>
-          <span className="small-note">{pct !== null ? `Downloading… ${pct}%` : "Downloading update…"}</span>
+          <span className="small-note">{progressPercent !== null ? `Downloading… ${progressPercent}%` : "Downloading update…"}</span>
         </div>
       )}
       {statusMessage && <p className="small-note" role="status">{statusMessage}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="android-update-actions">
-        <button className="btn btn--primary btn--sm" type="button" onClick={() => void installUpdate()} disabled={downloading}>
+        <button className="btn btn--primary btn--sm" type="button" onClick={() => void installUpdate(update.downloadUrl, update.assetSize)} disabled={downloading}>
           {downloading ? "Downloading…" : "Update now"}
         </button>
         <button className="btn btn--ghost btn--sm" type="button" onClick={() => setDismissed(true)} disabled={downloading}>

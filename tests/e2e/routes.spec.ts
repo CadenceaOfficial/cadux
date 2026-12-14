@@ -60,9 +60,11 @@ test("public and app surfaces share the supplied logo and Cadux brand palette in
   const publicLogo = page.locator(".brand-logo-image").first();
   await expect(publicLogo).toHaveAttribute("src", /cadux-logo(?:-[^/]+)?\.png/);
   expect(await publicLogo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  if (await page.locator("html").getAttribute("data-theme") !== "light") {
-    await page.getByRole("button", { name: "Switch to light theme" }).click();
-  }
+  await expect(page.locator("[data-theme-toggle]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /switch to (?:light|dark) theme/i })).toHaveCount(0);
+
+  await page.evaluate(() => localStorage.setItem("cadux-theme", "light"));
+  await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--accent-text").trim().toUpperCase())).toBe("#9B3922");
 
@@ -70,9 +72,9 @@ test("public and app surfaces share the supplied logo and Cadux brand palette in
   expect(await readTokens()).toEqual(expected);
   await expect(page.locator(".auth-brand img")).toHaveAttribute("src", /cadux-logo(?:-[^/]+)?\.png/);
   expect(await page.locator(".auth-brand img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  if (await page.locator("html").getAttribute("data-theme") !== "dark") {
-    await page.getByRole("button", { name: "Switch to dark theme" }).click();
-  }
+  await expect(page.locator(".theme-button")).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("cadux-theme", "dark"));
+  await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
@@ -111,13 +113,14 @@ test("marketing links stay public while protected app routes require sign-in", a
 test("theme preference follows the system, persists, and public navigation works on mobile", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe("light");
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("[data-theme-toggle]")).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("cadux-theme", "dark"));
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/about");
+  await expect(page.locator("[data-theme-toggle]")).toHaveCount(0);
   const menu = page.getByRole("button", { name: "Open menu" });
   const menuBox = await menu.boundingBox();
   expect(menuBox).not.toBeNull();
@@ -153,6 +156,7 @@ test("marketing and login layouts fit all requested viewport widths", async ({ p
     { width: 375, height: 812 },
     { width: 430, height: 932 },
     { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
     { width: 1024, height: 1366 },
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },

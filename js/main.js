@@ -7,10 +7,9 @@
   const $$ = (selector, scope = document) => Array.from(scope.querySelectorAll(selector));
 
   /* ----------------------------------------------------------
-     Theme
+     Theme sync (configured via Settings)
      ---------------------------------------------------------- */
   const themeColor = $('meta[name="theme-color"]');
-  const themeToggles = $$("[data-theme-toggle]");
 
   function syncThemeUI(theme) {
     root.dataset.theme = theme;
@@ -20,34 +19,12 @@
       if (caduxNative && typeof caduxNative.setSystemTheme === "function") {
         Promise.resolve(caduxNative.setSystemTheme({ theme })).catch(() => undefined);
       }
-    } catch (error) {
+    } catch {
       /* ignore native bridge errors outside Android */
-    }
-    themeToggles.forEach((button) => {
-      const next = theme === "dark" ? "light" : "dark";
-      button.setAttribute("aria-label", `Switch to ${next} theme`);
-      button.setAttribute("title", `Switch to ${next} theme`);
-    });
-  }
-
-  function setTheme(theme, persist) {
-    syncThemeUI(theme);
-    if (persist) {
-      try {
-        localStorage.setItem("cadux-theme", theme);
-      } catch (error) {
-        /* ignore storage failures */
-      }
     }
   }
 
   syncThemeUI(root.dataset.theme === "light" ? "light" : "dark");
-
-  themeToggles.forEach((button) => {
-    button.addEventListener("click", () => {
-      setTheme(root.dataset.theme === "light" ? "dark" : "light", true);
-    });
-  });
 
   /* ----------------------------------------------------------
      Header + mobile navigation
@@ -113,58 +90,6 @@
       }
       return false;
     };
-  }
-
-  /* ----------------------------------------------------------
-     Scrollspy
-     ---------------------------------------------------------- */
-  const navLinks = $$(".primary-nav > a");
-  const spySections = navLinks
-    .map((link) => {
-      const href = link.getAttribute("href");
-      const section = href && href.startsWith("#") ? document.querySelector(href) : null;
-      return section ? { link, section } : null;
-    })
-    .filter(Boolean);
-
-  if (spySections.length) {
-    let spyFrame = 0;
-
-    const updateSpy = () => {
-      spyFrame = 0;
-      const marker = window.scrollY + (header ? header.offsetHeight : 72) + 24;
-      let current = null;
-      let currentTop = -Infinity;
-
-      spySections.forEach(({ link, section }) => {
-        const top = section.getBoundingClientRect().top + window.scrollY;
-        if (top <= marker && top > currentTop) {
-          current = link;
-          currentTop = top;
-        }
-      });
-
-      const atBottom =
-        window.innerHeight + window.scrollY >=
-        document.documentElement.scrollHeight - 4;
-      if (atBottom) current = spySections[spySections.length - 1].link;
-
-      spySections.forEach(({ link }) => {
-        if (link === current) {
-          link.setAttribute("aria-current", "true");
-        } else {
-          link.removeAttribute("aria-current");
-        }
-      });
-    };
-
-    const queueSpy = () => {
-      if (!spyFrame) spyFrame = window.requestAnimationFrame(updateSpy);
-    };
-
-    window.addEventListener("scroll", queueSpy, { passive: true });
-    window.addEventListener("resize", queueSpy);
-    updateSpy();
   }
 
   /* ----------------------------------------------------------
@@ -252,9 +177,6 @@
       });
     });
   });
-
-  // Expose the tiny toast helper to the chat preview below.
-  window.caduxToast = showToast;
 
   /* ----------------------------------------------------------
      Interactive chat preview

@@ -80,6 +80,21 @@ try {
     });
   }
 
+  await db.doc(`notes/${uid}`).set({
+    id: uid,
+    userId: uid,
+    text: "Temporary deletion test note",
+    color: "terracotta",
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await db.doc(`notes/${uid}/connections/${peerUid}`).set({
+    authorId: uid,
+    viewerId: peerUid,
+    conversationId: "deletion-test-group",
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
   await db.doc(`profiles/${uid}`).update({ accountStatus: "pendingDeletion" });
   await db.doc(`account_deletion_jobs/${uid}`).set({
     uid,
@@ -109,12 +124,14 @@ try {
   assert.equal(body.result?.deleted, true, `Deletion was not confirmed: ${JSON.stringify(body)}`);
 
   await assert.rejects(() => auth.getUser(uid), (error) => error.code === "auth/user-not-found");
-  const [profile, privateData, settings, terms, reservation, job] = await Promise.all([
+  const [profile, privateData, settings, terms, reservation, noteDoc, noteConnection, job] = await Promise.all([
     db.doc(`profiles/${uid}`).get(),
     db.doc(`user_private/${uid}`).get(),
     db.doc(`user_settings/${uid}`).get(),
     db.doc(`user_policy_acceptances/${uid}_terms_terms-draft-1`).get(),
     db.doc("usernames/delete_a_2050").get(),
+    db.doc(`notes/${uid}`).get(),
+    db.doc(`notes/${uid}/connections/${peerUid}`).get(),
     db.doc(`account_deletion_jobs/${uid}`).get(),
   ]);
   assert.equal(profile.exists, false);
@@ -122,6 +139,8 @@ try {
   assert.equal(settings.exists, false);
   assert.equal(terms.exists, false);
   assert.equal(reservation.exists, false);
+  assert.equal(noteDoc.exists, false);
+  assert.equal(noteConnection.exists, false);
   assert.equal(job.get("status"), "completed");
 
   for (const conversationId of conversationIds) {

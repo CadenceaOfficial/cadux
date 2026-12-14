@@ -57,17 +57,12 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
   await expect(page.getByText("Your conversations will appear here.")).toBeVisible();
-  const initialTheme = await page.locator("html").getAttribute("data-theme");
-  const alternateTheme = initialTheme === "dark" ? "light" : "dark";
   await expect(page.locator(".app-rail").getByRole("link", { name: "Settings" })).toHaveCount(0);
-  await expect(page.locator(".app-rail").getByRole("button", { name: `Switch to ${alternateTheme} theme` })).toHaveCount(0);
+  await expect(page.locator(".app-rail").getByRole("button", { name: /switch to (?:light|dark) theme/i })).toHaveCount(0);
   await expect(page.locator(".conversation-sidebar-user").getByRole("link", { name: "Settings" })).toHaveCount(0);
-  await expect(page.locator(".conversation-sidebar-user").getByRole("button", { name: `Switch to ${alternateTheme} theme` })).toHaveCount(0);
+  await expect(page.locator(".conversation-sidebar-user").getByRole("button", { name: /switch to (?:light|dark) theme/i })).toHaveCount(0);
   await page.getByRole("button", { name: "Open account menu" }).click();
-  await page.getByRole("button", { name: `Switch to ${alternateTheme} theme` }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", alternateTheme);
-  await page.getByRole("button", { name: `Switch to ${initialTheme} theme` }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", initialTheme!);
+  await expect(page.locator(".account-menu-popover").getByRole("button", { name: /switch to (?:light|dark) theme/i })).toHaveCount(0);
 
   // Second independent account starts a chat with the first by username.
   await page.getByRole("menuitem", { name: "Sign out" }).click();
@@ -320,6 +315,53 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     await peer.getByRole("button", { name: "Send message" }).click();
     await expect(page.locator(".message-bubble").filter({ hasText: "Incoming while reading history" })).toBeVisible();
     await expect.poll(() => liveMessageList.evaluate((list) => list.scrollTop)).toBe(0);
+
+    // Cadux Notes: create with custom color, receive live update on connected peer, edit, view, and delete.
+    await page.getByRole("button", { name: "Add your Cadux note" }).click();
+    const noteDialog = page.getByRole("dialog", { name: "Share a note" });
+    await expect(noteDialog).toBeVisible();
+    await noteDialog.getByLabel("Message").fill("Good morning from Cadux!");
+    await noteDialog.getByRole("radio", { name: "Terracotta" }).click();
+    await expect(noteDialog.getByLabel("Note preview")).toContainText("Good morning from Cadux!");
+    await noteDialog.getByRole("button", { name: "Share note" }).click();
+    await expect(noteDialog).toBeHidden();
+    await expect(page.locator(".cadux-notes-strip")).toContainText("Good morning from Cadux!");
+
+    const peerNotesStrip = peer.locator(".cadux-notes-strip");
+    await expect(peerNotesStrip).toContainText("Good morning from Cadux!");
+    expect(
+      await peerNotesStrip.locator(".note-cloud", { hasText: "Good morning from Cadux!" }).evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe("rgb(138, 60, 41)");
+
+    await peer.getByRole("button", { name: /Good morning from Cadux!/ }).click();
+    const noteViewer = peer.getByRole("dialog");
+    await expect(noteViewer).toContainText("Good morning from Cadux!");
+    await noteViewer.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(noteViewer).toBeHidden();
+
+    await page.getByRole("button", { name: /Your note: Good morning from Cadux!/ }).click();
+    const editNoteDialog = page.getByRole("dialog", { name: "Edit your note" });
+    await editNoteDialog.getByLabel("Message").fill("Updated Cadux note!");
+    await editNoteDialog.getByRole("radio", { name: "Sage" }).click();
+    await editNoteDialog.getByRole("button", { name: "Save note" }).click();
+    await expect(editNoteDialog).toBeHidden();
+    await expect(peerNotesStrip).toContainText("Updated Cadux note!");
+    expect(
+      await peerNotesStrip.locator(".note-cloud", { hasText: "Updated Cadux note!" }).evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe("rgb(44, 79, 69)");
+
+    await page.getByRole("button", { name: /Your note: Updated Cadux note!/ }).click();
+    await page.getByRole("dialog", { name: "Edit your note" }).getByRole("button", { name: "Delete note" }).click();
+    await expect(page.locator(".cadux-notes-strip")).not.toContainText("Updated Cadux note!");
+    await expect(peerNotesStrip).not.toContainText("Updated Cadux note!");
+
+    // Keep an active note on the scroll peer to verify an unrelated user cannot read it later.
+    await peer.getByRole("button", { name: "Add your Cadux note" }).click();
+    const peerNoteDialog = peer.getByRole("dialog", { name: "Share a note" });
+    await peerNoteDialog.getByLabel("Message").fill("Peer private note");
+    await peerNoteDialog.getByRole("radio", { name: "Slate Blue" }).click();
+    await peerNoteDialog.getByRole("button", { name: "Share note" }).click();
+    await expect(page.locator(".cadux-notes-strip")).toContainText("Peer private note");
   } finally {
     await peerContext.close();
   }
@@ -464,6 +506,28 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     await page.setViewportSize(size);
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth, `chat page horizontal overflow at ${size.width}x${size.height}`).toBeLessThanOrEqual(size.width);
+    await expect(page.locator("[data-theme-toggle], .theme-button")).toHaveCount(0);
+    const notesLayout = await page.evaluate(() => {
+      const sidebar = document.querySelector(".conversation-sidebar")!.getBoundingClientRect();
+      const search = document.querySelector(".conversation-search")!.getBoundingClientRect();
+      const notes = document.querySelector(".cadux-notes")!.getBoundingClientRect();
+      const strip = document.querySelector(".cadux-notes-strip")!.getBoundingClientRect();
+      const list = document.querySelector(".conversation-list")!.getBoundingClientRect();
+      return {
+        sidebarLeft: sidebar.left,
+        sidebarRight: sidebar.right,
+        searchBottom: search.bottom,
+        notesTop: notes.top,
+        notesBottom: notes.bottom,
+        stripLeft: strip.left,
+        stripRight: strip.right,
+        listTop: list.top,
+      };
+    });
+    expect(notesLayout.notesTop).toBeGreaterThanOrEqual(notesLayout.searchBottom - 1);
+    expect(notesLayout.listTop).toBeGreaterThanOrEqual(notesLayout.notesBottom - 1);
+    expect(notesLayout.stripLeft).toBeGreaterThanOrEqual(notesLayout.sidebarLeft);
+    expect(notesLayout.stripRight).toBeLessThanOrEqual(notesLayout.sidebarRight + 0.5);
     const layout = await page.evaluate(() => {
       const app = document.querySelector(".cadux-app")!.getBoundingClientRect();
       const rail = document.querySelector(".app-rail")!.getBoundingClientRect();
@@ -531,6 +595,59 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.reload();
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
+
+  // Verify mobile emoji containment in Profile Selection and Settings-only theme persistence.
+  await page.goto("/app/profile");
+  await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page.locator(".emoji-choice").first()).toBeVisible();
+  for (const mobile of [
+    { width: 320, height: 568 },
+    { width: 360, height: 800 },
+    { width: 375, height: 812 },
+    { width: 430, height: 932 },
+  ]) {
+    await page.setViewportSize(mobile);
+    const profileOverflow = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(profileOverflow, `profile page horizontal overflow at ${mobile.width}px`).toBeLessThanOrEqual(mobile.width);
+    const emojiBounds = await page.evaluate(() => {
+      const selector = document.querySelector(".emoji-selector")!.getBoundingClientRect();
+      const items = Array.from(document.querySelectorAll(".emoji-choice")).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right };
+      });
+      return { selectorLeft: selector.left, selectorRight: selector.right, items };
+    });
+    expect(emojiBounds.selectorLeft).toBeGreaterThanOrEqual(0);
+    expect(emojiBounds.selectorRight).toBeLessThanOrEqual(mobile.width + 0.5);
+    for (const item of emojiBounds.items) {
+      expect(item.left, `emoji overflows selector left at ${mobile.width}px`).toBeGreaterThanOrEqual(emojiBounds.selectorLeft - 0.5);
+      expect(item.right, `emoji overflows selector right at ${mobile.width}px`).toBeLessThanOrEqual(emojiBounds.selectorRight + 0.5);
+      expect(item.left, `emoji crosses left viewport at ${mobile.width}px`).toBeGreaterThanOrEqual(0);
+      expect(item.right, `emoji crosses right viewport at ${mobile.width}px`).toBeLessThanOrEqual(mobile.width + 0.5);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Choose 🦊" }).click();
+  await page.getByRole("button", { name: "Save profile picture" }).click();
+  await expect(page.getByText("Profile picture saved.")).toBeVisible();
+
+  await page.goto("/app/settings");
+  await expect(page).toHaveURL(/\/app\/settings$/);
+  await expect(page.locator(".theme-button")).toHaveCount(0);
+  await page.getByRole("button", { name: "Dark" }).click();
+  await expect(page.getByText("Theme saved.")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.goto("/app/chat");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("[data-theme-toggle], .theme-button")).toHaveCount(0);
+  await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.goto("/app/chat");
+  await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
+
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.getByRole("button", { name: "Open account menu" }).click();
   await expect(page.getByRole("menuitem", { name: "Profile" })).toBeVisible();
@@ -550,6 +667,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(page.getByText("Switching accounts")).toHaveCount(0, { timeout: 30_000 });
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.locator(".conversation-item")).toHaveCount(1);
+  await expect(page.locator(".cadux-notes-strip")).not.toContainText("Peer private note");
   await page.getByRole("button", { name: "Open account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/app\/login$/);

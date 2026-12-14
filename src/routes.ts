@@ -14,11 +14,6 @@ export const ROUTES = {
   profile: "/app/profile",
 } as const;
 
-export function routeHref(path: string): string {
-  const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-  return path === "/" ? base : `${base}${path.replace(/^\/+/, "")}`;
-}
-
 export function routerBasename(): string {
   return import.meta.env.BASE_URL === "/" ? "/" : import.meta.env.BASE_URL.replace(/\/$/, "");
 }

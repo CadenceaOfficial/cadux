@@ -113,6 +113,20 @@ async function deleteUserPolicyRecords(uid: string): Promise<void> {
   }
 }
 
+async function deleteUserNoteRecords(uid: string): Promise<void> {
+  const db = getFirestore();
+  const noteRef = db.collection("notes").doc(uid);
+  const connections = noteRef.collection("connections");
+  while (true) {
+    const page = await connections.limit(450).get();
+    if (page.empty) break;
+    const batch = db.batch();
+    page.docs.forEach((record) => batch.delete(record.ref));
+    await batch.commit();
+  }
+  await noteRef.delete();
+}
+
 async function anonymizeProfileAndRemovePrivateData(uid: string): Promise<void> {
   const db = getFirestore();
   const profileRef = db.collection("profiles").doc(uid);
@@ -135,7 +149,7 @@ async function anonymizeProfileAndRemovePrivateData(uid: string): Promise<void> 
 
   if (profileSnapshot.exists) batch.delete(profileRef);
   await batch.commit();
-  await deleteUserPolicyRecords(uid);
+  await Promise.all([deleteUserPolicyRecords(uid), deleteUserNoteRecords(uid)]);
 }
 
 async function finalizeDeletion(uid: string, jobRef: DocumentReference): Promise<void> {

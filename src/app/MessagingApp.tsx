@@ -6,7 +6,7 @@ import { getUserSettings } from "../firebase/firestore";
 import { ROUTES } from "../routes";
 import { ChatPage, LoginPage, OnboardingPage, ProfilePage, SettingsPage } from "./pages";
 import { AppFrame } from "./AppFrame";
-import { Spinner } from "../components/Spinner";
+import { CaduxLoader } from "../components/CaduxLoader";
 import { reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
 
@@ -78,7 +78,7 @@ function AccountDeletionRecovery() {
 function AuthenticatedRoute({ children }: { children: ReactNode }) {
   const { user, accountStatus, firebaseAvailable } = useAuth();
   const location = useLocation();
-  if (accountStatus === "loading") return <Spinner label="Checking your Cadux account" />;
+  if (accountStatus === "loading") return <CaduxLoader label="Checking your Cadux account" fullScreen />;
   if (!firebaseAvailable || !user || accountStatus === "signed-out") {
     return <Navigate to={ROUTES.login} replace state={{ from: location.pathname }} />;
   }
@@ -90,7 +90,7 @@ function AuthenticatedRoute({ children }: { children: ReactNode }) {
 
 function OnboardingRoute() {
   const { user, accountStatus, firebaseAvailable, accountError, refreshAccount, signOut } = useAuth();
-  if (accountStatus === "loading") return <Spinner label="Checking your Cadux account" />;
+  if (accountStatus === "loading") return <CaduxLoader label="Checking your Cadux account" fullScreen />;
   if (!firebaseAvailable || !user || accountStatus === "signed-out") return <Navigate to={ROUTES.login} replace />;
   if (accountStatus === "deletion-pending") return <Navigate to={ROUTES.chat} replace />;
   if (accountStatus === "active") return <Navigate to={ROUTES.chat} replace />;
@@ -100,7 +100,7 @@ function OnboardingRoute() {
 
 function RootRedirect() {
   const { user, accountStatus, firebaseAvailable } = useAuth();
-  if (accountStatus === "loading") return <Spinner label="Checking your Cadux account" />;
+  if (accountStatus === "loading") return <CaduxLoader label="Checking your Cadux account" fullScreen />;
   if (!firebaseAvailable || !user || accountStatus === "signed-out") return <Navigate to={ROUTES.login} replace />;
   if (accountStatus === "error") return <AccountCheckError />;
   return <Navigate to={accountStatus === "active" || accountStatus === "deletion-pending" ? ROUTES.chat : ROUTES.onboarding} replace />;

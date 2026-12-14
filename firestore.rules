@@ -199,6 +199,41 @@ service cloud.firestore {
           && getAfter(conversationPath).data.lastMessageAt == request.time);
     }
 
+    function isValidNoteConversationId(conversationId) {
+      return conversationId is string
+        && conversationId.size() >= 1
+        && conversationId.size() <= 128
+        && conversationId.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function directConversationIdFor(a, b) {
+      let pair = a < b ? a + ':' + b : b + ':' + a;
+      return 'dm_' + hashing.sha256(pair).toHexString().lower();
+    }
+
+    function isConversationMemberPair(conversationId, userA, userB) {
+      let conversation = isValidNoteConversationId(conversationId)
+        ? get(/databases/$(database)/documents/conversations/$(conversationId))
+        : null;
+      return conversation != null
+        && conversation.data.memberIds.hasAll([userA, userB]);
+    }
+
+    function sharesDirectConversationForNote(viewerUid, authorUid) {
+      return viewerUid != authorUid
+        && isConversationMemberPair(directConversationIdFor(viewerUid, authorUid), viewerUid, authorUid);
+    }
+
+    function sharesGroupNoteConnection(authorUid, viewerUid) {
+      let connection = viewerUid != authorUid
+        ? get(/databases/$(database)/documents/notes/$(authorUid)/connections/$(viewerUid))
+        : null;
+      return connection != null
+        && connection.data.authorId == authorUid
+        && connection.data.viewerId == viewerUid
+        && isConversationMemberPair(connection.data.conversationId, authorUid, viewerUid);
+    }
+
     match /user_private/{userId} {
       allow get: if signedIn() && request.auth.uid == userId && accountMayUseCadux(userId);
       allow list: if false;
@@ -529,6 +564,123 @@ service cloud.firestore {
           ]);
         allow delete: if false;
       }
+    }
+
+    // Cadux Notes: short status notes shared strictly with active conversation
+    // peers (via deterministic DM membership or verified group-connection docs).
+    // Assumed Data Model (notes/{userId}):
+    //   - id: string (required, immutable, == userId)
+    //   - userId: string (required, immutable, == userId)
+    //   - text: string (required, trimmed non-empty, <= 120 chars)
+    //   - color: string (required, enum of supported note themes)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time)
+    match /notes/{userId} {
+      function isValidNoteColor(color) {
+        return color is string
+          && color in ['obsidian', 'terracotta', 'cream', 'sage', 'cobalt', 'plum', 'amber'];
+      }
+
+      function isValidNote(data) {
+        return data.keys().hasAll([
+            'id', 'userId', 'text', 'color', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'userId', 'text', 'color', 'createdAt', 'updatedAt'
+          ])
+          && data.id is string
+          && data.id == userId
+          && data.userId is string
+          && data.userId == userId
+          && data.text is string
+          && data.text.trim().size() > 0
+          && data.text.size() <= 120
+          && isValidNoteColor(data.color)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if signedIn()
+        && isEligible(request.auth.uid)
+        && (request.auth.uid == userId
+          || sharesDirectConversationForNote(request.auth.uid, userId)
+          || sharesGroupNoteConnection(userId, request.auth.uid));
+      allow list: if false;
+      allow create: if isEligible(userId)
+        && isValidNote(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isEligible(userId)
+        && isValidNote(request.resource.data)
+        && resource.data.id == userId
+        && resource.data.userId == userId
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'text', 'color', 'updatedAt'
+        ]);
+      allow delete: if signedIn() && request.auth.uid == userId;
+
+      // Per-peer group note access records maintained by the note author so
+      // group-only peers can discover shared-group note authors via collectionGroup.
+      // Assumed Data Model (notes/{userId}/connections/{viewerId}):
+      //   - authorId: string (required, immutable, == userId)
+      //   - viewerId: string (required, immutable, == viewerId, != userId)
+      //   - conversationId: string (required, 1..128 chars, [A-Za-z0-9_-], active shared conversation)
+      //   - updatedAt: timestamp (required, == request.time)
+      match /connections/{viewerId} {
+        function isValidNoteConnection(data) {
+          return data.keys().hasAll([
+              'authorId', 'viewerId', 'conversationId', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'authorId', 'viewerId', 'conversationId', 'updatedAt'
+            ])
+            && data.authorId is string
+            && data.authorId == userId
+            && data.viewerId is string
+            && data.viewerId == viewerId
+            && viewerId != userId
+            && isValidNoteConversationId(data.conversationId)
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
+        allow get: if signedIn()
+          && isEligible(request.auth.uid)
+          && (request.auth.uid == userId
+            || (request.auth.uid == viewerId
+              && resource != null
+              && resource.data.authorId == userId
+              && resource.data.viewerId == viewerId
+              && isConversationMemberPair(resource.data.conversationId, userId, viewerId)));
+        allow list: if isEligible(userId);
+        allow create: if isEligible(userId)
+          && isValidNoteConnection(request.resource.data)
+          && isConversationMemberPair(request.resource.data.conversationId, userId, viewerId);
+        allow update: if isEligible(userId)
+          && isValidNoteConnection(request.resource.data)
+          && resource.data.authorId == userId
+          && resource.data.viewerId == viewerId
+          && request.resource.data.authorId == resource.data.authorId
+          && request.resource.data.viewerId == resource.data.viewerId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'conversationId', 'updatedAt'
+          ])
+          && isConversationMemberPair(request.resource.data.conversationId, userId, viewerId);
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+    }
+
+    // Collection-group read for a viewer discovering group note authors where
+    // they are listed as viewerId. Writes remain restricted to /notes/{userId}/connections/{viewerId}.
+    match /{path=**}/connections/{connectionId} {
+      allow get: if false;
+      allow list: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.viewerId == request.auth.uid;
+      allow write: if false;
     }
 
     // Storage uploads and account-deletion requests require services that have

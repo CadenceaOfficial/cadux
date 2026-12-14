@@ -1,4 +1,5 @@
 import type { Timestamp } from "firebase/firestore";
+import type { NoteColorId } from "./notes";
 
 export type ThemeName = "light" | "dark";
 export type ConversationKind = "direct" | "group";
@@ -72,6 +73,15 @@ export interface ChatMessage {
   createdAt: Timestamp;
   neverExpires: boolean;
   expiresAt: Timestamp | null;
+}
+
+export interface UserNote {
+  id: string;
+  userId: string;
+  text: string;
+  color: NoteColorId;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 export interface PolicyAcceptance {

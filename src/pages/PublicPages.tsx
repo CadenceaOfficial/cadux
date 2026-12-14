@@ -3,7 +3,6 @@ import { Link, useLocation } from "react-router-dom";
 import { LEGAL_DOCUMENTS, SUPPORT_PAGES, type PolicySlug } from "../domain/policies";
 import { ROUTES } from "../routes";
 import { Icon } from "../components/Icon";
-import { ThemeButton } from "../components/ThemeButton";
 import { isAndroidNative } from "../native/android";
 import caduxLogo from "../../assets/cadux-logo.png";
 
@@ -31,6 +30,19 @@ function PublicHeader() {
   const location = useLocation();
   const androidApp = isAndroidNative();
   useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    document.body.classList.toggle("nav-open", open);
+    if (!open) return () => { document.body.classList.remove("nav-open"); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onResize = () => { if (window.innerWidth > 900) setOpen(false); };
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.body.classList.remove("nav-open");
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open]);
 
   if (androidApp) {
     return (
@@ -38,7 +50,6 @@ function PublicHeader() {
         <div className="container header-inner">
           <Brand />
           <div className="public-header-actions" style={{ marginLeft: "auto" }}>
-            <ThemeButton compact />
             <Link className="btn btn--primary btn--sm" to={ROUTES.app}>Back to Cadux</Link>
           </div>
         </div>
@@ -64,7 +75,6 @@ function PublicHeader() {
           <a className="icon-btn header-github" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener" aria-label="Cadux on GitHub" title="Cadux on GitHub">
             <Icon name="github" className="icon--fill" />
           </a>
-          <ThemeButton compact />
           <Link className="btn btn--ghost btn--sm public-sign-in" to={ROUTES.login}>Sign In</Link>
           <Link className="btn btn--primary btn--sm public-open-app" to={ROUTES.app}>Open Web App</Link>
           <button
@@ -166,11 +176,11 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
       {page === "faq" && <>
         <PageIntro eyebrow="Questions" title={<>Good <em>questions.</em></>}>The web app is available today. These answers describe the services that are ready and the capabilities still awaiting setup.</PageIntro>
         <div className="faq-list public-faq-list">
-          <details open><summary>Can I use the messaging app now?</summary><div className="faq-answer"><p>Yes. Open the web app, sign in with Google, and complete the required adult onboarding and Terms acceptance. Local development still needs the Firebase web configuration in `.env.local`.</p></div></details>
-          <details><summary>Does Cadux use end-to-end encryption?</summary><div className="faq-answer"><p>No. Cadux is designed for server-side message access. Application-level AES-256-GCM and Cloud KMS are not yet configured.</p></div></details>
-          <details><summary>Who can use Cadux?</summary><div className="faq-answer"><p>The app requires an adult age self-declaration and Terms acceptance. The date of birth is checked against the 18+ threshold, but Cadux does not independently verify identity or age.</p></div></details>
-          <details><summary>Can I share files?</summary><div className="faq-answer"><p>Not yet. Cloud Storage is disabled, so the attachment control is unavailable.</p></div></details>
-          <details><summary>Is there a mobile app?</summary><div className="faq-answer"><p>Mobile application coming soon. There are no store links yet.</p></div></details>
+          <details open><summary><span>Can I use the messaging app now?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Yes. Open the web app, sign in with Google, and complete the required adult onboarding and Terms acceptance. Local development still needs the Firebase web configuration in `.env.local`.</p></div></details>
+          <details><summary><span>Does Cadux use end-to-end encryption?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>No. Cadux is designed for server-side message access. Application-level AES-256-GCM and Cloud KMS are not yet configured.</p></div></details>
+          <details><summary><span>Who can use Cadux?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>The app requires an adult age self-declaration and Terms acceptance. The date of birth is checked against the 18+ threshold, but Cadux does not independently verify identity or age.</p></div></details>
+          <details><summary><span>Can I share files?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Not yet. Cloud Storage is disabled, so the attachment control is unavailable.</p></div></details>
+          <details><summary><span>Is there a mobile app?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Mobile application coming soon. There are no store links yet.</p></div></details>
         </div>
       </>}
       {page === "contact" && <>
@@ -221,9 +231,4 @@ export function NotFoundPage() {
       <Link className="btn btn--primary" to={ROUTES.home}>Back to Cadux</Link>
     </PublicLayout>
   );
-}
-
-export function PageMeta({ title }: { title: string }) {
-  useEffect(() => { document.title = `${title} — Cadux`; }, [title]);
-  return null;
 }

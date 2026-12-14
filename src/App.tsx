@@ -1,30 +1,14 @@
-import { lazy, Suspense, useEffect } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { ROUTES } from "./routes";
 import { LegalPage, NotFoundPage, PublicPage, SupportPage } from "./pages/PublicPages";
-import { Spinner } from "./components/Spinner";
+import { CaduxLoader } from "./components/CaduxLoader";
 import { AndroidUpdateBanner } from "./components/AndroidUpdateBanner";
 import { isAndroidNative } from "./native/android";
 
 const MessagingApp = lazy(() => import("./app/MessagingApp"));
 
 function AppRouter() {
-  const location = useLocation();
-
-  useEffect(() => {
-    if (location.pathname.startsWith("/app")) return;
-    const pageTitles: Record<string, string> = {
-      "/about": "About Cadux",
-      "/features": "Features",
-      "/security": "Security",
-      "/faq": "Frequently asked questions",
-      "/contact": "Contact",
-      "/download": "Download Cadux",
-    };
-    const title = pageTitles[location.pathname];
-    if (title) document.title = `${title} — Cadux`;
-  }, [location.pathname]);
-
   return (
     <Routes>
       {isAndroidNative() ? (
@@ -55,7 +39,7 @@ function AppRouter() {
       <Route path="/support/report-a-problem" element={<SupportPage />} />
       <Route path="/support/safety" element={<SupportPage />} />
 
-      <Route path="/app/*" element={<Suspense fallback={<Spinner label="Opening Cadux messaging" />}><MessagingApp /></Suspense>} />
+      <Route path="/app/*" element={<Suspense fallback={<CaduxLoader label="Opening Cadux messaging" fullScreen />}><MessagingApp /></Suspense>} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );

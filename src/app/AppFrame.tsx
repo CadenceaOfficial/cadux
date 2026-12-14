@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { AppThemeButton } from "../components/AppThemeButton";
 import { Icon } from "../components/Icon";
-import { Spinner } from "../components/Spinner";
+import { CaduxLoader } from "../components/CaduxLoader";
+import { useMediaMatches } from "../hooks/useMediaMatches";
 import { getUserProfile, subscribeConversations } from "../firebase/firestore";
 import { firebaseWebConfig } from "../firebase/client";
 import type { UserProfile } from "../domain/models";
@@ -43,24 +43,6 @@ const AccountMenuTriggerContext = createContext<(() => ReactNode) | null>(null);
 export function AccountMenuSlot() {
   const renderTrigger = useContext(AccountMenuTriggerContext);
   return renderTrigger ? <>{renderTrigger()}</> : null;
-}
-
-function useMediaMatches(query: string): boolean {
-  const [matches, setMatches] = useState(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-    return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const list = window.matchMedia(query);
-    const update = () => setMatches(list.matches);
-    update();
-    list.addEventListener("change", update);
-    return () => list.removeEventListener("change", update);
-  }, [query]);
-
-  return matches;
 }
 
 export function AppFrame({ children }: { children: ReactNode }) {
@@ -339,7 +321,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
             <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
             <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
           </div>
-          <AppThemeButton />
           <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
           <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
           <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
@@ -424,7 +405,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
           </aside>
           <div className="app-workspace">
             <main className={`app-main${isChatRoute ? " app-main--chat" : ""}`} id="main">
-              {switching ? <Spinner label="Switching accounts" /> : children}
+              {switching ? <CaduxLoader label="Switching accounts" /> : children}
             </main>
           </div>
         </div>

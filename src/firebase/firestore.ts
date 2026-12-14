@@ -1,9 +1,11 @@
 import {
   Timestamp,
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -13,12 +15,14 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentReference,
   type Unsubscribe,
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
-import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, UserProfile, UserSettings } from "../domain/models";
+import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, UserNote, UserProfile, UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
+import { DEFAULT_NOTE_COLOR, isNoteColorId, normalizeNoteText, noteValidationError, type NoteColorId } from "../domain/notes";
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
 
@@ -395,12 +399,11 @@ export function subscribeMessages(
   const db = requireFirestore();
   const messages = new Map<string, ChatMessage>();
   let neverReady = false;
-  const expiringReady = true;
   let neverError: Error | null = null;
 
   const publish = () => {
     if (neverError) return onError(neverError);
-    if (!neverReady || !expiringReady) return;
+    if (!neverReady) return;
     onValue(Array.from(messages.values()).sort((left, right) =>
       (left.createdAt?.toMillis?.() ?? 0) - (right.createdAt?.toMillis?.() ?? 0)));
   };
@@ -631,4 +634,250 @@ export async function updateDisappearingDuration(conversationId: string, seconds
     disappearingAfterSeconds: seconds,
     updatedAt: serverTimestamp(),
   });
+}
+
+export interface NoteConnectionInput {
+  peerId: string;
+  conversationId: string;
+}
+
+export function collectGroupNoteConnections(
+  userId: string,
+  conversations: Array<Conversation & { id: string }>,
+): NoteConnectionInput[] {
+  const byPeer = new Map<string, NoteConnectionInput>();
+  for (const conversation of conversations) {
+    if (conversation.kind !== "group" || !conversation.id) continue;
+    for (const memberId of conversation.memberIds) {
+      if (!memberId || memberId === userId || memberId.includes("/") || byPeer.has(memberId)) continue;
+      byPeer.set(memberId, { peerId: memberId, conversationId: conversation.id });
+    }
+  }
+  return Array.from(byPeer.values());
+}
+
+async function commitBatchOperations(
+  operations: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+): Promise<void> {
+  if (operations.length === 0) return;
+  const db = requireFirestore();
+  const chunkSize = 450;
+  for (let index = 0; index < operations.length; index += chunkSize) {
+    const batch = writeBatch(db);
+    for (const apply of operations.slice(index, index + chunkSize)) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function syncNoteConnections(
+  userId: string,
+  connections: NoteConnectionInput[],
+): Promise<void> {
+  if (!userId || userId.includes("/")) throw new Error("Invalid user id.");
+  const db = requireFirestore();
+  const desired = new Map<string, string>();
+  for (const item of connections) {
+    if (!item.peerId || item.peerId === userId || item.peerId.includes("/")) continue;
+    if (!item.conversationId || item.conversationId.includes("/")) continue;
+    if (!desired.has(item.peerId)) desired.set(item.peerId, item.conversationId);
+  }
+
+  const connectionsCol = collection(db, "notes", userId, "connections");
+  const existingSnapshot = await getDocs(connectionsCol);
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const existingMap = new Map<string, string>();
+
+  existingSnapshot.forEach((docSnap) => {
+    const convId = typeof docSnap.data().conversationId === "string" ? docSnap.data().conversationId : "";
+    existingMap.set(docSnap.id, convId);
+    if (!desired.has(docSnap.id)) {
+      ops.push((batch) => batch.delete(docSnap.ref));
+    }
+  });
+
+  desired.forEach((conversationId, peerId) => {
+    if (existingMap.get(peerId) !== conversationId) {
+      const ref = doc(db, "notes", userId, "connections", peerId);
+      ops.push((batch) => batch.set(ref, {
+        authorId: userId,
+        viewerId: peerId,
+        conversationId,
+        updatedAt: serverTimestamp(),
+      }));
+    }
+  });
+
+  await commitBatchOperations(ops);
+}
+
+export async function publishNote(
+  userId: string,
+  text: string,
+  color: NoteColorId,
+  groupConnections: NoteConnectionInput[] = [],
+): Promise<void> {
+  if (!userId || userId.includes("/")) throw new Error("Invalid user id.");
+  if (!isNoteColorId(color)) throw new Error("Choose a valid note color.");
+  const validationError = noteValidationError(text);
+  if (validationError) throw new Error(validationError);
+
+  const db = requireFirestore();
+  const content = normalizeNoteText(text);
+  const noteRef = doc(db, "notes", userId);
+
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(noteRef);
+    if (!existing.exists()) {
+      transaction.set(noteRef, {
+        id: userId,
+        userId,
+        text: content,
+        color,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      transaction.update(noteRef, {
+        text: content,
+        color,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+
+  await syncNoteConnections(userId, groupConnections);
+}
+
+export async function deleteNote(userId: string): Promise<void> {
+  if (!userId || userId.includes("/")) throw new Error("Invalid user id.");
+  const db = requireFirestore();
+  const connectionsSnap = await getDocs(collection(db, "notes", userId, "connections"));
+  const refsToDelete: DocumentReference[] = connectionsSnap.docs.map((item) => item.ref);
+  refsToDelete.push(doc(db, "notes", userId));
+  await commitBatchOperations(
+    refsToDelete.map((ref) => (batch) => batch.delete(ref)),
+  );
+}
+
+function parseUserNote(id: string, raw: Record<string, unknown> | undefined): UserNote | null {
+  if (!raw || typeof raw.text !== "string" || !raw.text.trim()) return null;
+  const userId = typeof raw.userId === "string" && raw.userId ? raw.userId : id;
+  return {
+    id,
+    userId,
+    text: raw.text,
+    color: isNoteColorId(raw.color) ? raw.color : DEFAULT_NOTE_COLOR,
+    createdAt: raw.createdAt as UserNote["createdAt"],
+    updatedAt: raw.updatedAt as UserNote["updatedAt"],
+  };
+}
+
+export function subscribeConnectedNotes(
+  currentUserId: string,
+  conversations: Array<Conversation & { id: string }>,
+  onValue: (notes: Record<string, UserNote>) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  if (!currentUserId || currentUserId.includes("/")) {
+    onValue({});
+    return () => undefined;
+  }
+
+  const db = requireFirestore();
+  const dmPeerIds = new Set<string>();
+  const allPeerIds = new Set<string>();
+  for (const conversation of conversations) {
+    for (const memberId of conversation.memberIds) {
+      if (!memberId || memberId === currentUserId || memberId.includes("/")) continue;
+      allPeerIds.add(memberId);
+      if (conversation.kind === "direct") dmPeerIds.add(memberId);
+    }
+  }
+  const groupOnlyPeerIds = new Set(Array.from(allPeerIds).filter((id) => !dmPeerIds.has(id)));
+
+  const notes: Record<string, UserNote> = {};
+  const peerUnsubs = new Map<string, Unsubscribe>();
+  let cancelled = false;
+
+  const emit = () => {
+    if (!cancelled) onValue({ ...notes });
+  };
+
+  const watchNoteDoc = (targetUid: string) => {
+    if (peerUnsubs.has(targetUid)) return;
+    const unsub = onSnapshot(
+      doc(db, "notes", targetUid),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const parsed = parseUserNote(snapshot.id, snapshot.data() as Record<string, unknown>);
+          if (parsed) notes[targetUid] = parsed;
+          else delete notes[targetUid];
+        } else {
+          delete notes[targetUid];
+        }
+        emit();
+      },
+      (error) => {
+        // Ignore transient permission errors for peers whose connection ended or was deleted.
+        if (isPermissionDenied(error)) {
+          delete notes[targetUid];
+          emit();
+          return;
+        }
+        onError(error);
+      },
+    );
+    peerUnsubs.set(targetUid, unsub);
+  };
+
+  const unwatchNoteDoc = (targetUid: string) => {
+    const unsub = peerUnsubs.get(targetUid);
+    if (unsub) {
+      unsub();
+      peerUnsubs.delete(targetUid);
+    }
+    if (targetUid in notes) {
+      delete notes[targetUid];
+      emit();
+    }
+  };
+
+  watchNoteDoc(currentUserId);
+  for (const dmUid of Array.from(dmPeerIds).sort()) {
+    watchNoteDoc(dmUid);
+  }
+
+  let groupConnectionsUnsub: Unsubscribe | null = null;
+  if (groupOnlyPeerIds.size > 0) {
+    groupConnectionsUnsub = onSnapshot(
+      query(collectionGroup(db, "connections"), where("viewerId", "==", currentUserId)),
+      (snapshot) => {
+        const activeGroupAuthors = new Set<string>();
+        snapshot.forEach((docSnap) => {
+          const authorId = typeof docSnap.data().authorId === "string" ? docSnap.data().authorId : "";
+          if (authorId && groupOnlyPeerIds.has(authorId)) {
+            activeGroupAuthors.add(authorId);
+          }
+        });
+        for (const groupUid of groupOnlyPeerIds) {
+          if (activeGroupAuthors.has(groupUid)) watchNoteDoc(groupUid);
+          else unwatchNoteDoc(groupUid);
+        }
+      },
+      (error) => {
+        const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+        if (code.includes("failed-precondition") || isPermissionDenied(error)) return;
+        onError(error);
+      },
+    );
+  }
+
+  return () => {
+    cancelled = true;
+    groupConnectionsUnsub?.();
+    for (const unsub of peerUnsubs.values()) unsub();
+    peerUnsubs.clear();
+  };
 }

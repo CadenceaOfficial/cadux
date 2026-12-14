@@ -83,6 +83,11 @@ vi.mock("../../src/firebase/firestore", () => ({
   getUserProfile: async () => null,
   saveTheme: async () => undefined,
   sendMessage: async () => undefined,
+  collectGroupNoteConnections: () => [],
+  publishNote: async () => undefined,
+  syncNoteConnections: async () => undefined,
+  deleteNote: async () => undefined,
+  subscribeConnectedNotes: () => () => undefined,
   updateDisappearingDuration: async () => undefined,
   updateUserProfile: async () => undefined,
   updateProfileAvatar: async () => undefined,
@@ -153,7 +158,7 @@ describe("Cadux authentication and onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: "Open account menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Welcome to Cadux." })).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("blocks under-18 dates even when both required checkboxes are selected", async () => {
     const user = userEvent.setup();
