@@ -18,6 +18,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -30,6 +31,7 @@ import org.json.JSONObject;
 public class CaduxUpdaterPlugin extends Plugin {
 
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/CadenceaOfficial/cadux/releases/latest";
+    private static final String LATEST_RELEASE_WEB = "https://github.com/CadenceaOfficial/cadux/releases/latest";
     private static final int MAX_REDIRECTS = 5;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -49,53 +51,102 @@ public class CaduxUpdaterPlugin extends Plugin {
     public void checkForUpdate(PluginCall call) {
         executor.execute(() -> {
             try {
-                String jsonText = fetchText(LATEST_RELEASE_API);
-                JSONObject release = new JSONObject(jsonText);
-                String tagName = release.optString("tag_name", "").trim();
-                String releaseName = release.optString("name", tagName).trim();
-                String notes = release.optString("body", "").trim();
-                String htmlUrl = release.optString("html_url", "").trim();
-
-                String downloadUrl = "";
-                String assetName = "";
-                long assetSize = 0;
-
-                JSONArray assets = release.optJSONArray("assets");
-                if (assets != null) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject asset = assets.optJSONObject(i);
-                        if (asset == null) continue;
-                        String name = asset.optString("name", "");
-                        String browserUrl = asset.optString("browser_download_url", "");
-                        if (name.toLowerCase(Locale.US).endsWith(".apk") && isAllowedDownloadUrl(browserUrl)) {
-                            assetName = name;
-                            downloadUrl = browserUrl;
-                            assetSize = asset.optLong("size", 0);
-                            break;
-                        }
-                    }
-                }
-
-                String currentVersion = currentVersionName();
-                boolean updateAvailable = !tagName.isEmpty()
-                    && !downloadUrl.isEmpty()
-                    && compareVersions(tagName, currentVersion) > 0;
-
-                JSObject result = new JSObject();
-                result.put("updateAvailable", updateAvailable);
-                result.put("currentVersion", currentVersion);
-                result.put("latestVersion", tagName);
-                result.put("releaseName", releaseName);
-                result.put("notes", notes);
-                result.put("htmlUrl", htmlUrl);
-                result.put("downloadUrl", downloadUrl);
-                result.put("assetName", assetName);
-                result.put("assetSize", assetSize);
+                JSObject result = fetchLatestReleaseInfo();
                 call.resolve(result);
-            } catch (Exception error) {
-                call.reject("Could not check GitHub Releases for updates.", error);
+            } catch (Exception primaryError) {
+                try {
+                    JSObject fallback = fetchLatestReleaseViaRedirect();
+                    call.resolve(fallback);
+                } catch (Exception fallbackError) {
+                    String detail = primaryError.getMessage() != null ? primaryError.getMessage() : "Unknown network error";
+                    call.reject("Could not check GitHub Releases for updates (" + detail + ").", primaryError);
+                }
             }
         });
+    }
+
+    private JSObject fetchLatestReleaseInfo() throws Exception {
+        String jsonText = fetchText(LATEST_RELEASE_API);
+        JSONObject release = new JSONObject(jsonText);
+        String tagName = release.optString("tag_name", "").trim();
+        String releaseName = release.optString("name", tagName).trim();
+        String notes = release.optString("body", "").trim();
+        String htmlUrl = release.optString("html_url", "").trim();
+
+        String downloadUrl = "";
+        String assetName = "";
+        long assetSize = 0;
+
+        JSONArray assets = release.optJSONArray("assets");
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset == null) continue;
+                String name = asset.optString("name", "");
+                String browserUrl = asset.optString("browser_download_url", "");
+                if (name.toLowerCase(Locale.US).endsWith(".apk") && isAllowedDownloadUrl(browserUrl)) {
+                    assetName = name;
+                    downloadUrl = browserUrl;
+                    assetSize = asset.optLong("size", 0);
+                    break;
+                }
+            }
+        }
+
+        String currentVersion = currentVersionName();
+        boolean updateAvailable = !tagName.isEmpty()
+            && !downloadUrl.isEmpty()
+            && compareVersions(tagName, currentVersion) > 0;
+
+        JSObject result = new JSObject();
+        result.put("updateAvailable", updateAvailable);
+        result.put("currentVersion", currentVersion);
+        result.put("latestVersion", tagName);
+        result.put("releaseName", releaseName);
+        result.put("notes", notes);
+        result.put("htmlUrl", htmlUrl);
+        result.put("downloadUrl", downloadUrl);
+        result.put("assetName", assetName);
+        result.put("assetSize", assetSize);
+        return result;
+    }
+
+    private JSObject fetchLatestReleaseViaRedirect() throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(LATEST_RELEASE_WEB).openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("User-Agent", "Cadux-Android-Updater");
+        try {
+            int status = conn.getResponseCode();
+            String location = conn.getHeaderField("Location");
+            if ((status < 300 || status >= 400) || location == null || !location.contains("/releases/tag/")) {
+                throw new IOException("GitHub web release redirect returned HTTP " + status);
+            }
+            int idx = location.lastIndexOf("/releases/tag/");
+            String tagName = location.substring(idx + "/releases/tag/".length()).trim();
+            if (tagName.isEmpty()) {
+                throw new IOException("Could not determine latest release tag.");
+            }
+            String assetName = "Cadux-" + tagName + ".apk";
+            String downloadUrl = "https://github.com/CadenceaOfficial/cadux/releases/download/" + tagName + "/" + assetName;
+            String currentVersion = currentVersionName();
+            boolean updateAvailable = compareVersions(tagName, currentVersion) > 0;
+
+            JSObject result = new JSObject();
+            result.put("updateAvailable", updateAvailable);
+            result.put("currentVersion", currentVersion);
+            result.put("latestVersion", tagName);
+            result.put("releaseName", "Cadux " + tagName);
+            result.put("notes", "");
+            result.put("htmlUrl", location);
+            result.put("downloadUrl", downloadUrl);
+            result.put("assetName", assetName);
+            result.put("assetSize", 0);
+            return result;
+        } finally {
+            conn.disconnect();
+        }
     }
 
     @PluginMethod
@@ -123,7 +174,7 @@ public class CaduxUpdaterPlugin extends Plugin {
                 partFile = new File(updatesDir, "cadux-update.apk.part");
                 File finalFile = new File(updatesDir, "cadux-update.apk");
 
-                HttpURLConnection conn = openWithRedirects(downloadUrl);
+                HttpURLConnection conn = openWithRedirects(downloadUrl, null);
                 try {
                     int status = conn.getResponseCode();
                     if (status < 200 || status >= 300) {
@@ -255,9 +306,8 @@ public class CaduxUpdaterPlugin extends Plugin {
         }
     }
 
-    private static String fetchText(String urlString) throws IOException {
-        HttpURLConnection conn = openWithRedirects(urlString);
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
+    static String fetchText(String urlString) throws IOException {
+        HttpURLConnection conn = openWithRedirects(urlString, "application/vnd.github+json");
         try {
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300) {
@@ -277,7 +327,7 @@ public class CaduxUpdaterPlugin extends Plugin {
         }
     }
 
-    private static HttpURLConnection openWithRedirects(String initialUrl) throws IOException {
+    private static HttpURLConnection openWithRedirects(String initialUrl, String acceptHeader) throws IOException {
         String currentUrl = initialUrl;
         for (int i = 0; i <= MAX_REDIRECTS; i++) {
             if (!isAllowedDownloadUrl(currentUrl)) {
@@ -288,6 +338,9 @@ public class CaduxUpdaterPlugin extends Plugin {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("User-Agent", "Cadux-Android-Updater");
+            if (acceptHeader != null && !acceptHeader.isEmpty()) {
+                conn.setRequestProperty("Accept", acceptHeader);
+            }
             int status = conn.getResponseCode();
             if (status == HttpURLConnection.HTTP_MOVED_TEMP
                 || status == HttpURLConnection.HTTP_MOVED_PERM
@@ -310,7 +363,7 @@ public class CaduxUpdaterPlugin extends Plugin {
     static boolean isAllowedDownloadUrl(String urlString) {
         if (urlString == null || urlString.isEmpty()) return false;
         try {
-            Uri uri = Uri.parse(urlString);
+            URI uri = URI.create(urlString);
             if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
             String host = uri.getHost();
             if (host == null) return false;
