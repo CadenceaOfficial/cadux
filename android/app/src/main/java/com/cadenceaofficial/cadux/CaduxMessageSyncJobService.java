@@ -23,20 +23,42 @@ public class CaduxMessageSyncJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        executor.execute(() -> {
-            try {
-                checkNewMessages();
-            } catch (Exception ignored) {
-            } finally {
-                jobFinished(params, false);
+        try {
+            if (executor.isShutdown()) {
+                safeJobFinished(params);
+                return false;
             }
-        });
-        return true;
+            executor.execute(() -> {
+                try {
+                    checkNewMessages();
+                } catch (Exception ignored) {
+                } finally {
+                    safeJobFinished(params);
+                }
+            });
+            return true;
+        } catch (Exception ignored) {
+            safeJobFinished(params);
+            return false;
+        }
     }
 
     @Override
     public boolean onStopJob(JobParameters params) {
         return false;
+    }
+
+    @Override
+    public void onDestroy() {
+        executor.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void safeJobFinished(JobParameters params) {
+        try {
+            jobFinished(params, false);
+        } catch (Exception ignored) {
+        }
     }
 
     private void checkNewMessages() throws Exception {

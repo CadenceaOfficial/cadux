@@ -79,9 +79,15 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const switchingFromUid = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const activeConversationId = isConversationRoute
-    ? decodeURIComponent(location.pathname.slice(`${ROUTES.chat}/`.length).split("/")[0] ?? "")
-    : "";
+  const activeConversationId = useMemo(() => {
+    if (!isConversationRoute) return "";
+    const segment = location.pathname.slice(`${ROUTES.chat}/`.length).split("/")[0] ?? "";
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  }, [isConversationRoute, location.pathname]);
   const activeConversationRef = useRef(activeConversationId);
   activeConversationRef.current = activeConversationId;
 
@@ -115,14 +121,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, [activeConversationId]);
 
   useEffect(() => {
-    if (!isAndroidNative() || !user) return;
-    let active = true;
-    const knownLastMessageIds = new Map<string, string>();
-    const senderNameCache = new Map<string, string>();
-    let seeded = false;
-
-    void requestAndroidNotificationPermission();
-    if (firebaseWebConfig?.apiKey && firebaseWebConfig?.projectId && user.refreshToken) {
+    if (!isAndroidNative() || !user?.uid || !user.refreshToken) return;
+    if (firebaseWebConfig?.apiKey && firebaseWebConfig?.projectId) {
       void syncAndroidBackgroundCredentials({
         apiKey: firebaseWebConfig.apiKey,
         projectId: firebaseWebConfig.projectId,
@@ -130,6 +130,16 @@ export function AppFrame({ children }: { children: ReactNode }) {
         refreshToken: user.refreshToken,
       });
     }
+  }, [user?.uid, user?.refreshToken]);
+
+  useEffect(() => {
+    if (!isAndroidNative() || !user) return;
+    let active = true;
+    const knownLastMessageIds = new Map<string, string>();
+    const senderNameCache = new Map<string, string>();
+    let seeded = false;
+
+    void requestAndroidNotificationPermission();
 
     const resolveSenderName = async (senderId: string): Promise<string> => {
       const cached = senderNameCache.get(senderId);
@@ -205,7 +215,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [user?.uid, user?.refreshToken]);
+  }, [user?.uid]);
 
   useEffect(() => {
     document.documentElement.classList.add("is-cadux-app");

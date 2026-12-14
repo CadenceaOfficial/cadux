@@ -58,7 +58,6 @@ public class MainActivity extends BridgeActivity {
         configureWebViewClients();
         configureBackHandler();
         applySystemTheme(false);
-        handleLaunchIntent(getIntent());
     }
 
     @Override
@@ -89,10 +88,14 @@ public class MainActivity extends BridgeActivity {
     private void dispatchOpenChatToWebView(String conversationId) {
         if (bridge == null || bridge.getWebView() == null || conversationId == null || conversationId.isEmpty()) return;
         String safeId = org.json.JSONObject.quote(conversationId);
-        bridge.getWebView().post(() -> bridge.getWebView().evaluateJavascript(
-            "window.__caduxPendingChatId=" + safeId + ";window.dispatchEvent(new CustomEvent('cadux:open-chat',{detail:" + safeId + "}));",
-            null
-        ));
+        WebView webView = bridge.getWebView();
+        webView.post(() -> {
+            if (bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) return;
+            bridge.getWebView().evaluateJavascript(
+                "window.__caduxPendingChatId=" + safeId + ";window.dispatchEvent(new CustomEvent('cadux:open-chat',{detail:" + safeId + "}));",
+                null
+            );
+        });
     }
 
     public void applySystemTheme(boolean light) {
@@ -305,7 +308,15 @@ public class MainActivity extends BridgeActivity {
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
-            if (view == bridge.getWebView() && pendingOpenChatId != null && url != null && isAppOrigin(Uri.parse(url))) {
+            if (
+                bridge != null
+                && !isFinishing()
+                && !isDestroyed()
+                && view == bridge.getWebView()
+                && pendingOpenChatId != null
+                && url != null
+                && isAppOrigin(Uri.parse(url))
+            ) {
                 String chatId = pendingOpenChatId;
                 pendingOpenChatId = null;
                 dispatchOpenChatToWebView(chatId);

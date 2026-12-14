@@ -976,13 +976,17 @@ export function ChatPage() {
     [readReceipts, user?.uid],
   );
   function isMessageSeenByPeer(message: ChatMessage): boolean {
-    if (!message.createdAt || !peerReceipts.length) return false;
+    if (!message.createdAt || typeof message.createdAt.toMillis !== "function" || !peerReceipts.length) return false;
     const msgIdx = messageIndexMap.get(message.id);
     const msgMillis = message.createdAt.toMillis();
     return peerReceipts.some((receipt) => {
       const receiptIdx = messageIndexMap.get(receipt.lastReadMessageId);
       if (msgIdx !== undefined && receiptIdx !== undefined && receiptIdx >= msgIdx) return true;
-      return Boolean(receipt.lastReadAt && receipt.lastReadAt.toMillis() >= msgMillis);
+      return Boolean(
+        receipt.lastReadAt
+        && typeof receipt.lastReadAt.toMillis === "function"
+        && receipt.lastReadAt.toMillis() >= msgMillis,
+      );
     });
   }
   const readUpdates = useRef(new Map<string, { messageId: string; promise: Promise<boolean> }>());
