@@ -82,6 +82,7 @@ export default defineConfig(({ mode }) => {
         input: {
           marketing: path.resolve(process.cwd(), "index.html"),
           router: path.resolve(process.cwd(), "site-router.html"),
+          authBridge: path.resolve(process.cwd(), "auth-bridge.html"),
         },
       },
     },

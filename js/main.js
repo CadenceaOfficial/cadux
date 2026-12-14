@@ -15,6 +15,14 @@
   function syncThemeUI(theme) {
     root.dataset.theme = theme;
     if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#0C0C0C" : "#FBF8F6");
+    try {
+      const caduxNative = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CaduxNative;
+      if (caduxNative && typeof caduxNative.setSystemTheme === "function") {
+        Promise.resolve(caduxNative.setSystemTheme({ theme })).catch(() => undefined);
+      }
+    } catch (error) {
+      /* ignore native bridge errors outside Android */
+    }
     themeToggles.forEach((button) => {
       const next = theme === "dark" ? "light" : "dark";
       button.setAttribute("aria-label", `Switch to ${next} theme`);
@@ -97,6 +105,14 @@
         setMenu(false);
       }
     });
+
+    window.__caduxHandleBack = () => {
+      if (document.body.classList.contains("nav-open")) {
+        setMenu(false);
+        return true;
+      }
+      return false;
+    };
   }
 
   /* ----------------------------------------------------------

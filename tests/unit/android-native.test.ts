@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "firebase/auth";
+
+const mocks = vi.hoisted(() => ({
+  isNativePlatform: vi.fn(() => false),
+  getPlatform: vi.fn(() => "web"),
+  pluginSignIn: vi.fn(async () => ({ idToken: "test-id-token", accessToken: "test-access-token" })),
+  pluginSetTheme: vi.fn(async () => undefined),
+  pluginGetAppInfo: vi.fn(async () => ({ versionName: "V0.3", versionCode: 3 })),
+  pluginCheckForUpdate: vi.fn(async () => ({
+    updateAvailable: true,
+    currentVersion: "V0.3",
+    latestVersion: "V0.4",
+    releaseName: "Cadux V0.4",
+    notes: "Bug fixes",
+    htmlUrl: "https://github.com/CadenceaOfficial/cadux/releases/tag/V0.4",
+    downloadUrl: "https://github.com/CadenceaOfficial/cadux/releases/download/V0.4/Cadux-V0.4.apk",
+    assetName: "Cadux-V0.4.apk",
+    assetSize: 4500000,
+  })),
+  pluginDownloadAndInstall: vi.fn(async () => ({ status: "installer_opened" as const })),
+  pluginAddListener: vi.fn(async (_event: string, cb: (data: { progress: number; bytesDownloaded: number; totalBytes: number }) => void) => {
+    cb({ progress: 50, bytesDownloaded: 2250000, totalBytes: 4500000 });
+    return { remove: vi.fn(async () => undefined) };
+  }),
+  signInWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
+  signInWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
+  reauthenticateWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
+  reauthenticateWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
+  credentialFromParts: vi.fn((idToken?: string | null, accessToken?: string | null) => ({ idToken, accessToken })),
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: {
+    isNativePlatform: mocks.isNativePlatform,
+    getPlatform: mocks.getPlatform,
+  },
+  registerPlugin: (name: string) => {
+    if (name === "CaduxAuth") return { signInWithGoogle: mocks.pluginSignIn };
+    if (name === "CaduxNative") return { setSystemTheme: mocks.pluginSetTheme };
+    if (name === "CaduxUpdater") {
+      return {
+        getAppInfo: mocks.pluginGetAppInfo,
+        checkForUpdate: mocks.pluginCheckForUpdate,
+        downloadAndInstall: mocks.pluginDownloadAndInstall,
+        addListener: mocks.pluginAddListener,
+      };
+    }
+    return {};
+  },
+}));
+
+vi.mock("../../src/firebase/client", () => ({
+  auth: {},
+  firebaseWebConfig: {
+    apiKey: "test-api-key",
+    authDomain: "cadux-22a5d.firebaseapp.com",
+    projectId: "cadux-22a5d",
+    appId: "1:545375535136:web:test",
+    messagingSenderId: "545375535136",
+  },
+  requireAuth: () => ({}),
+}));
+
+vi.mock("firebase/auth", () => {
+  class MockGoogleAuthProvider {
+    setCustomParameters = vi.fn();
+    static credential = mocks.credentialFromParts;
+  }
+  return {
+    GoogleAuthProvider: MockGoogleAuthProvider,
+    onAuthStateChanged: vi.fn(() => () => undefined),
+    signInWithPopup: mocks.signInWithPopup,
+    signInWithCredential: mocks.signInWithCredential,
+    reauthenticateWithPopup: mocks.reauthenticateWithPopup,
+    reauthenticateWithCredential: mocks.reauthenticateWithCredential,
+    signOut: vi.fn(async () => undefined),
+  };
+});
+
+import { reauthenticateWithGoogle, signInWithGoogle } from "../../src/firebase/auth";
+import {
+  checkAndroidUpdate,
+  downloadAndInstallAndroidUpdate,
+  getAndroidAppInfo,
+  isAndroidNative,
+  registerAndroidBackHandler,
+} from "../../src/native/android";
+
+describe("Android native bridge", () => {
+  beforeEach(() => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    mocks.getPlatform.mockReturnValue("web");
+    document.body.innerHTML = "";
+    delete window.__caduxHandleBack;
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+    delete window.__caduxHandleBack;
+  });
+
+  it("uses popup sign-in on web and native credential bridge on Android", async () => {
+    expect(isAndroidNative()).toBe(false);
+    const webUser = await signInWithGoogle();
+    expect(webUser.uid).toBe("web-uid");
+    expect(mocks.signInWithPopup).toHaveBeenCalledTimes(1);
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+    expect(isAndroidNative()).toBe(true);
+
+    const androidUser = await signInWithGoogle();
+    expect(androidUser.uid).toBe("android-uid");
+    expect(mocks.pluginSignIn).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "cadux-22a5d",
+      theme: "dark",
+    }));
+    expect(mocks.credentialFromParts).toHaveBeenCalledWith("test-id-token", "test-access-token");
+    expect(mocks.signInWithCredential).toHaveBeenCalledTimes(1);
+  });
+
+  it("reauthenticates via Android bridge and rejects mismatched accounts", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    await reauthenticateWithGoogle({ uid: "android-uid" } as User);
+    expect(mocks.reauthenticateWithCredential).toHaveBeenCalledTimes(1);
+
+    await expect(reauthenticateWithGoogle({ uid: "other-uid" } as User)).rejects.toThrow(
+      "Reauthentication must use the Google account currently signed in to Cadux.",
+    );
+  });
+
+  it("maps native cancellation errors to auth/popup-closed-by-user", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+    mocks.pluginSignIn.mockRejectedValueOnce(Object.assign(new Error("cancelled"), { code: "auth/popup-closed-by-user" }));
+
+    await expect(signInWithGoogle()).rejects.toMatchObject({ code: "auth/popup-closed-by-user" });
+  });
+
+  it("handles Android back button overlays and returns false when at root", () => {
+    registerAndroidBackHandler();
+    expect(window.__caduxHandleBack).toBeTypeOf("function");
+
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "details-close";
+    const clicked = vi.fn();
+    closeBtn.addEventListener("click", clicked);
+    const overlay = document.createElement("div");
+    overlay.className = "details-overlay";
+    overlay.appendChild(closeBtn);
+    document.body.appendChild(overlay);
+
+    expect(window.__caduxHandleBack?.()).toBe(true);
+    expect(clicked).toHaveBeenCalledTimes(1);
+
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+    expect(window.__caduxHandleBack?.()).toBe(false);
+  });
+
+  it("checks and installs Android app updates only on native Android", async () => {
+    expect(await getAndroidAppInfo()).toBeNull();
+    expect(await checkAndroidUpdate()).toBeNull();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    expect(await getAndroidAppInfo()).toEqual({ versionName: "V0.3", versionCode: 3 });
+    const update = await checkAndroidUpdate();
+    expect(update?.updateAvailable).toBe(true);
+    expect(update?.latestVersion).toBe("V0.4");
+
+    const progressEvents: number[] = [];
+    const status = await downloadAndInstallAndroidUpdate(update!.downloadUrl, (p) => progressEvents.push(p.progress));
+    expect(status).toBe("installer_opened");
+    expect(progressEvents).toEqual([50]);
+  });
+});

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ThemeName } from "../domain/models";
+import { syncAndroidSystemTheme } from "../native/android";
 
 interface ThemeContextValue {
   theme: ThemeName;
@@ -27,6 +28,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.theme = theme;
     const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     metaTheme?.setAttribute("content", theme === "dark" ? "#0C0C0C" : "#FBF8F6");
+    syncAndroidSystemTheme(theme);
     try {
       localStorage.setItem("cadux-theme", theme);
     } catch {

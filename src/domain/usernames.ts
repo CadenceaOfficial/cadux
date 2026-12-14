@@ -12,6 +12,8 @@ const RESERVED_PREFIXES = ["admin", "administrator", "cadencea", "cadux", "delet
 export const PROFILE_AVATARS = [
   "🙂", "😀", "😎", "🥳", "😊", "🤓", "🤗", "😺", "🐼", "🦊", "🐸", "🐙",
   "🦋", "🌻", "🌙", "⭐", "🍀", "🌈", "🎨", "🎧", "📚", "☕", "🍓", "⚽",
+  "🤩", "😇", "🤠", "👾", "🤖", "🐱", "🐶", "🦁", "🐯", "🐨", "🦉", "🦄",
+  "🐝", "🐬", "🌸", "🌵", "🔥", "⚡", "💎", "🎮", "🎸", "🚀", "🌍", "🍕",
 ] as const;
 
 export type ProfileAvatar = typeof PROFILE_AVATARS[number];

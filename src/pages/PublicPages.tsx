@@ -4,6 +4,7 @@ import { LEGAL_DOCUMENTS, SUPPORT_PAGES, type PolicySlug } from "../domain/polic
 import { ROUTES } from "../routes";
 import { Icon } from "../components/Icon";
 import { ThemeButton } from "../components/ThemeButton";
+import { isAndroidNative } from "../native/android";
 import caduxLogo from "../../assets/cadux-logo.png";
 
 const marketingNav = [
@@ -16,8 +17,9 @@ const marketingNav = [
 ] as const;
 
 function Brand({ footer = false }: { footer?: boolean }) {
+  const androidApp = isAndroidNative();
   return (
-    <Link className="brand" to="/" aria-label="Cadux home">
+    <Link className="brand" to={androidApp ? ROUTES.app : "/"} aria-label={androidApp ? "Cadux app" : "Cadux home"}>
       <img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" />
       {footer && <span className="sr-only">home</span>}
     </Link>
@@ -27,7 +29,22 @@ function Brand({ footer = false }: { footer?: boolean }) {
 function PublicHeader() {
   const [open, setOpen] = useState(false);
   const location = useLocation();
+  const androidApp = isAndroidNative();
   useEffect(() => setOpen(false), [location.pathname]);
+
+  if (androidApp) {
+    return (
+      <header className="site-header public-route-header">
+        <div className="container header-inner">
+          <Brand />
+          <div className="public-header-actions" style={{ marginLeft: "auto" }}>
+            <ThemeButton compact />
+            <Link className="btn btn--primary btn--sm" to={ROUTES.app}>Back to Cadux</Link>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="site-header public-route-header">
@@ -67,16 +84,19 @@ function PublicHeader() {
 }
 
 function PublicFooter() {
+  const androidApp = isAndroidNative();
   return (
     <footer className="site-footer public-route-footer">
       <div className="container">
         <div className="footer-top public-footer-top">
           <div className="footer-brand"><Brand footer /><p>A messaging project being built with care for privacy, clarity, and the people using it.</p></div>
-          <nav className="footer-col" aria-label="Product pages">
-            <h3>Cadux</h3>
-            {marketingNav.map(([label, route]) => <Link key={route} to={route}>{label}</Link>)}
-            <Link to={ROUTES.app}>Open Web App</Link>
-          </nav>
+          {!androidApp && (
+            <nav className="footer-col" aria-label="Product pages">
+              <h3>Cadux</h3>
+              {marketingNav.map(([label, route]) => <Link key={route} to={route}>{label}</Link>)}
+              <Link to={ROUTES.app}>Open Web App</Link>
+            </nav>
+          )}
           <nav className="footer-col" aria-label="Legal documents">
             <h3>Legal</h3>
             {Object.values(LEGAL_DOCUMENTS).map((policy) => <Link key={policy.slug} to={`/${policy.slug}`}>{policy.title}</Link>)}
@@ -88,7 +108,7 @@ function PublicFooter() {
         </div>
         <div className="footer-bottom public-footer-bottom">
           <p>© <span>{new Date().getFullYear()}</span> Cadux</p>
-          <Link className="back-top" to="/">Back to home <Icon name="arrow-right" /></Link>
+          <Link className="back-top" to={androidApp ? ROUTES.app : "/"}>{androidApp ? "Back to Cadux" : "Back to home"} <Icon name="arrow-right" /></Link>
         </div>
       </div>
     </footer>

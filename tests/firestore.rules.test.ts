@@ -190,6 +190,7 @@ describe("Firestore authorization rules", () => {
     await seedEligibleUser("member-a");
     const db = eligibleDb("member-a");
     await assertFails(updateDoc(doc(db, "profiles", "member-a"), { accountStatus: "deleted", updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(db, "profiles", "member-a"), { profileAvatar: "🚀", updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(db, "profiles", "member-a"), { profileAvatar: "💣", updatedAt: serverTimestamp() }));
   });
 

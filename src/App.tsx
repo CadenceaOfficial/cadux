@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ROUTES } from "./routes";
 import { LegalPage, NotFoundPage, PublicPage, SupportPage } from "./pages/PublicPages";
 import { Spinner } from "./components/Spinner";
+import { AndroidUpdateBanner } from "./components/AndroidUpdateBanner";
+import { isAndroidNative } from "./native/android";
 
 const MessagingApp = lazy(() => import("./app/MessagingApp"));
 
@@ -25,12 +27,18 @@ function AppRouter() {
 
   return (
     <Routes>
-      <Route path={ROUTES.about} element={<PublicPage page="about" />} />
-      <Route path={ROUTES.features} element={<PublicPage page="features" />} />
-      <Route path={ROUTES.security} element={<PublicPage page="security" />} />
-      <Route path={ROUTES.faq} element={<PublicPage page="faq" />} />
-      <Route path={ROUTES.contact} element={<PublicPage page="contact" />} />
-      <Route path={ROUTES.download} element={<PublicPage page="download" />} />
+      {isAndroidNative() ? (
+        <Route path="/" element={<Navigate to={ROUTES.app} replace />} />
+      ) : (
+        <>
+          <Route path={ROUTES.about} element={<PublicPage page="about" />} />
+          <Route path={ROUTES.features} element={<PublicPage page="features" />} />
+          <Route path={ROUTES.security} element={<PublicPage page="security" />} />
+          <Route path={ROUTES.faq} element={<PublicPage page="faq" />} />
+          <Route path={ROUTES.contact} element={<PublicPage page="contact" />} />
+          <Route path={ROUTES.download} element={<PublicPage page="download" />} />
+        </>
+      )}
 
       <Route path="/terms" element={<LegalPage />} />
       <Route path="/privacy-policy" element={<LegalPage />} />
@@ -54,5 +62,10 @@ function AppRouter() {
 }
 
 export default function App() {
-  return <AppRouter />;
+  return (
+    <>
+      <AppRouter />
+      <AndroidUpdateBanner />
+    </>
+  );
 }

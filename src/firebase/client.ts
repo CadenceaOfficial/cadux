@@ -79,6 +79,7 @@ if (appConfig) {
 }
 
 export { app, auth, db, functions, appCheckStatus, emulatorRequested };
+export const firebaseWebConfig = emulatorRequested || firebaseConfigError ? null : productionConfig;
 export const firebaseReady = Boolean(app && auth && db);
 export const accountDeletionEnabled = emulatorRequested || env.VITE_ACCOUNT_DELETION_ENABLED === "true";
 

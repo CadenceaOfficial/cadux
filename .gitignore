@@ -29,3 +29,13 @@ coverage/
 # OS metadata
 Thumbs.db
 desktop.ini
+
+# Android / Capacitor build and signing artifacts
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/res/xml/config.xml

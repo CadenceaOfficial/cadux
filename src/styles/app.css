@@ -1382,6 +1382,43 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   animation: toast-rise 0.2s ease both;
 }
 
+.android-update-banner {
+  position: fixed;
+  z-index: 700;
+  right: 14px;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 14px;
+  display: grid;
+  gap: 10px;
+  max-width: 420px;
+  margin-left: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.34);
+  animation: toast-rise 0.2s ease both;
+}
+.android-update-copy { display: grid; gap: 2px; }
+.android-update-copy strong { font-size: 0.86rem; }
+.android-update-copy span { color: var(--muted); font-size: 0.74rem; }
+.android-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.android-update-progress-wrap { display: grid; gap: 5px; }
+.android-update-progress-track {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.android-update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.16s ease;
+}
+
 /* ============================================================
    Auth, Onboarding, Profile & Settings
    ============================================================ */

@@ -41,6 +41,15 @@ import { ThemeButton } from "../components/ThemeButton";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Spinner } from "../components/Spinner";
 import { ROUTES } from "../routes";
+import {
+  checkAndroidUpdate,
+  downloadAndInstallAndroidUpdate,
+  getAndroidAppInfo,
+  isAndroidNative,
+  type AndroidUpdateInfo,
+  type AndroidUpdateProgress,
+} from "../native/android";
+import { formatMegabytes } from "../components/AndroidUpdateBanner";
 import caduxLogo from "../../assets/cadux-logo.png";
 
 function errorText(error: unknown, fallback: string): string {
@@ -99,7 +108,7 @@ function directUsernameStatusText(status: "idle" | "checking" | "found" | StartC
 }
 
 function AuthBrand() {
-  return <Link className="auth-brand" to={ROUTES.home} aria-label="Cadux home"><img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" /></Link>;
+  return <Link className="auth-brand" to={isAndroidNative() ? ROUTES.app : ROUTES.home} aria-label={isAndroidNative() ? "Cadux app" : "Cadux home"}><img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" /></Link>;
 }
 
 function GoogleMark() {
@@ -169,7 +178,7 @@ export function LoginPage() {
         <p className="auth-legal-note">By continuing, you can review the shared <Link to="/terms">Terms and Conditions</Link> and <Link to="/privacy-policy">Privacy Policy</Link>. The current legal text is a placeholder.</p>
         {returnPath && <p className="auth-return-note">After onboarding, Cadux will open the protected page you requested.</p>}
         <div className="auth-status-list"><span><Icon name="shield-check" /> 18+ self-declaration</span><span><Icon name="lock" /> Membership-protected chats</span></div>
-        <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>
+        {!isAndroidNative() && <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>}
       </section>
     </main>
   );
@@ -310,7 +319,7 @@ export function OnboardingPage({ usernameOnly = false }: { usernameOnly?: boolea
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="btn btn--primary onboarding-continue" type="submit" disabled={!canContinue}>{busy ? "Saving your choices…" : usernameOnly ? "Save username" : "Continue to Cadux"}</button>
         </form>
-        <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>
+        {!isAndroidNative() && <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>}
       </section>
     </main>
   );
@@ -1486,6 +1495,97 @@ export function ProfilePage() {
   );
 }
 
+function AndroidUpdatesSettingsCard() {
+  const [currentVersion, setCurrentVersion] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AndroidUpdateInfo | null>(null);
+  const [progress, setProgress] = useState<AndroidUpdateProgress | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void getAndroidAppInfo().then((info) => {
+      if (info?.versionName) setCurrentVersion(info.versionName);
+    }).catch(() => undefined);
+  }, []);
+
+  async function checkUpdates() {
+    if (checking || downloading) return;
+    setChecking(true);
+    setError("");
+    setStatusMessage("");
+    try {
+      const info = await checkAndroidUpdate();
+      setUpdateInfo(info);
+      if (info?.currentVersion) setCurrentVersion(info.currentVersion);
+      if (info && !info.updateAvailable) {
+        setStatusMessage(`You are on the latest version (${info.currentVersion}).`);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error && caught.message ? caught.message : "Could not check GitHub Releases for updates.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function installUpdate() {
+    if (!updateInfo?.downloadUrl || downloading) return;
+    setDownloading(true);
+    setError("");
+    setStatusMessage("");
+    setProgress({ progress: 0, bytesDownloaded: 0, totalBytes: updateInfo.assetSize });
+    try {
+      const outcome = await downloadAndInstallAndroidUpdate(updateInfo.downloadUrl, (next) => setProgress(next));
+      setStatusMessage(
+        outcome === "permission_requested"
+          ? "Allow Cadux to install app updates in Android settings; installation will resume automatically."
+          : "Android installer opened.",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error && caught.message ? caught.message : "Could not download the update.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  const sizeLabel = updateInfo ? formatMegabytes(updateInfo.assetSize) : "";
+  const pct = progress && progress.progress >= 0 ? progress.progress : null;
+
+  return (
+    <section className="settings-card">
+      <h2>App updates</h2>
+      <p>Installed Android version: <strong>{currentVersion || "V0.3"}</strong>. Check GitHub Releases and install updates directly inside Cadux.</p>
+      {updateInfo?.updateAvailable && (
+        <div className="setup-notice" role="status">
+          <strong>Update available: {updateInfo.latestVersion}</strong>
+          <span>{updateInfo.releaseName || updateInfo.assetName}{sizeLabel ? ` · ${sizeLabel}` : ""}</span>
+        </div>
+      )}
+      {downloading && (
+        <div className="android-update-progress-wrap" aria-live="polite">
+          <div className="android-update-progress-track">
+            <div className="android-update-progress-fill" style={{ width: `${pct ?? 100}%` }} />
+          </div>
+          <span className="small-note">{pct !== null ? `Downloading… ${pct}%` : "Downloading update…"}</span>
+        </div>
+      )}
+      {statusMessage && <p className="success-message" role="status">{statusMessage}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="account-error-actions">
+        <button className="btn btn--ghost" type="button" onClick={() => void checkUpdates()} disabled={checking || downloading}>
+          {checking ? "Checking…" : "Check for updates"}
+        </button>
+        {updateInfo?.updateAvailable && (
+          <button className="btn btn--primary" type="button" onClick={() => void installUpdate()} disabled={downloading}>
+            {downloading ? "Downloading…" : `Install ${updateInfo.latestVersion}`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
@@ -1608,6 +1708,7 @@ export function SettingsPage() {
       </form>
       <section className="settings-card"><h2>Appearance</h2><p>Theme preference is saved on this device and in your Cadux settings.</p><div className="theme-choice-row"><button className={`theme-choice${theme === "light" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("light")}>Light</button><button className={`theme-choice${theme === "dark" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("dark")}>Dark</button><AppThemeButton compact /></div>{saved && <p className="success-message" role="status">Theme saved.</p>}{error && <p className="form-error" role="alert">{error}</p>}</section>
       <section className="settings-card"><h2>Help and support</h2><p>Find help or review safety and reporting information.</p><Link className="btn btn--ghost" to="/support/help">Open Help</Link></section>
+      {isAndroidNative() && <AndroidUpdatesSettingsCard />}
       <section className="settings-card settings-danger"><h2>Account deletion</h2><p>Delete your Cadux account and personal profile. Historical messages will remain for other participants with your identity removed.</p><p className="small-note">You will need to reauthenticate with Google. This operation is permanent.</p>{!accountDeletionEnabled && <p className="inline-notice" role="status">Account deletion is disabled in this build. Deploy and verify the trusted deletion service before enabling it.</p>}{deletionComplete && <p className="success-message" role="status">Account deletion completed.</p>}{deletionError && <p className="form-error" role="alert">{deletionError}</p>}<button className="btn btn--danger" type="button" onClick={() => void deleteAccount()} disabled={!accountDeletionEnabled || deletionBusy}>{deletionBusy ? "Reauthenticating and deleting…" : "Delete Cadux account"}</button></section>
       <nav className="settings-legal-links" aria-label="Legal and support"><Link to="/terms">Terms and Conditions</Link><Link to="/privacy-policy">Privacy Policy</Link><Link to="/security">Security</Link><Link to="/support">Support</Link><Link to="/account-deletion">Account deletion information</Link></nav>
     </section>
