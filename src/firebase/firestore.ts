@@ -17,7 +17,7 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
-import type { ChatMessage, Conversation, ConversationMemberState, UserProfile, UserSettings } from "../domain/models";
+import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, UserProfile, UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
@@ -492,18 +492,43 @@ export async function markConversationRead(conversationId: string, userId: strin
   }
   const db = requireFirestore();
   const reference = doc(db, "conversations", conversationId, "memberState", userId);
+  const receiptReference = doc(db, "conversations", conversationId, "readReceipts", userId);
   return runTransaction(db, async (transaction) => {
-    const existing = await transaction.get(reference);
-    if (existing.exists() && existing.data().lastReadMessageId === messageId) return false;
-    transaction.set(reference, {
+    const [existing, existingReceipt] = await Promise.all([
+      transaction.get(reference),
+      transaction.get(receiptReference),
+    ]);
+    if (
+      existing.exists()
+      && existing.data().lastReadMessageId === messageId
+      && existingReceipt.exists()
+      && existingReceipt.data().lastReadMessageId === messageId
+    ) return false;
+    const payload = {
       userId,
       conversationId,
       lastReadMessageId: messageId,
       lastReadAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    transaction.set(reference, payload);
+    transaction.set(receiptReference, payload);
     return true;
   });
+}
+
+export function subscribeConversationReadReceipts(
+  conversationId: string,
+  onValue: (receipts: Record<string, ConversationReadReceipt>) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const receiptsQuery = query(
+    collection(requireFirestore(), "conversations", conversationId, "readReceipts"),
+    limit(50),
+  );
+  return onSnapshot(receiptsQuery, (snapshot) => {
+    onValue(Object.fromEntries(snapshot.docs.map((item) => [item.id, item.data() as ConversationReadReceipt])));
+  }, onError);
 }
 
 export async function saveConversationNickname(

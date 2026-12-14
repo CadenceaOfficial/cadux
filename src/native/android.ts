@@ -46,13 +46,36 @@ interface CaduxUpdaterPlugin {
   addListener(eventName: "updateProgress", listenerFunc: (data: AndroidUpdateProgress) => void): Promise<PluginListenerHandle>;
 }
 
+interface CaduxNotificationsPlugin {
+  requestPermission(): Promise<{ granted: boolean }>;
+  showMessageNotification(options: {
+    conversationId: string;
+    senderName: string;
+    conversationTitle: string;
+    messageText: string;
+    messageId?: string;
+    isGroup?: boolean;
+  }): Promise<void>;
+  markLastNotifiedMessage(options: { conversationId: string; messageId: string }): Promise<void>;
+  clearConversationNotification(options: { conversationId: string }): Promise<void>;
+  syncBackgroundCredentials(options: {
+    apiKey: string;
+    projectId: string;
+    uid: string;
+    refreshToken: string;
+  }): Promise<void>;
+  clearBackgroundCredentials(): Promise<void>;
+}
+
 const CaduxAuth = registerPlugin<CaduxAuthPlugin>("CaduxAuth");
 const CaduxNative = registerPlugin<CaduxNativePlugin>("CaduxNative");
 const CaduxUpdater = registerPlugin<CaduxUpdaterPlugin>("CaduxUpdater");
+const CaduxNotifications = registerPlugin<CaduxNotificationsPlugin>("CaduxNotifications");
 
 declare global {
   interface Window {
     __caduxHandleBack?: () => boolean;
+    __caduxPendingChatId?: string;
   }
 }
 
@@ -167,4 +190,51 @@ export function registerAndroidBackHandler(): void {
 
     return false;
   };
+}
+
+export async function requestAndroidNotificationPermission(): Promise<boolean> {
+  if (!isAndroidNative()) return false;
+  try {
+    const result = await CaduxNotifications.requestPermission();
+    return Boolean(result?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function showAndroidMessageNotification(options: {
+  conversationId: string;
+  senderName: string;
+  conversationTitle: string;
+  messageText: string;
+  messageId?: string;
+  isGroup?: boolean;
+}): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxNotifications.showMessageNotification(options).catch(() => undefined);
+}
+
+export async function markAndroidLastNotifiedMessage(conversationId: string, messageId: string): Promise<void> {
+  if (!isAndroidNative() || !conversationId || !messageId) return;
+  await CaduxNotifications.markLastNotifiedMessage({ conversationId, messageId }).catch(() => undefined);
+}
+
+export async function clearAndroidConversationNotification(conversationId: string): Promise<void> {
+  if (!isAndroidNative() || !conversationId) return;
+  await CaduxNotifications.clearConversationNotification({ conversationId }).catch(() => undefined);
+}
+
+export async function syncAndroidBackgroundCredentials(options: {
+  apiKey: string;
+  projectId: string;
+  uid: string;
+  refreshToken: string;
+}): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxNotifications.syncBackgroundCredentials(options).catch(() => undefined);
+}
+
+export async function clearAndroidBackgroundCredentials(): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxNotifications.clearBackgroundCredentials().catch(() => undefined);
 }

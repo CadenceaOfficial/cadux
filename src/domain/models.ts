@@ -48,6 +48,14 @@ export interface ConversationMemberState {
   updatedAt: Timestamp;
 }
 
+export interface ConversationReadReceipt {
+  userId: string;
+  conversationId: string;
+  lastReadMessageId: string;
+  lastReadAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 export interface ConversationNickname {
   userId: string;
   conversationId: string;

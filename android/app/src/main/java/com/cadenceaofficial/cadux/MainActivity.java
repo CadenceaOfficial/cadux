@@ -44,31 +44,55 @@ public class MainActivity extends BridgeActivity {
     private static final int LIGHT_LINE = Color.parseColor("#E3DAD4");
 
     private boolean isLightTheme = false;
+    private String pendingOpenChatId = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(CaduxAuthPlugin.class);
         registerPlugin(CaduxNativePlugin.class);
         registerPlugin(CaduxUpdaterPlugin.class);
+        registerPlugin(CaduxNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
 
         configureEdgeToEdgeInsets();
         configureWebViewClients();
         configureBackHandler();
         applySystemTheme(false);
+        handleLaunchIntent(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        handleLaunchIntent(intent);
+    }
+
+    private void handleLaunchIntent(Intent intent) {
         Uri data = intent != null ? intent.getData() : null;
-        if (data != null && "cadux".equals(data.getScheme()) && bridge != null) {
-            PluginHandle handle = bridge.getPlugin("CaduxAuth");
-            if (handle != null && handle.getInstance() instanceof CaduxAuthPlugin authPlugin) {
-                authPlugin.handleAuthDeepLink(data);
+        if (data == null || !"cadux".equals(data.getScheme()) || bridge == null) return;
+        String host = data.getHost();
+        if ("open-chat".equals(host)) {
+            String conversationId = data.getLastPathSegment();
+            if (conversationId != null && !conversationId.isEmpty()) {
+                pendingOpenChatId = conversationId;
+                dispatchOpenChatToWebView(conversationId);
             }
+            return;
         }
+        PluginHandle handle = bridge.getPlugin("CaduxAuth");
+        if (handle != null && handle.getInstance() instanceof CaduxAuthPlugin authPlugin) {
+            authPlugin.handleAuthDeepLink(data);
+        }
+    }
+
+    private void dispatchOpenChatToWebView(String conversationId) {
+        if (bridge == null || bridge.getWebView() == null || conversationId == null || conversationId.isEmpty()) return;
+        String safeId = org.json.JSONObject.quote(conversationId);
+        bridge.getWebView().post(() -> bridge.getWebView().evaluateJavascript(
+            "window.__caduxPendingChatId=" + safeId + ";window.dispatchEvent(new CustomEvent('cadux:open-chat',{detail:" + safeId + "}));",
+            null
+        ));
     }
 
     public void applySystemTheme(boolean light) {
@@ -276,6 +300,16 @@ public class MainActivity extends BridgeActivity {
             }
             openExternalUrl(url);
             return true;
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            if (view == bridge.getWebView() && pendingOpenChatId != null && url != null && isAppOrigin(Uri.parse(url))) {
+                String chatId = pendingOpenChatId;
+                pendingOpenChatId = null;
+                dispatchOpenChatToWebView(chatId);
+            }
         }
     }
 

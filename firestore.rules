@@ -467,6 +467,68 @@ service cloud.firestore {
           allow update, delete: if false;
         }
       }
+
+      // Read-receipt cursor shared only with active members of the conversation
+      // so outgoing messages can indicate whether recipients have seen them.
+      // Assumed Data Model (conversations/{conversationId}/readReceipts/{userId}):
+      //   - userId: string (required, immutable, == userId)
+      //   - conversationId: string (required, immutable, == conversationId)
+      //   - lastReadMessageId: string (required, 1..128 chars, [A-Za-z0-9_-])
+      //   - lastReadAt: timestamp (required, == request.time)
+      //   - updatedAt: timestamp (required, == request.time)
+      match /readReceipts/{userId} {
+        function canReadConversationReceipts() {
+          return signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId);
+        }
+
+        function canWriteOwnReadReceipt() {
+          return signedIn()
+            && isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+        }
+
+        function isValidReadReceipt(data) {
+          return data.keys().hasOnly([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.keys().hasAll([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.userId is string
+            && data.userId == userId
+            && data.conversationId is string
+            && data.conversationId == conversationId
+            && data.lastReadMessageId is string
+            && data.lastReadMessageId.size() >= 1
+            && data.lastReadMessageId.size() <= 128
+            && data.lastReadMessageId.matches('^[A-Za-z0-9_-]+$')
+            && data.lastReadAt is timestamp
+            && data.lastReadAt == request.time
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
+        allow get: if canReadConversationReceipts();
+        allow list: if canReadConversationReceipts()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 50;
+        allow create: if canWriteOwnReadReceipt()
+          && isValidReadReceipt(request.resource.data);
+        allow update: if canWriteOwnReadReceipt()
+          && isValidReadReceipt(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.conversationId == conversationId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.conversationId == resource.data.conversationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastReadMessageId', 'lastReadAt', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
     }
 
     // Storage uploads and account-deletion requests require services that have

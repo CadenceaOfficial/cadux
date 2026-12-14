@@ -410,6 +410,110 @@ describe("Firestore authorization rules", () => {
     }));
     await assertFails(updateDoc(stateRef, { userId: "member-b", updatedAt: serverTimestamp() }));
     expect((await assertSucceeds(getDoc(messageRef))).data()?.text).toBe("hello");
+
+    const outsiderDb = eligibleDb("outsider");
+    const receiptRefA = doc(dbA, "conversations", conversationId, "readReceipts", "member-a");
+    await assertSucceeds(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "message-one",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDoc(doc(dbB, "conversations", conversationId, "readReceipts", "member-a")))).data()?.lastReadMessageId).toBe("message-one");
+    expect((await assertSucceeds(getDocs(query(collection(dbB, "conversations", conversationId, "readReceipts"), limit(50))))).size).toBe(1);
+    await assertFails(getDocs(collection(dbB, "conversations", conversationId, "readReceipts")));
+    await assertFails(getDocs(query(collection(dbB, "conversations", conversationId, "readReceipts"), limit(51))));
+    await assertFails(setDoc(doc(dbB, "conversations", conversationId, "readReceipts", "member-a"), {
+      userId: "member-a", conversationId, lastReadMessageId: "message-one",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(outsiderDb, "conversations", conversationId, "readReceipts", "member-a")));
+    await assertFails(getDocs(query(collection(outsiderDb, "conversations", conversationId, "readReceipts"), limit(50))));
+    await assertFails(setDoc(doc(outsiderDb, "conversations", conversationId, "readReceipts", "outsider"), {
+      userId: "outsider", conversationId, lastReadMessageId: "message-one",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "conversations", conversationId, "readReceipts", "member-a")));
+
+    // Create validation failures before member-b creates its receipt.
+    const receiptRefB = doc(dbB, "conversations", conversationId, "readReceipts", "member-b");
+    await assertFails(setDoc(receiptRefB, {
+      userId: "member-b", conversationId, lastReadMessageId: "message-one",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(receiptRefB, {
+      userId: "member-b", conversationId, lastReadMessageId: "a".repeat(129),
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(receiptRefB, {
+      userId: "member-b", conversationId, lastReadMessageId: "message-one",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(), extra: true,
+    }));
+
+    // Update consistency, markConversationRead transaction compatibility (create + update), and field/size bounds.
+    await assertSucceeds(runTransaction(dbB, async (transaction) => {
+      const stateRefB = doc(dbB, "conversations", conversationId, "memberState", "member-b");
+      const [existingState, existingReceipt] = await Promise.all([
+        transaction.get(stateRefB),
+        transaction.get(receiptRefB),
+      ]);
+      expect(existingState.exists()).toBe(false);
+      expect(existingReceipt.exists()).toBe(false);
+      const payload = {
+        userId: "member-b", conversationId, lastReadMessageId: "message-one",
+        lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      };
+      transaction.set(stateRefB, payload);
+      transaction.set(receiptRefB, payload);
+    }));
+    await assertSucceeds(runTransaction(dbB, async (transaction) => {
+      const stateRefB = doc(dbB, "conversations", conversationId, "memberState", "member-b");
+      const [existingState, existingReceipt] = await Promise.all([
+        transaction.get(stateRefB),
+        transaction.get(receiptRefB),
+      ]);
+      expect(existingState.exists()).toBe(true);
+      expect(existingReceipt.exists()).toBe(true);
+      const payload = {
+        userId: "member-b", conversationId, lastReadMessageId: "message_two",
+        lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      };
+      transaction.set(stateRefB, payload);
+      transaction.set(receiptRefB, payload);
+    }));
+    await assertSucceeds(updateDoc(receiptRefA, {
+      lastReadMessageId: "message_two-2",
+      lastReadAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(receiptRefA, { userId: "member-b", lastReadAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(receiptRefA, { conversationId: "other-conversation", lastReadAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(receiptRefA, { lastReadMessageId: "message-three", updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(receiptRefA, { lastReadMessageId: "message-three", lastReadAt: Timestamp.fromMillis(1), updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "message-three",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(), extra: "forbidden",
+    }));
+    await assertFails(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "a".repeat(129),
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "bad/id",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(receiptRefA, {
+      userId: "member-a", conversationId, lastReadMessageId: "bad id",
+      lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(receiptRefA, {
+      lastReadMessageId: 123,
+      lastReadAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(receiptRefA));
   });
 
   it("keeps expiring-message queries denied until an expiry-aware trusted reader exists", async () => {

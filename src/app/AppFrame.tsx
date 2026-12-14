@@ -4,9 +4,19 @@ import { useAuth } from "../context/AuthContext";
 import { AppThemeButton } from "../components/AppThemeButton";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/Spinner";
-import { getUserProfile } from "../firebase/firestore";
+import { getUserProfile, subscribeConversations } from "../firebase/firestore";
+import { firebaseWebConfig } from "../firebase/client";
 import type { UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
+import {
+  clearAndroidBackgroundCredentials,
+  clearAndroidConversationNotification,
+  isAndroidNative,
+  markAndroidLastNotifiedMessage,
+  requestAndroidNotificationPermission,
+  showAndroidMessageNotification,
+  syncAndroidBackgroundCredentials,
+} from "../native/android";
 import caduxLogo from "../../assets/cadux-logo.png";
 
 export type RailSection = "messages" | "calls" | "contacts" | "files";
@@ -67,6 +77,135 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [switching, setSwitching] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchingFromUid = useRef<string | null>(null);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const activeConversationId = isConversationRoute
+    ? decodeURIComponent(location.pathname.slice(`${ROUTES.chat}/`.length).split("/")[0] ?? "")
+    : "";
+  const activeConversationRef = useRef(activeConversationId);
+  activeConversationRef.current = activeConversationId;
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    const openChat = (rawId?: string | null) => {
+      const targetId = typeof rawId === "string" && rawId.trim() ? rawId.trim() : window.__caduxPendingChatId?.trim();
+      if (!targetId) return;
+      delete window.__caduxPendingChatId;
+      navigateRef.current(`${ROUTES.chat}/${targetId}`);
+    };
+    openChat();
+    const onOpenChat = (event: Event) => {
+      const detail = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : null;
+      openChat(detail);
+    };
+    window.addEventListener("cadux:open-chat", onOpenChat);
+    return () => window.removeEventListener("cadux:open-chat", onOpenChat);
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroidNative() || !activeConversationId) return;
+    const clearVisibleNotification = () => {
+      if (document.visibilityState === "visible") {
+        void clearAndroidConversationNotification(activeConversationId);
+      }
+    };
+    clearVisibleNotification();
+    document.addEventListener("visibilitychange", clearVisibleNotification);
+    return () => document.removeEventListener("visibilitychange", clearVisibleNotification);
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    if (!isAndroidNative() || !user) return;
+    let active = true;
+    const knownLastMessageIds = new Map<string, string>();
+    const senderNameCache = new Map<string, string>();
+    let seeded = false;
+
+    void requestAndroidNotificationPermission();
+    if (firebaseWebConfig?.apiKey && firebaseWebConfig?.projectId && user.refreshToken) {
+      void syncAndroidBackgroundCredentials({
+        apiKey: firebaseWebConfig.apiKey,
+        projectId: firebaseWebConfig.projectId,
+        uid: user.uid,
+        refreshToken: user.refreshToken,
+      });
+    }
+
+    const resolveSenderName = async (senderId: string): Promise<string> => {
+      const cached = senderNameCache.get(senderId);
+      if (cached) return cached;
+      try {
+        const senderProfile = await getUserProfile(senderId);
+        const resolved = senderProfile?.displayName?.trim()
+          || (senderProfile?.username ? `@${senderProfile.username}` : "")
+          || "Cadux";
+        senderNameCache.set(senderId, resolved);
+        return resolved;
+      } catch {
+        return "Cadux";
+      }
+    };
+
+    const unsubscribe = subscribeConversations(user.uid, (conversations) => {
+      if (!active) return;
+      if (!seeded) {
+        seeded = true;
+        for (const conv of conversations) {
+          if (conv.lastMessageId) {
+            knownLastMessageIds.set(conv.id, conv.lastMessageId);
+            void markAndroidLastNotifiedMessage(conv.id, conv.lastMessageId);
+          }
+        }
+        return;
+      }
+
+      for (const conv of conversations) {
+        const messageId = conv.lastMessageId;
+        if (!messageId) continue;
+        if (knownLastMessageIds.get(conv.id) === messageId) continue;
+        knownLastMessageIds.set(conv.id, messageId);
+
+        const incoming = Boolean(
+          conv.lastMessageSenderId
+          && conv.lastMessageSenderId !== user.uid
+          && conv.lastMessageSenderId !== "deleted-account",
+        );
+        let muted = false;
+        try {
+          muted = localStorage.getItem(`cadux-muted-${user.uid}-${conv.id}`) === "1";
+        } catch {
+          muted = false;
+        }
+        const viewingNow = document.visibilityState === "visible" && activeConversationRef.current === conv.id;
+        const previewText = conv.lastMessageText?.trim() ?? "";
+
+        if (!incoming || muted || viewingNow || !previewText || previewText === "Message deleted") {
+          void markAndroidLastNotifiedMessage(conv.id, messageId);
+          continue;
+        }
+
+        const senderId = conv.lastMessageSenderId!;
+        const isGroup = conv.kind === "group";
+        const conversationTitle = conv.title?.trim() || "Group chat";
+        void resolveSenderName(senderId).then((senderName) => {
+          if (!active) return;
+          void showAndroidMessageNotification({
+            conversationId: conv.id,
+            senderName,
+            conversationTitle: isGroup ? conversationTitle : senderName,
+            messageText: previewText,
+            messageId,
+            isGroup,
+          });
+        });
+      }
+    }, () => undefined);
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.uid, user?.refreshToken]);
 
   useEffect(() => {
     document.documentElement.classList.add("is-cadux-app");
@@ -146,6 +285,9 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setProfile(null);
     try {
       await signOut();
+      if (isAndroidNative()) {
+        void clearAndroidBackgroundCredentials();
+      }
       setMenuOpen(false);
     } catch {
       setMenuError("Cadux could not end this session. Try again or reload the page.");

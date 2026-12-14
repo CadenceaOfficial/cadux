@@ -23,6 +23,12 @@ const mocks = vi.hoisted(() => ({
     cb({ progress: 50, bytesDownloaded: 2250000, totalBytes: 4500000 });
     return { remove: vi.fn(async () => undefined) };
   }),
+  pluginRequestNotificationPermission: vi.fn(async () => ({ granted: true })),
+  pluginShowMessageNotification: vi.fn(async () => undefined),
+  pluginMarkLastNotifiedMessage: vi.fn(async () => undefined),
+  pluginClearConversationNotification: vi.fn(async () => undefined),
+  pluginSyncBackgroundCredentials: vi.fn(async () => undefined),
+  pluginClearBackgroundCredentials: vi.fn(async () => undefined),
   signInWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
   signInWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
   reauthenticateWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
@@ -44,6 +50,16 @@ vi.mock("@capacitor/core", () => ({
         checkForUpdate: mocks.pluginCheckForUpdate,
         downloadAndInstall: mocks.pluginDownloadAndInstall,
         addListener: mocks.pluginAddListener,
+      };
+    }
+    if (name === "CaduxNotifications") {
+      return {
+        requestPermission: mocks.pluginRequestNotificationPermission,
+        showMessageNotification: mocks.pluginShowMessageNotification,
+        markLastNotifiedMessage: mocks.pluginMarkLastNotifiedMessage,
+        clearConversationNotification: mocks.pluginClearConversationNotification,
+        syncBackgroundCredentials: mocks.pluginSyncBackgroundCredentials,
+        clearBackgroundCredentials: mocks.pluginClearBackgroundCredentials,
       };
     }
     return {};
@@ -81,10 +97,16 @@ vi.mock("firebase/auth", () => {
 import { reauthenticateWithGoogle, signInWithGoogle } from "../../src/firebase/auth";
 import {
   checkAndroidUpdate,
+  clearAndroidBackgroundCredentials,
+  clearAndroidConversationNotification,
   downloadAndInstallAndroidUpdate,
   getAndroidAppInfo,
   isAndroidNative,
+  markAndroidLastNotifiedMessage,
   registerAndroidBackHandler,
+  requestAndroidNotificationPermission,
+  showAndroidMessageNotification,
+  syncAndroidBackgroundCredentials,
 } from "../../src/native/android";
 
 describe("Android native bridge", () => {
@@ -177,5 +199,60 @@ describe("Android native bridge", () => {
     const status = await downloadAndInstallAndroidUpdate(update!.downloadUrl, (p) => progressEvents.push(p.progress));
     expect(status).toBe("installer_opened");
     expect(progressEvents).toEqual([50]);
+  });
+
+  it("gates Android message notification helpers on native platform and forwards payloads", async () => {
+    expect(await requestAndroidNotificationPermission()).toBe(false);
+    await showAndroidMessageNotification({
+      conversationId: "conv-1",
+      senderName: "Alex",
+      conversationTitle: "Alex",
+      messageText: "Hello there",
+      messageId: "msg-1",
+    });
+    expect(mocks.pluginShowMessageNotification).not.toHaveBeenCalled();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    expect(await requestAndroidNotificationPermission()).toBe(true);
+    await showAndroidMessageNotification({
+      conversationId: "conv-1",
+      senderName: "Alex",
+      conversationTitle: "Alex",
+      messageText: "Hello there",
+      messageId: "msg-1",
+      isGroup: false,
+    });
+    expect(mocks.pluginShowMessageNotification).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      senderName: "Alex",
+      conversationTitle: "Alex",
+      messageText: "Hello there",
+      messageId: "msg-1",
+      isGroup: false,
+    });
+
+    await markAndroidLastNotifiedMessage("conv-1", "msg-2");
+    expect(mocks.pluginMarkLastNotifiedMessage).toHaveBeenCalledWith({ conversationId: "conv-1", messageId: "msg-2" });
+
+    await clearAndroidConversationNotification("conv-1");
+    expect(mocks.pluginClearConversationNotification).toHaveBeenCalledWith({ conversationId: "conv-1" });
+
+    await syncAndroidBackgroundCredentials({
+      apiKey: "key-1",
+      projectId: "proj-1",
+      uid: "user-1",
+      refreshToken: "refresh-1",
+    });
+    expect(mocks.pluginSyncBackgroundCredentials).toHaveBeenCalledWith({
+      apiKey: "key-1",
+      projectId: "proj-1",
+      uid: "user-1",
+      refreshToken: "refresh-1",
+    });
+
+    await clearAndroidBackgroundCredentials();
+    expect(mocks.pluginClearBackgroundCredentials).toHaveBeenCalledTimes(1);
   });
 });

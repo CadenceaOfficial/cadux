@@ -23,6 +23,7 @@ import {
   saveTheme,
   sendMessage,
   subscribeConversations,
+  subscribeConversationReadReceipts,
   subscribeMessages,
   subscribeConversationViewStates,
   updateDisappearingDuration,
@@ -31,7 +32,7 @@ import {
 } from "../firebase/firestore";
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
-import type { ChatMessage, Conversation, ThemeName, UserProfile } from "../domain/models";
+import type { ChatMessage, Conversation, ConversationReadReceipt, ThemeName, UserProfile } from "../domain/models";
 import type { ConversationViewState } from "../firebase/firestore";
 import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
 import { useAuth } from "../context/AuthContext";
@@ -651,7 +652,20 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
   );
 }
 
-function MessageRow({ message, own, senderName, senderAvatar, grouped, onContext }: { message: ChatMessage; own: boolean; senderName: string; senderAvatar: string; grouped: boolean; onContext: (message: ChatMessage, rect: DOMRect) => void }) {
+function MessageStatusLines({ seen, pending }: { seen: boolean; pending: boolean }) {
+  return (
+    <span
+      className={`msg-tick msg-lines${seen ? " is-seen" : ""}`}
+      aria-label={pending ? "Sending" : seen ? "Seen" : "Sent"}
+      title={pending ? "Sending" : seen ? "Seen" : "Sent"}
+    >
+      <span className="msg-line-bar" />
+      {seen && <span className="msg-line-bar" />}
+    </span>
+  );
+}
+
+function MessageRow({ message, own, seen, showTrailingStatus, senderName, senderAvatar, grouped, onContext }: { message: ChatMessage; own: boolean; seen: boolean; showTrailingStatus: boolean; senderName: string; senderAvatar: string; grouped: boolean; onContext: (message: ChatMessage, rect: DOMRect) => void }) {
   const bubbleRef = useRef<HTMLParagraphElement>(null);
   const holdTimer = useRef<number | null>(null);
   const holdTriggered = useRef(false);
@@ -679,12 +693,17 @@ function MessageRow({ message, own, senderName, senderAvatar, grouped, onContext
           <div className="message-meta">
             <strong>{own ? "You" : senderName}</strong>
             <time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time>
-            {own && <span className="msg-tick" aria-label={message.createdAt ? "Sent" : "Sending"}><Icon name={message.createdAt ? "check-check" : "check"} /></span>}
+            {own && <MessageStatusLines seen={seen} pending={!message.createdAt} />}
           </div>
         )}
         <div className="message-bubble-wrap">
           <p ref={bubbleRef} className="message-bubble" tabIndex={0} aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`} onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); openMenu(); } }} onContextMenu={(event) => { event.preventDefault(); if (holdTriggered.current) { holdTriggered.current = false; return; } openMenu(); }} onPointerDown={(event) => { holdTriggered.current = false; if (event.pointerType === "touch") startTouchHold(); }} onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold} onTouchStart={startTouchHold} onTouchEnd={cancelHold} onTouchCancel={cancelHold}>{message.text}</p>
         </div>
+        {own && grouped && showTrailingStatus && (
+          <div className="message-status-trailing">
+            <MessageStatusLines seen={seen} pending={!message.createdAt} />
+          </div>
+        )}
         {message.expiresAt && <span className="message-expiry">Expires {formatClock(message.expiresAt)}</span>}
       </div>
     </article>
@@ -923,6 +942,7 @@ export function ChatPage() {
   const [attachNoticeOpen, setAttachNoticeOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [memberStates, setMemberStates] = useState<Record<string, ConversationViewState>>({});
+  const [readReceipts, setReadReceipts] = useState<Record<string, ConversationReadReceipt>>({});
   const [contextMenu, setContextMenu] = useState<{ message: ChatMessage; left: number; top: number; own: boolean } | null>(null);
   const [actionToast, setActionToast] = useState("");
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
@@ -950,6 +970,21 @@ export function ChatPage() {
     if (!threadSearchOpen || !term) return visibleMessages;
     return visibleMessages.filter((message) => message.text.toLowerCase().includes(term));
   }, [threadSearch, threadSearchOpen, visibleMessages]);
+  const messageIndexMap = useMemo(() => new Map(messages.map((item, idx) => [item.id, idx])), [messages]);
+  const peerReceipts = useMemo(
+    () => Object.values(readReceipts).filter((receipt) => receipt.userId !== user?.uid),
+    [readReceipts, user?.uid],
+  );
+  function isMessageSeenByPeer(message: ChatMessage): boolean {
+    if (!message.createdAt || !peerReceipts.length) return false;
+    const msgIdx = messageIndexMap.get(message.id);
+    const msgMillis = message.createdAt.toMillis();
+    return peerReceipts.some((receipt) => {
+      const receiptIdx = messageIndexMap.get(receipt.lastReadMessageId);
+      if (msgIdx !== undefined && receiptIdx !== undefined && receiptIdx >= msgIdx) return true;
+      return Boolean(receipt.lastReadAt && receipt.lastReadAt.toMillis() >= msgMillis);
+    });
+  }
   const readUpdates = useRef(new Map<string, { messageId: string; promise: Promise<boolean> }>());
   const showInlineDetails = Boolean(selected && inlineDetailsViewport && detailsDesktopOpen);
   const showDrawerDetails = Boolean(selected && !inlineDetailsViewport && detailsDrawerOpen);
@@ -1028,6 +1063,13 @@ export function ChatPage() {
     });
   }, [conversationId, selectedId, selectedDisappearingSeconds]);
 
+  useEffect(() => {
+    if (!conversationId || !selectedId) { setReadReceipts({}); return; }
+    return subscribeConversationReadReceipts(conversationId, setReadReceipts, (caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] read receipt subscription failed", caught);
+    });
+  }, [conversationId, selectedId]);
+
   useLayoutEffect(() => {
     if (!selected || messagesConversationId !== selected.id || messageLoading) {
       if (!selected) lastRenderedMessage.current = { conversationId: "", messageId: null };
@@ -1059,12 +1101,20 @@ export function ChatPage() {
   useEffect(() => {
     if (!user || !selected || !selected.memberIds.includes(user.uid)
       || messagesConversationId !== selected.id || messageLoading
-      || document.visibilityState !== "visible" || !selected.lastMessageId
+      || !selected.lastMessageId
       || (!messages.some((message) => message.id === selected.lastMessageId) && selected.lastMessageText !== "Message deleted")
       || memberStates[selected.id]?.lastReadMessageId === selected.lastMessageId) return;
-    void markReadOnce(selected.id, user.uid, selected.lastMessageId).catch((caught) => {
-      if (import.meta.env.DEV) console.error("[cadux] conversation read-state update failed", caught);
-    });
+
+    const markVisibleRead = () => {
+      if (document.visibilityState !== "visible") return;
+      void markReadOnce(selected.id, user.uid, selected.lastMessageId!).catch((caught) => {
+        if (import.meta.env.DEV) console.error("[cadux] conversation read-state update failed", caught);
+      });
+    };
+
+    markVisibleRead();
+    document.addEventListener("visibilitychange", markVisibleRead);
+    return () => document.removeEventListener("visibilitychange", markVisibleRead);
   }, [user?.uid, selected?.id, selected?.lastMessageId, selected?.lastMessageText, messagesConversationId, messageLoading, memberStates, messages]);
 
   useEffect(() => {
@@ -1295,16 +1345,21 @@ export function ChatPage() {
                 )}
                 {displayedMessages.map((message, index) => {
                   const previous = displayedMessages[index - 1];
+                  const next = displayedMessages[index + 1];
                   const day = formatDayLabel(message.createdAt);
                   const prevDay = previous ? formatDayLabel(previous.createdAt) : null;
+                  const nextDay = next ? formatDayLabel(next.createdAt) : null;
                   const showDay = !previous || day.key !== prevDay?.key;
                   const grouped = Boolean(!showDay && previous && previous.kind !== "system" && message.kind !== "system" && previous.senderId === message.senderId);
+                  const isLastInGroup = !next || next.kind === "system" || next.senderId !== message.senderId || nextDay?.key !== day.key;
                   const senderId = message.senderId;
+                  const own = senderId === user?.uid;
+                  const seen = own ? isMessageSeenByPeer(message) : false;
                   const senderName = senderId === "deleted-account" ? "Deleted Account" : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? peerNames[0] ?? "Cadux member");
                   return (
                     <div key={message.id} className="message-group-item">
                       {showDay && <div className="thread-day"><span>{day.label}</span></div>}
-                      <MessageRow message={message} own={senderId === user?.uid} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />
+                      <MessageRow message={message} own={own} seen={seen} showTrailingStatus={isLastInGroup} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />
                     </div>
                   );
                 })}

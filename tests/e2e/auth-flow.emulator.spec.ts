@@ -239,6 +239,9 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.locator(".message-composer textarea").fill("Reply from the first account");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  const replyRow = page.locator(".message-row.is-own").filter({ hasText: "Reply from the first account" });
+  await expect(replyRow.locator(".msg-lines")).toHaveAttribute("aria-label", "Sent");
+  await expect(replyRow.locator(".msg-line-bar")).toHaveCount(1);
   await expect(page.locator(".message-composer textarea")).toHaveValue("");
   await expect(page.locator(".inline-error")).toHaveCount(0);
   const accountAReplyConversation = page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` });
@@ -273,6 +276,9 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` }).click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
+  const seenReplyRow = page.locator(".message-row.is-own").filter({ hasText: "Reply from the first account" });
+  await expect(seenReplyRow.locator(".msg-lines")).toHaveAttribute("aria-label", "Seen");
+  await expect(seenReplyRow.locator(".msg-line-bar")).toHaveCount(2);
 
   // A separate synthetic account sends into a live Account A session. Verify
   // the view follows incoming updates at the bottom, but stays put in history.
