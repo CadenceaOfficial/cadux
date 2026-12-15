@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import { Icon } from "./Icon";
+import { AvatarBadge } from "./AvatarBadge";
 import {
   DEFAULT_NOTE_COLOR,
   NOTE_COLORS,
@@ -10,19 +11,21 @@ import {
   noteValidationError,
   type NoteColorId,
 } from "../domain/notes";
-import type { UserNote } from "../domain/models";
+import type { UserNote, UserProfile } from "../domain/models";
 
 export interface ConnectedNotePeer {
   uid: string;
   name: string;
   username?: string;
   avatar: string;
+  profile?: Partial<Pick<UserProfile, "profileAvatar" | "avatarSource" | "googlePhotoUrl" | "accountStatus">> | null;
   conversationId?: string;
 }
 
 interface CaduxNotesSectionProps {
   currentUserId: string;
   currentUserAvatar: string;
+  currentUserProfile?: Partial<Pick<UserProfile, "profileAvatar" | "avatarSource" | "googlePhotoUrl" | "accountStatus">> | null;
   peers: ConnectedNotePeer[];
   notesByUser: Record<string, UserNote>;
   notesError?: string;
@@ -49,6 +52,7 @@ function formatNoteTimestamp(note: UserNote | undefined): string {
 export function CaduxNotesSection({
   currentUserId,
   currentUserAvatar,
+  currentUserProfile = null,
   peers,
   notesByUser,
   notesError = "",
@@ -164,7 +168,7 @@ export function CaduxNotesSection({
               </span>
             </span>
             <span className="note-avatar-wrap">
-              <span className="note-avatar" aria-hidden="true">{currentUserAvatar}</span>
+              <AvatarBadge className="note-avatar" profile={currentUserProfile} emoji={currentUserAvatar} />
               {!ownNote && (
                 <span className="note-add-badge" aria-hidden="true">
                   <Icon name="plus" />
@@ -196,7 +200,7 @@ export function CaduxNotesSection({
                   </span>
                 </span>
                 <span className="note-avatar-wrap">
-                  <span className="note-avatar" aria-hidden="true">{peer.avatar}</span>
+                  <AvatarBadge className="note-avatar" profile={peer.profile} emoji={peer.avatar} />
                 </span>
                 <span className="note-author-name">{peer.name}</span>
               </button>
@@ -243,7 +247,7 @@ export function CaduxNotesSection({
                     <span className="note-cloud-dot note-cloud-dot--sm" />
                   </span>
                 </span>
-                <span className="note-avatar note-avatar--preview" aria-hidden="true">{currentUserAvatar}</span>
+                <AvatarBadge className="note-avatar note-avatar--preview" profile={currentUserProfile} emoji={currentUserAvatar} />
                 <span className="note-author-name">Your note</span>
               </div>
             </div>
@@ -344,7 +348,7 @@ export function CaduxNotesSection({
           <div className="note-modal note-modal--viewer" role="dialog" aria-modal="true" aria-labelledby="note-viewer-title">
             <div className="note-modal-head">
               <div className="note-viewer-author">
-                <span className="note-avatar note-avatar--viewer" aria-hidden="true">{viewedPeer.avatar}</span>
+                <AvatarBadge className="note-avatar note-avatar--viewer" profile={viewedPeer.profile} emoji={viewedPeer.avatar} />
                 <div>
                   <h2 id="note-viewer-title">{viewedPeer.name}</h2>
                   <p className="small-note">

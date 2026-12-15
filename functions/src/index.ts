@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore, type DocumentReference } from "firebase-admin/firestore";
 import { initializeApp } from "firebase-admin/app";
-import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { getMessaging } from "firebase-admin/messaging";
+import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 
 initializeApp();
@@ -149,8 +150,150 @@ async function anonymizeProfileAndRemovePrivateData(uid: string): Promise<void> 
 
   if (profileSnapshot.exists) batch.delete(profileRef);
   await batch.commit();
-  await Promise.all([deleteUserPolicyRecords(uid), deleteUserNoteRecords(uid)]);
+  await Promise.all([deleteUserPolicyRecords(uid), deleteUserNoteRecords(uid), deleteUserNotificationTokens(uid)]);
 }
+
+async function deleteUserNotificationTokens(uid: string): Promise<void> {
+  const db = getFirestore();
+  const tokensRef = db.collection("users").doc(uid).collection("notificationTokens");
+  while (true) {
+    const page = await tokensRef.limit(450).get();
+    if (page.empty) break;
+    const batch = db.batch();
+    page.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+    await batch.commit();
+  }
+}
+
+export const sendCaduxPushNotificationsOnMessage = onDocumentCreated({
+  document: "conversations/{conversationId}/messages/{messageId}",
+  region: REGION,
+}, async (event) => {
+  const snapshot = event.data;
+  if (!snapshot) return;
+  const message = snapshot.data() as Record<string, unknown>;
+  const senderId = typeof message.senderId === "string" ? message.senderId : "";
+  const kind = typeof message.kind === "string" ? message.kind : "user";
+  const text = typeof message.text === "string" ? message.text.trim() : "";
+  if (!senderId || senderId === "system" || senderId === DELETED_SENDER_ID || kind === "system" || !text) {
+    return;
+  }
+
+  const db = getFirestore();
+  const { conversationId, messageId } = event.params;
+  const [conversationSnap, senderProfileSnap] = await Promise.all([
+    db.collection("conversations").doc(conversationId).get(),
+    db.collection("profiles").doc(senderId).get(),
+  ]);
+  if (!conversationSnap.exists) return;
+
+  const conversation = conversationSnap.data() ?? {};
+  const memberIds = Array.isArray(conversation.memberIds)
+    ? conversation.memberIds.filter((id): id is string => typeof id === "string" && id !== senderId && Boolean(id))
+    : [];
+  if (memberIds.length === 0) return;
+
+  const senderData = senderProfileSnap.data() ?? {};
+  const senderName = typeof senderData.username === "string" && senderData.username
+    ? `@${senderData.username}`
+    : (typeof senderData.displayName === "string" && senderData.displayName ? senderData.displayName : "Cadux");
+  const isGroup = conversation.kind === "group";
+  const groupTitle = typeof conversation.title === "string" && conversation.title.trim() ? conversation.title.trim() : "Group chat";
+  const title = isGroup ? groupTitle : senderName;
+
+  const invalidTokenRefs: DocumentReference[] = [];
+  const messagesToSend: Array<{
+    token: string;
+    tokenRef: DocumentReference;
+    notification: { title: string; body: string };
+    data: Record<string, string>;
+    android: { priority: "high"; notification: { channelId: string; tag: string } };
+    webpush: { fcmOptions: { link: string } };
+  }> = [];
+
+  await Promise.all(memberIds.map(async (recipientId) => {
+    const [settingsSnap, memberStateSnap, tokensSnap] = await Promise.all([
+      db.collection("user_settings").doc(recipientId).get(),
+      db.collection("conversations").doc(conversationId).collection("memberState").doc(recipientId).get(),
+      db.collection("users").doc(recipientId).collection("notificationTokens").limit(10).get(),
+    ]);
+    if (tokensSnap.empty) return;
+
+    const settings = settingsSnap.data() ?? {};
+    const memberState = memberStateSnap.data() ?? {};
+    if (settings.notificationsEnabled === false || memberState.muted === true) return;
+
+    const showPreview = settings.showMessagePreview !== false;
+    const rawPreview = showPreview
+      ? (text.length > 160 ? `${text.slice(0, 157)}...` : text)
+      : "New message";
+    const body = isGroup && showPreview ? `${senderName}: ${rawPreview}` : rawPreview;
+
+    tokensSnap.docs.forEach((tokenDoc) => {
+      const tokenValue = tokenDoc.data()?.token;
+      if (typeof tokenValue !== "string" || !tokenValue) return;
+      messagesToSend.push({
+        token: tokenValue,
+        tokenRef: tokenDoc.ref,
+        notification: { title, body },
+        data: {
+          conversationId,
+          messageId,
+          senderId,
+          senderName,
+          conversationTitle: title,
+          previewText: rawPreview,
+          isGroup: isGroup ? "true" : "false",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "cadux_messages",
+            tag: `cadux-${conversationId}`,
+          },
+        },
+        webpush: {
+          fcmOptions: {
+            link: `/app/chat/${encodeURIComponent(conversationId)}`,
+          },
+        },
+      });
+    });
+  }));
+
+  if (messagesToSend.length === 0) return;
+
+  try {
+    const response = await getMessaging().sendEach(
+      messagesToSend.map(({ token, notification, data, android, webpush }) => ({
+        token,
+        notification,
+        data,
+        android,
+        webpush,
+      })),
+    );
+    response.responses.forEach((result, index) => {
+      const code = result.error?.code ?? "";
+      if (
+        !result.success
+        && (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token")
+      ) {
+        invalidTokenRefs.push(messagesToSend[index].tokenRef);
+      }
+    });
+    if (invalidTokenRefs.length > 0) {
+      const cleanupBatch = db.batch();
+      invalidTokenRefs.forEach((ref) => cleanupBatch.delete(ref));
+      await cleanupBatch.commit();
+    }
+  } catch (error) {
+    console.warn("Push dispatch skipped", {
+      operation: "message-notification",
+      errorCode: typeof error === "object" && error !== null && "code" in error ? error.code : "unknown",
+    });
+  }
+});
 
 async function finalizeDeletion(uid: string, jobRef: DocumentReference): Promise<void> {
   try {

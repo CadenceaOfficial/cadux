@@ -20,11 +20,18 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
-import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, UserNote, UserProfile, UserSettings } from "../domain/models";
+import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, MessageReplyMetadata, UserNote, UserProfile, UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
+import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { DEFAULT_NOTE_COLOR, isNoteColorId, normalizeNoteText, noteValidationError, type NoteColorId } from "../domain/notes";
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
+import {
+  computeBackoffWithJitter,
+  isTransientConnectionError,
+  recordConnectionDiagnostic,
+  runWithConnectionRecovery,
+} from "./connection";
 
 export interface OnboardingInput {
   user: User;
@@ -131,13 +138,100 @@ export async function changeUsername(userId: string, value: string): Promise<voi
   });
 }
 
+function subscribeWithReconnect(
+  attach: (onReconnectError: (error: Error) => void) => Unsubscribe,
+  onFatalError: (error: Error) => void,
+  contextLabel: string,
+): Unsubscribe {
+  let active = true;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+  let currentUnsub: Unsubscribe = () => undefined;
+
+  const clearTimer = () => {
+    if (retryTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const start = () => {
+    if (!active) return;
+    clearTimer();
+    try {
+      currentUnsub();
+    } catch {
+      // Ignore cleanup errors on superseded listeners.
+    }
+    currentUnsub = attach((error) => {
+      if (!active) return;
+      if (isTransientConnectionError(error) && attempt < 6) {
+        attempt += 1;
+        const delayMs = computeBackoffWithJitter(attempt - 1, 600, 12000);
+        recordConnectionDiagnostic({
+          stage: "firestore-sync",
+          status: "retry",
+          attempt,
+          durationMs: delayMs,
+          code: typeof error === "object" && error !== null && "code" in error ? String(error.code) : "listener",
+          message: `${contextLabel}: ${error.message}`,
+        });
+        clearTimer();
+        if (typeof window !== "undefined") {
+          retryTimer = window.setTimeout(start, delayMs);
+        } else {
+          onFatalError(error);
+        }
+        return;
+      }
+      recordConnectionDiagnostic({
+        stage: "firestore-sync",
+        status: "error",
+        attempt: Math.max(1, attempt),
+        durationMs: 0,
+        code: typeof error === "object" && error !== null && "code" in error ? String(error.code) : "listener",
+        message: `${contextLabel}: ${error.message}`,
+      });
+      onFatalError(error);
+    });
+  };
+
+  const onNetworkOrResume = () => {
+    if (!active || retryTimer === null) return;
+    start();
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onNetworkOrResume);
+    window.addEventListener("cadux:app-resume", onNetworkOrResume);
+  }
+
+  start();
+
+  return () => {
+    active = false;
+    clearTimer();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onNetworkOrResume);
+      window.removeEventListener("cadux:app-resume", onNetworkOrResume);
+    }
+    currentUnsub();
+  };
+}
+
 export async function getUserProfile(userId: string): Promise<UserProfile | null> {
-  const snapshot = await getDoc(doc(requireFirestore(), "profiles", userId));
+  const snapshot = await runWithConnectionRecovery(
+    () => getDoc(doc(requireFirestore(), "profiles", userId)),
+    { stage: "firestore-sync", maxAttempts: 2, timeoutMs: 7000 },
+  );
   return snapshot.exists() ? snapshot.data() as UserProfile : null;
 }
 
 export async function getUserSettings(userId: string): Promise<UserSettings | null> {
-  const snapshot = await getDoc(doc(requireFirestore(), "user_settings", userId));
+  const snapshot = await runWithConnectionRecovery(
+    () => getDoc(doc(requireFirestore(), "user_settings", userId)),
+    { stage: "firestore-sync", maxAttempts: 2, timeoutMs: 7000 },
+  );
   return snapshot.exists() ? snapshot.data() as UserSettings : null;
 }
 
@@ -152,8 +246,37 @@ export async function updateProfileAvatar(userId: string, avatar: ProfileAvatar)
   if (!PROFILE_AVATARS.includes(avatar)) throw new Error("Choose an avatar from the available emoji.");
   await updateDoc(doc(requireFirestore(), "profiles", userId), {
     profileAvatar: avatar,
+    avatarSource: "emoji",
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function updateGoogleProfileAvatar(userId: string, googlePhotoUrl: string, fallbackEmoji?: ProfileAvatar): Promise<void> {
+  if (!isValidGooglePhotoUrl(googlePhotoUrl)) {
+    throw new Error("A valid Google account profile photo URL could not be verified.");
+  }
+  const updates: Record<string, unknown> = {
+    avatarSource: "google",
+    googlePhotoUrl,
+    updatedAt: serverTimestamp(),
+  };
+  if (fallbackEmoji && PROFILE_AVATARS.includes(fallbackEmoji)) {
+    updates.profileAvatar = fallbackEmoji;
+  }
+  await updateDoc(doc(requireFirestore(), "profiles", userId), updates);
+}
+
+export function subscribeUserProfile(
+  userId: string,
+  onValue: (profile: UserProfile | null) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const ref = doc(requireFirestore(), "profiles", userId);
+  return subscribeWithReconnect(
+    (onReconnectError) => onSnapshot(ref, (snap) => onValue(snap.exists() ? snap.data() as UserProfile : null), onReconnectError),
+    onError ?? (() => undefined),
+    "subscribeUserProfile",
+  );
 }
 
 export async function saveTheme(userId: string, theme: "light" | "dark"): Promise<void> {
@@ -165,6 +288,55 @@ export async function saveTheme(userId: string, theme: "light" | "dark"): Promis
   } else {
     await setDoc(reference, { theme, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   }
+}
+
+export async function saveNotificationSettings(
+  userId: string,
+  settings: { notificationsEnabled?: boolean; inAppNotifications?: boolean; showMessagePreview?: boolean },
+  fallbackTheme: ThemeName = "dark",
+): Promise<void> {
+  const db = requireFirestore();
+  const reference = doc(db, "user_settings", userId);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) {
+      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (typeof settings.notificationsEnabled === "boolean") updates.notificationsEnabled = settings.notificationsEnabled;
+      if (typeof settings.inAppNotifications === "boolean") updates.inAppNotifications = settings.inAppNotifications;
+      if (typeof settings.showMessagePreview === "boolean") updates.showMessagePreview = settings.showMessagePreview;
+      transaction.update(reference, updates);
+    } else {
+      transaction.set(reference, {
+        theme: fallbackTheme,
+        notificationsEnabled: settings.notificationsEnabled ?? true,
+        inAppNotifications: settings.inAppNotifications ?? true,
+        showMessagePreview: settings.showMessagePreview ?? true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+}
+
+async function notificationTokenDocId(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 40);
+}
+
+export async function saveNotificationToken(userId: string, token: string, platform: "web" | "android"): Promise<void> {
+  if (!userId || userId.includes("/") || !token || token.length > 512) return;
+  const docId = await notificationTokenDocId(token);
+  await setDoc(doc(requireFirestore(), "users", userId, "notificationTokens", docId), {
+    token,
+    platform,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function removeNotificationToken(userId: string, token: string): Promise<void> {
+  if (!userId || userId.includes("/") || !token) return;
+  const docId = await notificationTokenDocId(token);
+  await deleteDoc(doc(requireFirestore(), "users", userId, "notificationTokens", docId)).catch(() => undefined);
 }
 
 export async function findProfileById(userId: string): Promise<UserProfile | null> {
@@ -374,7 +546,7 @@ export function subscribeConversations(
     where("memberIds", "array-contains", userId),
     limit(50),
   );
-  return onSnapshot(conversationsQuery, (snapshot) => {
+  return subscribeWithReconnect((onReconnectError) => onSnapshot(conversationsQuery, (snapshot) => {
     // Use only the automatic memberIds array index. A composite index for
     // updatedAt may not have been deployed to the production Firebase project.
     const items = snapshot.docs.map((item) => ({ id: item.id, ...item.data() as Conversation }));
@@ -383,7 +555,7 @@ export function subscribeConversations(
       return updatedDifference || left.id.localeCompare(right.id);
     });
     onValue(items);
-  }, onError);
+  }, onReconnectError), onError, "subscribeConversations");
 }
 
 export function subscribeMessages(
@@ -397,37 +569,27 @@ export function subscribeMessages(
     return () => undefined;
   }
   const db = requireFirestore();
-  const messages = new Map<string, ChatMessage>();
-  let neverReady = false;
-  let neverError: Error | null = null;
-
-  const publish = () => {
-    if (neverError) return onError(neverError);
-    if (!neverReady) return;
-    onValue(Array.from(messages.values()).sort((left, right) =>
-      (left.createdAt?.toMillis?.() ?? 0) - (right.createdAt?.toMillis?.() ?? 0)));
-  };
-
   const base = collection(db, "conversations", conversationId, "messages");
   // Keep this to a single-field filter so message history also works when a
   // composite index release has not been deployed. Sort after receiving the
   // bounded snapshot.
   const permanentQuery = query(base, where("neverExpires", "==", true), limit(100));
 
-  const unsubs = [
-    onSnapshot(permanentQuery, (snapshot) => {
+  return subscribeWithReconnect((onReconnectError) => {
+    const messages = new Map<string, ChatMessage>();
+    return onSnapshot(permanentQuery, (snapshot) => {
       for (const [id, message] of messages) if (message.neverExpires) messages.delete(id);
       snapshot.docs.forEach((item) => messages.set(item.id, { id: item.id, ...item.data({ serverTimestamps: "estimate" }) as Omit<ChatMessage, "id"> }));
-      neverReady = true;
-      publish();
-    }, (error) => { neverError = error; publish(); }),
-  ];
-  return () => unsubs.forEach((unsubscribe) => unsubscribe());
+      onValue(Array.from(messages.values()).sort((left, right) =>
+        (left.createdAt?.toMillis?.() ?? 0) - (right.createdAt?.toMillis?.() ?? 0)));
+    }, onReconnectError);
+  }, onError, "subscribeMessages");
 }
 
 export interface ConversationViewState {
   lastReadMessageId: string | null;
   lastReadAt: Timestamp | null;
+  muted: boolean;
   nicknames: Record<string, string>;
   hiddenMessageIds: string[];
 }
@@ -441,36 +603,49 @@ export function subscribeConversationViewStates(
   const db = requireFirestore();
   const states = new Map<string, ConversationViewState>();
   const publish = (conversationId: string, patch: Partial<ConversationViewState>) => {
-    const current = states.get(conversationId) ?? { lastReadMessageId: null, lastReadAt: null, nicknames: {}, hiddenMessageIds: [] };
+    const current = states.get(conversationId) ?? { lastReadMessageId: null, lastReadAt: null, muted: false, nicknames: {}, hiddenMessageIds: [] };
     states.set(conversationId, { ...current, ...patch });
     onValue(Object.fromEntries(states));
   };
   const unsubs = conversationIds.map((conversationId) => {
     const memberState = doc(db, "conversations", conversationId, "memberState", userId);
-    const stateUnsubscribe = onSnapshot(memberState, (snapshot) => {
-      const value = snapshot.exists() ? snapshot.data() as ConversationMemberState : null;
-      publish(conversationId, {
-        lastReadMessageId: value?.lastReadMessageId ?? null,
-        lastReadAt: value?.lastReadAt ?? null,
-      });
-    }, onError);
+    const stateUnsubscribe = subscribeWithReconnect(
+      (onReconnectError) => onSnapshot(memberState, (snapshot) => {
+        const value = snapshot.exists() ? snapshot.data() as ConversationMemberState : null;
+        publish(conversationId, {
+          lastReadMessageId: value?.lastReadMessageId ?? null,
+          lastReadAt: value?.lastReadAt ?? null,
+          muted: value?.muted === true,
+        });
+      }, onReconnectError),
+      onError,
+      "memberState",
+    );
     const nicknamesQuery = query(
       collection(db, "conversations", conversationId, "memberState", userId, "nicknames"),
       where("userId", "==", userId),
       limit(20),
     );
-    const nicknameUnsubscribe = onSnapshot(nicknamesQuery, (snapshot) => {
-      publish(conversationId, {
-        nicknames: Object.fromEntries(snapshot.docs.map((item) => [item.id, String(item.data().nickname ?? "")])),
-      });
-    }, onError);
+    const nicknameUnsubscribe = subscribeWithReconnect(
+      (onReconnectError) => onSnapshot(nicknamesQuery, (snapshot) => {
+        publish(conversationId, {
+          nicknames: Object.fromEntries(snapshot.docs.map((item) => [item.id, String(item.data().nickname ?? "")])),
+        });
+      }, onReconnectError),
+      onError,
+      "nicknames",
+    );
     const hiddenQuery = query(
       collection(db, "conversations", conversationId, "memberState", userId, "hiddenMessages"),
       where("userId", "==", userId),
     );
-    const hiddenUnsubscribe = onSnapshot(hiddenQuery, (snapshot) => {
-      publish(conversationId, { hiddenMessageIds: snapshot.docs.map((item) => item.id) });
-    }, onError);
+    const hiddenUnsubscribe = subscribeWithReconnect(
+      (onReconnectError) => onSnapshot(hiddenQuery, (snapshot) => {
+        publish(conversationId, { hiddenMessageIds: snapshot.docs.map((item) => item.id) });
+      }, onReconnectError),
+      onError,
+      "hiddenMessages",
+    );
     return [stateUnsubscribe, nicknameUnsubscribe, hiddenUnsubscribe];
   }).flat();
   return () => unsubs.forEach((unsubscribe) => unsubscribe());
@@ -507,16 +682,52 @@ export async function markConversationRead(conversationId: string, userId: strin
       && existingReceipt.exists()
       && existingReceipt.data().lastReadMessageId === messageId
     ) return false;
-    const payload = {
+    const memberPayload: Record<string, unknown> = {
       userId,
       conversationId,
       lastReadMessageId: messageId,
       lastReadAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    transaction.set(reference, payload);
-    transaction.set(receiptReference, payload);
+    if (existing.exists() && typeof existing.data().muted === "boolean") {
+      memberPayload.muted = existing.data().muted;
+    }
+    const receiptPayload = {
+      userId,
+      conversationId,
+      lastReadMessageId: messageId,
+      lastReadAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    transaction.set(reference, memberPayload);
+    transaction.set(receiptReference, receiptPayload);
     return true;
+  });
+}
+
+export async function saveConversationMuteState(conversationId: string, userId: string, muted: boolean): Promise<void> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")) {
+    throw new Error("A valid conversation and account are required to update notification preferences.");
+  }
+  const db = requireFirestore();
+  const reference = doc(db, "conversations", conversationId, "memberState", userId);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) {
+      transaction.update(reference, {
+        muted,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      transaction.set(reference, {
+        userId,
+        conversationId,
+        lastReadMessageId: null,
+        lastReadAt: null,
+        muted,
+        updatedAt: serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -529,9 +740,13 @@ export function subscribeConversationReadReceipts(
     collection(requireFirestore(), "conversations", conversationId, "readReceipts"),
     limit(50),
   );
-  return onSnapshot(receiptsQuery, (snapshot) => {
-    onValue(Object.fromEntries(snapshot.docs.map((item) => [item.id, item.data() as ConversationReadReceipt])));
-  }, onError);
+  return subscribeWithReconnect(
+    (onReconnectError) => onSnapshot(receiptsQuery, (snapshot) => {
+      onValue(Object.fromEntries(snapshot.docs.map((item) => [item.id, item.data() as ConversationReadReceipt])));
+    }, onReconnectError),
+    onError,
+    "subscribeConversationReadReceipts",
+  );
 }
 
 export async function saveConversationNickname(
@@ -574,24 +789,45 @@ export async function hideMessageForMe(conversationId: string, userId: string, m
   });
 }
 
-export async function sendMessage(conversationId: string, userId: string, text: string): Promise<void> {
+export async function sendMessage(
+  conversationId: string,
+  userId: string,
+  text: string,
+  replyTo?: MessageReplyMetadata | null,
+): Promise<void> {
   const content = text.trim();
   if (!content || content.length > 4000) throw new Error("Messages must contain 1 to 4,000 characters.");
   const db = requireFirestore();
   const conversationRef = doc(db, "conversations", conversationId);
-  const conversation = await getDoc(conversationRef);
+  const conversation = await runWithConnectionRecovery(() => getDoc(conversationRef), {
+    stage: "firestore-sync",
+    maxAttempts: 2,
+    timeoutMs: 7000,
+  });
   if (!conversation.exists()) throw new Error("Conversation not found.");
   const durationSeconds = Number(conversation.data().disappearingAfterSeconds ?? 0);
   const neverExpires = durationSeconds === 0;
   const messageRef = doc(collection(db, "conversations", conversationId, "messages"));
-  const batch = writeBatch(db);
-  batch.set(messageRef, {
+  const messagePayload: Record<string, unknown> = {
     senderId: userId,
     text: content,
     createdAt: serverTimestamp(),
     neverExpires,
     expiresAt: neverExpires ? null : Timestamp.fromMillis(Date.now() + durationSeconds * 1000),
-  });
+  };
+  if (replyTo?.messageId && !replyTo.messageId.includes("/")) {
+    const cleanPreview = (replyTo.textPreview ?? "").trim().slice(0, 220);
+    const cleanSenderName = (replyTo.senderName ?? "").trim().slice(0, 80);
+    messagePayload.parentMessageId = replyTo.messageId;
+    messagePayload.replyTo = {
+      messageId: replyTo.messageId,
+      senderId: replyTo.senderId,
+      senderName: cleanSenderName || "Member",
+      textPreview: cleanPreview,
+    };
+  }
+  const batch = writeBatch(db);
+  batch.set(messageRef, messagePayload);
   batch.update(conversationRef, {
     lastMessageText: neverExpires ? content.slice(0, 4000) : "Disappearing message",
     lastMessageId: messageRef.id,

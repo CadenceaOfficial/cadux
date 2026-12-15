@@ -1,10 +1,16 @@
 import { expect, test } from "@playwright/test";
 
+async function clickEmulatorPopupAccount(popup: import("@playwright/test").Page, email: string) {
+  await popup.waitForLoadState("load");
+  await popup.getByText(email, { exact: true }).click();
+}
+
 async function createGoogleEmulatorAccount(page: import("@playwright/test").Page, displayName: string) {
   const email = `cadux-e2e-${crypto.randomUUID()}@example.test`;
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const popup = await popupPromise;
+  await popup.waitForLoadState("load");
   const addAccount = popup.getByRole("button", { name: "Add new account" });
   const emailInput = popup.locator("#email-input");
   await expect(addAccount).toBeVisible();
@@ -210,7 +216,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const backPopupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const backPopup = await backPopupPromise;
-  await backPopup.getByText(accountEmail, { exact: true }).click();
+  await clickEmulatorPopupAccount(backPopup, accountEmail);
   await expect(page).toHaveURL(/\/app\/chat$/);
   const unreadConversation = page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` });
   await expect(unreadConversation.locator(".conversation-unread-dot")).toBeVisible();
@@ -249,7 +255,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const secondPopupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const secondPopup = await secondPopupPromise;
-  await secondPopup.getByText(secondEmail, { exact: true }).click();
+  await clickEmulatorPopupAccount(secondPopup, secondEmail);
   await expect(page).toHaveURL(/\/app\/chat$/);
   const unreadReply = page.locator(".conversation-item").filter({ hasText: "My Best Friend 💚" });
   await expect(unreadReply.locator(".conversation-unread-dot")).toBeVisible();
@@ -266,7 +272,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const firstAgainPopupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const firstAgainPopup = await firstAgainPopupPromise;
-  await firstAgainPopup.getByText(accountEmail, { exact: true }).click();
+  await clickEmulatorPopupAccount(firstAgainPopup, accountEmail);
   await expect(page).toHaveURL(/\/app\/chat$/);
   await page.locator(".conversation-item").filter({ hasText: `@${secondUsername}` }).click();
   await expect(page).toHaveURL(new RegExp(`/app/chat/${conversationId}$`));
@@ -315,6 +321,43 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     await peer.getByRole("button", { name: "Send message" }).click();
     await expect(page.locator(".message-bubble").filter({ hasText: "Incoming while reading history" })).toBeVisible();
     await expect.poll(() => liveMessageList.evaluate((list) => list.scrollTop)).toBe(0);
+
+    // Real-time in-app notification arrives while browsing Settings without refreshing,
+    // and clicking the notification banner navigates back to that conversation.
+    await page.goto("/app/settings");
+    await expect(page).toHaveURL(/\/app\/settings$/);
+    await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+    await peerComposer.fill("Urgent real-time ping!");
+    await peer.getByRole("button", { name: "Send message" }).click();
+    const notifToast = page.locator(".cadux-notif-toast").filter({ hasText: "Urgent real-time ping!" });
+    await expect(notifToast).toBeVisible({ timeout: 15_000 });
+    await notifToast.locator(".cadux-notif-toast-main").click();
+    await expect(page).toHaveURL(new RegExp(`/app/chat/dm_[a-f0-9]{64}$`));
+    await expect(page.locator(".message-bubble").filter({ hasText: "Urgent real-time ping!" })).toBeVisible();
+
+    // Context menu Reply, continuous composer focus across sends, and expanded Unicode EmojiPicker
+    await page.locator(".message-bubble").filter({ hasText: "Urgent real-time ping!" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Reply" }).click();
+    await expect(page.getByRole("region", { name: "Reply preview" })).toContainText("Urgent real-time ping!");
+    const mainComposer = page.getByRole("textbox", { name: "Message..." });
+    await expect(mainComposer).toBeFocused();
+    await page.getByRole("button", { name: "Add an emoji" }).click();
+    const emojiDialog = page.getByRole("dialog", { name: "Choose an emoji" });
+    await expect(emojiDialog).toBeVisible();
+    await emojiDialog.getByRole("searchbox", { name: "Search emojis" }).fill("rocket");
+    await emojiDialog.getByRole("button", { name: "Insert rocket" }).click();
+    await expect(mainComposer).toBeFocused();
+    await mainComposer.type(" On my way");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(mainComposer).toHaveValue("");
+    await expect(mainComposer).toBeFocused();
+    const sentQuotedReply = page.locator(".message-row.is-own").filter({ hasText: "On my way" });
+    await expect(sentQuotedReply).toContainText("Urgent real-time ping!");
+    await expect(peer.locator(".message-bubble").filter({ hasText: "On my way" })).toContainText("Urgent real-time ping!");
+
+    // Clicking a quoted reply scrolls/highlights original message without runtime errors
+    await sentQuotedReply.locator(".message-reply-quote").click();
+    await expect(page.locator(".message-row.is-highlighted")).toContainText("Urgent real-time ping!");
 
     // Cadux Notes: create with custom color, receive live update on connected peer, edit, view, and delete.
     await page.getByRole("button", { name: "Add your Cadux note" }).click();
@@ -395,6 +438,12 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(390);
   await page.keyboard.press("Escape");
   await receivedBubble.dispatchEvent("touchend");
+  await page.getByRole("button", { name: "Add an emoji" }).click();
+  const mobileEmojiBounds = await page.getByRole("dialog", { name: "Choose an emoji" }).boundingBox();
+  expect(mobileEmojiBounds).not.toBeNull();
+  expect(mobileEmojiBounds!.x).toBeGreaterThanOrEqual(0);
+  expect(mobileEmojiBounds!.x + mobileEmojiBounds!.width).toBeLessThanOrEqual(390 + 0.5);
+  await page.keyboard.press("Escape");
 
   // Ensure the thread is taller than even a 1080p desktop viewport so scroll
   // containment can be verified at every desktop and mobile size.
@@ -599,6 +648,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   // Verify mobile emoji containment in Profile Selection and Settings-only theme persistence.
   await page.goto("/app/profile");
   await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page.getByText("Google Account Photo")).toBeVisible();
   await expect(page.locator(".emoji-choice").first()).toBeVisible();
   for (const mobile of [
     { width: 320, height: 568 },
@@ -663,7 +713,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const switchPopupPromise = page.waitForEvent("popup");
   await page.getByRole("menuitem", { name: "Switch account" }).click();
   const switchPopup = await switchPopupPromise;
-  await switchPopup.getByText(secondEmail, { exact: true }).click();
+  await clickEmulatorPopupAccount(switchPopup, secondEmail);
   await expect(page.getByText("Switching accounts")).toHaveCount(0, { timeout: 30_000 });
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.locator(".conversation-item")).toHaveCount(1);
@@ -676,7 +726,7 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   const reauthPopupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const reauthPopup = await reauthPopupPromise;
-  await reauthPopup.getByText(accountEmail, { exact: true }).click();
+  await clickEmulatorPopupAccount(reauthPopup, accountEmail);
   await expect(page).toHaveURL(/\/app\/chat$/);
   await expect(page.getByRole("heading", { name: "Your messages live here." })).toBeVisible();
   await page.getByRole("button", { name: "Open account menu" }).click();

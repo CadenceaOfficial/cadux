@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.Bridge;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -26,6 +27,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import org.json.JSONArray;
 
 @CapacitorPlugin(
     name = "CaduxNotifications",
@@ -65,10 +67,6 @@ public class CaduxNotificationsPlugin extends Plugin {
             }
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
                 resolvePermission(call, true);
-                return;
-            }
-            if (getPermissionState("notifications") == PermissionState.DENIED) {
-                resolvePermission(call, false);
                 return;
             }
             Bridge bridge = getBridge();
@@ -200,6 +198,28 @@ public class CaduxNotificationsPlugin extends Plugin {
                 .apply();
 
             scheduleSyncJob(context);
+        } catch (Exception ignored) {
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void syncNotificationPreferences(PluginCall call) {
+        try {
+            Context context = getContext();
+            if (context != null) {
+                boolean enabled = Boolean.TRUE.equals(call.getBoolean("notificationsEnabled", true));
+                boolean showPreview = Boolean.TRUE.equals(call.getBoolean("showMessagePreview", true));
+                JSArray muted = call.getArray("mutedConversationIds", new JSArray());
+                JSONArray mutedJson = muted != null ? muted : new JSONArray();
+                context
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("notificationsEnabled", enabled)
+                    .putBoolean("showMessagePreview", showPreview)
+                    .putString("mutedConversationIds", mutedJson.toString())
+                    .apply();
+            }
         } catch (Exception ignored) {
         }
         call.resolve();

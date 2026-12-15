@@ -1,8 +1,17 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
 import { ReCaptchaEnterpriseProvider, initializeAppCheck } from "firebase/app-check";
 import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth";
-import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from "firebase/firestore";
 import { connectFunctionsEmulator, getFunctions, type Functions } from "firebase/functions";
+import { recordConnectionDiagnostic } from "./connection";
 
 const env = import.meta.env;
 const emulatorRequested = env.VITE_USE_FIREBASE_EMULATORS === "true";
@@ -56,19 +65,47 @@ let functions: Functions | null = null;
 let appCheckStatus: "not-configured" | "initialized" | "emulator" = emulatorRequested ? "emulator" : "not-configured";
 
 if (appConfig) {
+  const initStart = typeof performance !== "undefined" ? performance.now() : 0;
   app = initializeApp(appConfig);
 
   const siteKey = env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
   if (!emulatorRequested && siteKey) {
-    initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(siteKey),
-      isTokenAutoRefreshEnabled: true,
-    });
-    appCheckStatus = "initialized";
+    try {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(siteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+      appCheckStatus = "initialized";
+    } catch (error) {
+      recordConnectionDiagnostic({
+        stage: "firebase-init",
+        status: "error",
+        attempt: 1,
+        durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : 0) - initStart),
+        code: "app-check-init",
+        message: error instanceof Error ? error.message : "App Check initialization skipped.",
+      });
+    }
   }
 
   auth = getAuth(app);
-  db = getFirestore(app);
+  try {
+    db = initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+      localCache: emulatorRequested
+        ? memoryLocalCache()
+        : persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
+  } catch {
+    try {
+      db = initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
+      });
+    } catch {
+      db = getFirestore(app);
+    }
+  }
   functions = getFunctions(app, "us-central1");
 
   if (emulatorRequested) {
@@ -76,6 +113,12 @@ if (appConfig) {
     connectFirestoreEmulator(db, "127.0.0.1", 8080);
     connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   }
+  recordConnectionDiagnostic({
+    stage: "firebase-init",
+    status: "ok",
+    attempt: 1,
+    durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : 0) - initStart),
+  });
 }
 
 export { app, auth, db, functions, appCheckStatus, emulatorRequested };

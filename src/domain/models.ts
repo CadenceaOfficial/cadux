@@ -3,11 +3,14 @@ import type { NoteColorId } from "./notes";
 
 export type ThemeName = "light" | "dark";
 export type ConversationKind = "direct" | "group";
+export type AvatarSource = "emoji" | "google";
 
 export interface UserProfile {
   displayName: string;
   username?: string;
   profileAvatar?: string;
+  avatarSource?: AvatarSource;
+  googlePhotoUrl?: string;
   accountStatus?: "active" | "pendingDeletion" | "deleted";
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -22,6 +25,9 @@ export interface PrivateUserRecord {
 
 export interface UserSettings {
   theme: ThemeName;
+  notificationsEnabled?: boolean;
+  inAppNotifications?: boolean;
+  showMessagePreview?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -46,6 +52,7 @@ export interface ConversationMemberState {
   conversationId: string;
   lastReadMessageId: string | null;
   lastReadAt: Timestamp | null;
+  muted?: boolean;
   updatedAt: Timestamp;
 }
 
@@ -65,11 +72,20 @@ export interface ConversationNickname {
   updatedAt: Timestamp;
 }
 
+export interface MessageReplyMetadata {
+  messageId: string;
+  senderId: string;
+  senderName?: string;
+  textPreview?: string;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;
   text: string;
   kind?: "user" | "system";
+  parentMessageId?: string;
+  replyTo?: MessageReplyMetadata;
   createdAt: Timestamp;
   neverExpires: boolean;
   expiresAt: Timestamp | null;

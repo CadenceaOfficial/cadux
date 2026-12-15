@@ -261,23 +261,50 @@ service cloud.firestore {
     }
 
     match /profiles/{userId} {
+      function isValidGooglePhotoUrl(url) {
+        return url is string
+          && url.size() >= 1
+          && url.size() <= 512
+          && url.matches('^https://[A-Za-z0-9-]+\\.googleusercontent\\.com/[^\\s"<>]+$');
+      }
+
+      function profileOptionalAvatarFieldsAreValid(data) {
+        return (!('avatarSource' in data.keys())
+            || data.avatarSource in ['emoji', 'google'])
+          && (!('googlePhotoUrl' in data.keys())
+            || data.googlePhotoUrl == ''
+            || isValidGooglePhotoUrl(data.googlePhotoUrl))
+          && (data.get('avatarSource', 'emoji') != 'google'
+            || ('googlePhotoUrl' in data.keys()
+              && isValidGooglePhotoUrl(data.googlePhotoUrl)));
+      }
+
       allow get: if isEligible(request.auth.uid);
       allow list: if false;
       allow create: if signedIn()
         && request.auth.uid == userId
         && eligibleAfter(userId)
-        && request.resource.data.keys().hasOnly(['displayName', 'username', 'profileAvatar', 'accountStatus', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll([
+          'displayName', 'username', 'profileAvatar', 'accountStatus', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'username', 'profileAvatar', 'avatarSource', 'googlePhotoUrl',
+          'accountStatus', 'createdAt', 'updatedAt'
+        ])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 1
         && request.resource.data.displayName.size() <= 80
         && validUsername(request.resource.data.username)
         && usernameReservationAfterMatches(userId, request.resource.data.username)
         && avatarIsAllowed(request.resource.data.profileAvatar)
+        && profileOptionalAvatarFieldsAreValid(request.resource.data)
         && request.resource.data.accountStatus == 'active'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isEligible(userId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'username', 'profileAvatar', 'updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'username', 'profileAvatar', 'avatarSource', 'googlePhotoUrl', 'updatedAt'
+        ])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 1
         && request.resource.data.displayName.size() <= 80
@@ -285,6 +312,16 @@ service cloud.firestore {
           || usernameReservationAfterMatches(userId, request.resource.data.username))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['profileAvatar'])
           || avatarIsAllowed(request.resource.data.profileAvatar))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['avatarSource'])
+          || request.resource.data.avatarSource in ['emoji', 'google'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['googlePhotoUrl'])
+          || (request.resource.data.get('avatarSource', 'emoji') == 'google'
+            ? isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl)
+            : (request.resource.data.googlePhotoUrl == ''
+              || isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl))))
+        && (request.resource.data.get('avatarSource', 'emoji') != 'google'
+          || ('googlePhotoUrl' in request.resource.data.keys()
+            && isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl)))
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
@@ -313,19 +350,34 @@ service cloud.firestore {
     }
 
     match /user_settings/{userId} {
+      function isValidUserSettings(data) {
+        return data.keys().hasAll(['theme', 'createdAt', 'updatedAt'])
+          && data.keys().hasOnly([
+            'theme', 'notificationsEnabled', 'inAppNotifications', 'showMessagePreview',
+            'createdAt', 'updatedAt'
+          ])
+          && data.theme in ['light', 'dark']
+          && (!('notificationsEnabled' in data.keys()) || data.notificationsEnabled is bool)
+          && (!('inAppNotifications' in data.keys()) || data.inAppNotifications is bool)
+          && (!('showMessagePreview' in data.keys()) || data.showMessagePreview is bool)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isEligible(userId);
       allow list: if false;
       allow create: if eligibleAfter(userId)
         && request.auth.uid == userId
-        && request.resource.data.keys().hasOnly(['theme', 'createdAt', 'updatedAt'])
-        && request.resource.data.theme in ['light', 'dark']
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && isValidUserSettings(request.resource.data)
+        && request.resource.data.createdAt == request.time;
       allow update: if isEligible(userId)
         && request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['theme', 'updatedAt'])
-        && request.resource.data.theme in ['light', 'dark']
-        && request.resource.data.updatedAt == request.time;
+        && isValidUserSettings(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'theme', 'notificationsEnabled', 'inAppNotifications', 'showMessagePreview', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
@@ -405,20 +457,47 @@ service cloud.firestore {
               && data.expiresAt <= allowedExpiry + duration.value(120, 's'));
         }
 
+        function replyMetadataIsValid(data) {
+          return (!('replyTo' in data.keys()) || 'parentMessageId' in data.keys())
+            && (!('parentMessageId' in data.keys())
+              || (data.parentMessageId is string
+                && data.parentMessageId.size() >= 1
+                && data.parentMessageId.size() <= 128
+                && data.parentMessageId.matches('^[A-Za-z0-9_-]+$')
+                && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(data.parentMessageId))))
+            && (!('replyTo' in data.keys())
+              || (data.replyTo is map
+                && data.replyTo.keys().hasAll(['messageId', 'senderId', 'senderName', 'textPreview'])
+                && data.replyTo.keys().hasOnly(['messageId', 'senderId', 'senderName', 'textPreview'])
+                && data.replyTo.messageId == data.parentMessageId
+                && data.replyTo.senderId is string
+                && data.replyTo.senderId.size() >= 1
+                && data.replyTo.senderId.size() <= 128
+                && data.replyTo.senderName is string
+                && data.replyTo.senderName.size() <= 80
+                && data.replyTo.textPreview is string
+                && data.replyTo.textPreview.size() <= 240));
+        }
+
         allow get: if canAccessConversation() && messageIsVisible(resource.data);
         allow list: if canAccessConversation()
           && request.query.limit <= 100
           && messageIsVisible(resource.data);
         allow create: if canAccessConversation()
-          && request.resource.data.keys().hasOnly([
+          && request.resource.data.keys().hasAll([
             'senderId', 'text', 'createdAt', 'neverExpires', 'expiresAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'senderId', 'text', 'createdAt', 'neverExpires', 'expiresAt',
+            'parentMessageId', 'replyTo'
           ])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 4000
           && request.resource.data.createdAt == request.time
-          && expiryIsValid(request.resource.data);
+          && expiryIsValid(request.resource.data)
+          && replyMetadataIsValid(request.resource.data);
         allow update: if false;
         allow delete: if canAccessConversation()
           && resource.data.senderId == request.auth.uid
@@ -435,17 +514,53 @@ service cloud.firestore {
             && isConversationMember(conversationId);
         }
 
+        function isValidMemberReadMessageId(messageId) {
+          return messageId is string
+            && messageId.size() >= 1
+            && messageId.size() <= 128
+            && messageId.matches('^[A-Za-z0-9_-]+$');
+        }
+
+        function isValidMemberStateBase(data) {
+          return data.keys().hasAll([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'muted', 'updatedAt'
+            ])
+            && data.userId is string
+            && data.userId == userId
+            && data.conversationId is string
+            && data.conversationId == conversationId
+            && (!('muted' in data.keys()) || data.muted is bool)
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
         allow get: if canAccessOwnMemberState();
         allow list: if false;
-        allow create, update: if canAccessOwnMemberState()
-          && request.resource.data.keys().hasOnly([
-            'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+        allow create: if canAccessOwnMemberState()
+          && isValidMemberStateBase(request.resource.data)
+          && ((request.resource.data.lastReadMessageId == null
+                && request.resource.data.lastReadAt == null
+                && 'muted' in request.resource.data.keys())
+              || (isValidMemberReadMessageId(request.resource.data.lastReadMessageId)
+                && request.resource.data.lastReadAt == request.time));
+        allow update: if canAccessOwnMemberState()
+          && isValidMemberStateBase(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.conversationId == conversationId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.conversationId == resource.data.conversationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastReadMessageId', 'lastReadAt', 'muted', 'updatedAt'
           ])
-          && request.resource.data.userId == userId
-          && request.resource.data.conversationId == conversationId
-          && request.resource.data.lastReadMessageId is string
-          && request.resource.data.lastReadAt == request.time
-          && request.resource.data.updatedAt == request.time;
+          && ((request.resource.data.lastReadMessageId == null
+                && request.resource.data.lastReadAt == null)
+              || (isValidMemberReadMessageId(request.resource.data.lastReadMessageId)
+                && (request.resource.data.lastReadAt == request.time
+                  || (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReadMessageId', 'lastReadAt'])
+                    && resource.data.lastReadAt is timestamp))));
         allow delete: if false;
 
         match /nicknames/{otherUserId} {
@@ -681,6 +796,34 @@ service cloud.firestore {
         && isEligible(request.auth.uid)
         && resource.data.viewerId == request.auth.uid;
       allow write: if false;
+    }
+
+    // Per-user device push notification tokens, strictly isolated to the token owner.
+    // Assumed Data Model (users/{userId}/notificationTokens/{tokenId}):
+    //   - token: string (required, 16..512 chars)
+    //   - platform: string (required, 'web' | 'android')
+    //   - updatedAt: timestamp (required, == request.time)
+    match /users/{userId}/notificationTokens/{tokenId} {
+      function isValidNotificationToken(data) {
+        return data.keys().hasAll(['token', 'platform', 'updatedAt'])
+          && data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && data.token is string
+          && data.token.size() >= 16
+          && data.token.size() <= 512
+          && data.platform in ['web', 'android']
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if isEligible(userId);
+      allow list: if isEligible(userId)
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 20;
+      allow create, update: if isEligible(userId)
+        && tokenId.matches('^[a-f0-9]{16,64}$')
+        && isValidNotificationToken(request.resource.data);
+      allow delete: if signedIn() && request.auth.uid == userId;
     }
 
     // Storage uploads and account-deletion requests require services that have

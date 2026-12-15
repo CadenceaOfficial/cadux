@@ -64,6 +64,11 @@ interface CaduxNotificationsPlugin {
     uid: string;
     refreshToken: string;
   }): Promise<void>;
+  syncNotificationPreferences(options: {
+    notificationsEnabled: boolean;
+    showMessagePreview: boolean;
+    mutedConversationIds: string[];
+  }): Promise<void>;
   clearBackgroundCredentials(): Promise<void>;
 }
 
@@ -232,6 +237,15 @@ export async function syncAndroidBackgroundCredentials(options: {
 }): Promise<void> {
   if (!isAndroidNative()) return;
   await CaduxNotifications.syncBackgroundCredentials(options).catch(() => undefined);
+}
+
+export async function syncAndroidNotificationPreferences(options: {
+  notificationsEnabled: boolean;
+  showMessagePreview: boolean;
+  mutedConversationIds: string[];
+}): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxNotifications.syncNotificationPreferences?.(options).catch(() => undefined);
 }
 
 export async function clearAndroidBackgroundCredentials(): Promise<void> {

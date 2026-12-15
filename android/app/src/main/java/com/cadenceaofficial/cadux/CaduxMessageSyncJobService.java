@@ -63,6 +63,20 @@ public class CaduxMessageSyncJobService extends JobService {
 
     private void checkNewMessages() throws Exception {
         SharedPreferences prefs = getSharedPreferences(CaduxNotificationsPlugin.PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean("notificationsEnabled", true)) {
+            return;
+        }
+        boolean showPreview = prefs.getBoolean("showMessagePreview", true);
+        java.util.Set<String> mutedIds = new java.util.HashSet<>();
+        try {
+            JSONArray mutedArray = new JSONArray(prefs.getString("mutedConversationIds", "[]"));
+            for (int m = 0; m < mutedArray.length(); m++) {
+                String mutedId = mutedArray.optString(m, "");
+                if (!mutedId.isEmpty()) mutedIds.add(mutedId);
+            }
+        } catch (Exception ignored) {
+        }
+
         String apiKey = prefs.getString("apiKey", "");
         String projectId = prefs.getString("projectId", "");
         String uid = prefs.getString("uid", "");
@@ -71,7 +85,7 @@ public class CaduxMessageSyncJobService extends JobService {
             return;
         }
 
-        String idToken = exchangeRefreshToken(apiKey, refreshToken);
+        String idToken = exchangeRefreshToken(apiKey, refreshToken, prefs);
         if (idToken == null || idToken.isEmpty()) return;
 
         JSONObject queryBody = new JSONObject()
@@ -81,7 +95,7 @@ public class CaduxMessageSyncJobService extends JobService {
                     .put("field", new JSONObject().put("fieldPath", "memberIds"))
                     .put("op", "ARRAY_CONTAINS")
                     .put("value", new JSONObject().put("stringValue", uid))))
-                .put("limit", 25));
+                .put("limit", 50));
 
         String endpoint = "https://firestore.googleapis.com/v1/projects/"
             + URLEncoder.encode(projectId, "UTF-8")
@@ -98,6 +112,7 @@ public class CaduxMessageSyncJobService extends JobService {
             int slash = docName.lastIndexOf('/');
             if (slash < 0) continue;
             String conversationId = docName.substring(slash + 1);
+            if (mutedIds.contains(conversationId)) continue;
             JSONObject fields = doc.optJSONObject("fields");
             if (fields == null) continue;
 
@@ -110,8 +125,10 @@ public class CaduxMessageSyncJobService extends JobService {
             if (
                 lastMessageId.isEmpty()
                 || lastMessageText.isEmpty()
+                || "Message deleted".equals(lastMessageText)
                 || lastMessageSenderId.isEmpty()
                 || uid.equals(lastMessageSenderId)
+                || "system".equals(lastMessageSenderId)
                 || "deleted-account".equals(lastMessageSenderId)
             ) {
                 continue;
@@ -124,12 +141,13 @@ public class CaduxMessageSyncJobService extends JobService {
 
             String senderName = fetchProfileName(projectId, lastMessageSenderId, idToken);
             boolean isGroup = "group".equals(kind);
+            String body = showPreview ? lastMessageText : "New message";
             CaduxNotificationsPlugin.postMessageNotification(
                 getApplicationContext(),
                 conversationId,
                 senderName,
                 convTitle.isEmpty() ? senderName : convTitle,
-                lastMessageText,
+                body,
                 isGroup
             );
             prefs.edit().putString("notified_" + conversationId, lastMessageId).apply();
@@ -165,7 +183,7 @@ public class CaduxMessageSyncJobService extends JobService {
         return "Cadux";
     }
 
-    private static String exchangeRefreshToken(String apiKey, String refreshToken) throws Exception {
+    private static String exchangeRefreshToken(String apiKey, String refreshToken, SharedPreferences prefs) throws Exception {
         String url = "https://securetoken.googleapis.com/v1/token?key=" + URLEncoder.encode(apiKey, "UTF-8");
         String body = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refreshToken, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
@@ -180,6 +198,10 @@ public class CaduxMessageSyncJobService extends JobService {
             }
             if (conn.getResponseCode() != 200) return null;
             JSONObject json = new JSONObject(readAll(conn.getInputStream()));
+            String nextRefresh = json.optString("refresh_token", "");
+            if (!nextRefresh.isEmpty() && prefs != null && !nextRefresh.equals(refreshToken)) {
+                prefs.edit().putString("refreshToken", nextRefresh).apply();
+            }
             return json.optString("id_token", "");
         } finally {
             conn.disconnect();

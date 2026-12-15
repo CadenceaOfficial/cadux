@@ -913,4 +913,141 @@ describe("Firestore authorization rules", () => {
     await assertSucceeds(deleteDoc(connectionRef));
     await assertSucceeds(deleteDoc(doc(authorDb, "notes", "group-author")));
   });
+
+  it("validates Google profile photos, notification settings, mute states, message replies, and notification tokens", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b"), seedEligibleUser("outsider")]);
+    const dbA = eligibleDb("member-a");
+    const dbB = eligibleDb("member-b");
+    const dbOut = eligibleDb("outsider");
+
+    // 1. Google profile photo validation on /profiles/{userId}
+    const validGoogleUrl = "https://lh3.googleusercontent.com/a/ACg8ocKtestAvatarPhoto=s96-c";
+    await assertSucceeds(updateDoc(doc(dbA, "profiles", "member-a"), {
+      avatarSource: "google",
+      googlePhotoUrl: validGoogleUrl,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(dbA, "profiles", "member-a"), {
+      avatarSource: "google",
+      googlePhotoUrl: "javascript:alert(1)",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(dbA, "profiles", "member-a"), {
+      avatarSource: "google",
+      googlePhotoUrl: "https://evil.example.com/photo.png",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(dbB, "profiles", "member-a"), {
+      avatarSource: "emoji",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(dbA, "profiles", "member-a"), {
+      avatarSource: "emoji",
+      profileAvatar: "🚀",
+      updatedAt: serverTimestamp(),
+    }));
+
+    // 2. Notification settings on /user_settings/{userId}
+    await assertSucceeds(setDoc(doc(dbA, "user_settings", "member-a"), {
+      theme: "dark",
+      notificationsEnabled: true,
+      inAppNotifications: true,
+      showMessagePreview: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(dbA, "user_settings", "member-a"), {
+      showMessagePreview: "yes",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(dbA, "user_settings", "member-a"), {
+      notificationsEnabled: false,
+      createdAt: Timestamp.fromMillis(1000),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // 3. Conversation mute & reply messages
+    const convA = directConversation(["member-a", "member-b"], "member-a");
+    await assertSucceeds(setDoc(doc(dbA, "conversations", "dm-reply-test"), convA));
+    await assertSucceeds(setDoc(doc(dbA, "conversations", "dm-reply-other"), convA));
+
+    // Unread mute toggle on memberState
+    await assertSucceeds(setDoc(doc(dbA, "conversations", "dm-reply-test", "memberState", "member-a"), {
+      userId: "member-a",
+      conversationId: "dm-reply-test",
+      lastReadMessageId: null,
+      lastReadAt: null,
+      muted: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(dbA, "conversations", "dm-reply-test", "memberState", "member-a"), {
+      muted: false,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(dbB, "conversations", "dm-reply-test", "memberState", "member-a"), {
+      userId: "member-a",
+      conversationId: "dm-reply-test",
+      lastReadMessageId: null,
+      lastReadAt: null,
+      muted: true,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Create original message & valid reply vs invalid cross-conversation/missing reply
+    const parentRef = doc(dbB, "conversations", "dm-reply-test", "messages", "orig-1");
+    await assertSucceeds(setDoc(parentRef, {
+      senderId: "member-b",
+      text: "Original prompt",
+      createdAt: serverTimestamp(),
+      neverExpires: true,
+      expiresAt: null,
+    }));
+    await assertSucceeds(setDoc(doc(dbA, "conversations", "dm-reply-test", "messages", "reply-1"), {
+      senderId: "member-a",
+      text: "Direct reply",
+      parentMessageId: "orig-1",
+      replyTo: {
+        messageId: "orig-1",
+        senderId: "member-b",
+        senderName: "@memberb",
+        textPreview: "Original prompt",
+      },
+      createdAt: serverTimestamp(),
+      neverExpires: true,
+      expiresAt: null,
+    }));
+    // Cross-conversation or non-existent parentMessageId must fail
+    await assertFails(setDoc(doc(dbA, "conversations", "dm-reply-other", "messages", "cross-reply"), {
+      senderId: "member-a",
+      text: "Cross-chat spoof",
+      parentMessageId: "orig-1",
+      createdAt: serverTimestamp(),
+      neverExpires: true,
+      expiresAt: null,
+    }));
+    await assertFails(setDoc(doc(dbA, "conversations", "dm-reply-test", "messages", "orphan-reply"), {
+      senderId: "member-a",
+      text: "Missing parent",
+      parentMessageId: "does-not-exist",
+      createdAt: serverTimestamp(),
+      neverExpires: true,
+      expiresAt: null,
+    }));
+
+    // 4. Owner-isolated notificationTokens/{tokenId}
+    const tokenId = "a".repeat(40);
+    await assertSucceeds(setDoc(doc(dbA, "users", "member-a", "notificationTokens", tokenId), {
+      token: "fcm_token_placeholder_0123456789abcdef",
+      platform: "web",
+      updatedAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDocs(query(collection(dbA, "users", "member-a", "notificationTokens"), limit(20))))).size).toBe(1);
+    await assertFails(getDoc(doc(dbOut, "users", "member-a", "notificationTokens", tokenId)));
+    await assertFails(setDoc(doc(dbOut, "users", "member-a", "notificationTokens", tokenId), {
+      token: "spoofed_token_0123456789abcdef",
+      platform: "web",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(deleteDoc(doc(dbA, "users", "member-a", "notificationTokens", tokenId)));
+  });
 });

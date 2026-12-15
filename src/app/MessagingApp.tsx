@@ -11,9 +11,10 @@ import { reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
 
 function AccountCheckError() {
-  const { accountError, refreshAccount, signOut, user } = useAuth();
+  const { accountError, connectionDiagnostics, isOnline, refreshAccount, signOut, user } = useAuth();
   const [checking, setChecking] = useState(false);
   const [retryError, setRetryError] = useState("");
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   async function retry() {
     setChecking(true);
@@ -38,12 +39,33 @@ function AccountCheckError() {
   return (
     <AppFrame>
       <section className="app-notice app-notice--error" role="alert">
+        <h2>{isOnline ? "Connection check interrupted" : "You appear to be offline"}</h2>
         <p>{accountError || "Cadux could not verify this account."}</p>
         {retryError && <p>{retryError}</p>}
         <div className="account-error-actions">
-          {user && <button className="btn btn--ghost" type="button" onClick={() => void retry()} disabled={checking}>{checking ? "Checking…" : "Retry account check"}</button>}
+          {user && <button className="btn btn--primary" type="button" onClick={() => void retry()} disabled={checking}>{checking ? "Checking…" : "Retry account check"}</button>}
+          {!user && <button className="btn btn--primary" type="button" onClick={() => window.location.reload()}>Reload Cadux</button>}
           {user ? <button className="btn btn--ghost" type="button" onClick={() => void leaveAccount()}>Sign out</button> : <Link className="btn btn--ghost" to={ROUTES.login}>Return to sign in</Link>}
+          {connectionDiagnostics.length > 0 && (
+            <button
+              className="btn btn--ghost"
+              type="button"
+              onClick={() => setShowDiagnostics((value) => !value)}
+              aria-expanded={showDiagnostics}
+            >
+              {showDiagnostics ? "Hide diagnostics" : "Connection details"}
+            </button>
+          )}
         </div>
+        {showDiagnostics && connectionDiagnostics.length > 0 && (
+          <ul className="connection-diagnostics-list" aria-label="Connection diagnostics">
+            {connectionDiagnostics.slice(-6).map((entry, idx) => (
+              <li key={`${entry.timestamp}-${entry.stage}-${idx}`}>
+                <code>{entry.stage}</code> · {entry.status} (attempt {entry.attempt}, {entry.durationMs}ms{entry.code ? `, ${entry.code}` : ""})
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </AppFrame>
   );

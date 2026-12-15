@@ -116,6 +116,9 @@ function renderBridge() {
     try {
       const auth = await authPromise!;
       const provider = new GoogleAuthProvider();
+      provider.addScope("openid");
+      provider.addScope("profile");
+      provider.addScope("email");
       provider.setCustomParameters({ prompt: "select_account" });
       const result = await signInWithPopup(auth, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);

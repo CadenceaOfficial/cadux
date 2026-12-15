@@ -1,12 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
 import { Icon } from "../components/Icon";
 import { CaduxLoader } from "../components/CaduxLoader";
+import { AvatarBadge } from "../components/AvatarBadge";
 import { useMediaMatches } from "../hooks/useMediaMatches";
-import { getUserProfile, subscribeConversations } from "../firebase/firestore";
-import { firebaseWebConfig } from "../firebase/client";
-import type { UserProfile } from "../domain/models";
+import {
+  getUserProfile,
+  getUserSettings,
+  saveNotificationToken,
+  subscribeConversations,
+  subscribeUserProfile,
+} from "../firebase/firestore";
+import { firebaseWebConfig, requireFirestore } from "../firebase/client";
+import type { Conversation, UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
 import {
   clearAndroidBackgroundCredentials,
@@ -16,16 +24,40 @@ import {
   requestAndroidNotificationPermission,
   showAndroidMessageNotification,
   syncAndroidBackgroundCredentials,
+  syncAndroidNotificationPreferences,
 } from "../native/android";
+import {
+  evaluateConversationNotification,
+  formatNotificationPreview,
+  isLocallyMuted,
+  listLocallyMutedConversations,
+  loadNotifiedMessageMap,
+  loadNotificationPreferences,
+  obtainWebPushTokenIfConfigured,
+  persistNotifiedMessageMap,
+  saveLocalConversationMute,
+  saveLocalNotificationPreferences,
+  type NotificationPreferences,
+} from "../notifications/messageNotifications";
 import caduxLogo from "../../assets/cadux-logo.png";
 
 export type RailSection = "messages" | "calls" | "contacts" | "files";
+
+interface InAppNotificationBanner {
+  id: string;
+  conversationId: string;
+  title: string;
+  body: string;
+  senderProfile: UserProfile | null;
+  groupLabel?: string;
+}
 
 interface AppShellContextValue {
   railSection: RailSection;
   setRailSection: (section: RailSection) => void;
   isCompactViewport: boolean;
   avatar: string;
+  profile: UserProfile | null;
   username: string;
   displayName: string;
 }
@@ -45,8 +77,14 @@ export function AccountMenuSlot() {
   return renderTrigger ? <>{renderTrigger()}</> : null;
 }
 
+export function dispatchNotificationPreferencesChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cadux:notif-prefs-changed"));
+  }
+}
+
 export function AppFrame({ children }: { children: ReactNode }) {
-  const { user, signIn, signOut } = useAuth();
+  const { user, accountStatus, isOnline, signIn, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const isChatRoute = location.pathname.startsWith(ROUTES.chat);
@@ -57,10 +95,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuError, setMenuError] = useState("");
   const [switching, setSwitching] = useState(false);
+  const [banners, setBanners] = useState<InAppNotificationBanner[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchingFromUid = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+
   const activeConversationId = useMemo(() => {
     if (!isConversationRoute) return "";
     const segment = location.pathname.slice(`${ROUTES.chat}/`.length).split("/")[0] ?? "";
@@ -91,7 +131,9 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isAndroidNative() || !activeConversationId) return;
+    if (!activeConversationId) return;
+    setBanners((current) => current.filter((item) => item.conversationId !== activeConversationId));
+    if (!isAndroidNative()) return;
     const clearVisibleNotification = () => {
       if (document.visibilityState === "visible") {
         void clearAndroidConversationNotification(activeConversationId);
@@ -115,102 +157,273 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, [user?.uid, user?.refreshToken]);
 
   useEffect(() => {
-    if (!isAndroidNative() || !user) return;
+    if (!user || accountStatus !== "active") {
+      setBanners([]);
+      return;
+    }
     let active = true;
-    const knownLastMessageIds = new Map<string, string>();
-    const senderNameCache = new Map<string, string>();
-    let seeded = false;
+    const baseline = loadNotifiedMessageMap(user.uid);
+    let hasBaseline = baseline.seeded;
+    const notifiedMap: Record<string, string> = { ...baseline.map };
+    let prefs: NotificationPreferences = loadNotificationPreferences(user.uid);
+    const senderProfileCache = new Map<string, UserProfile | null>();
 
-    void requestAndroidNotificationPermission();
+    const syncNativePrefs = () => {
+      if (!isAndroidNative()) return;
+      void syncAndroidNotificationPreferences({
+        notificationsEnabled: prefs.notificationsEnabled,
+        showMessagePreview: prefs.showMessagePreview,
+        mutedConversationIds: listLocallyMutedConversations(user.uid),
+      });
+    };
 
-    const resolveSenderName = async (senderId: string): Promise<string> => {
-      const cached = senderNameCache.get(senderId);
-      if (cached) return cached;
+    syncNativePrefs();
+
+    const loadRemotePrefsAndToken = async () => {
       try {
-        const senderProfile = await getUserProfile(senderId);
-        const resolved = senderProfile?.displayName?.trim()
-          || (senderProfile?.username ? `@${senderProfile.username}` : "")
-          || "Cadux";
-        senderNameCache.set(senderId, resolved);
-        return resolved;
+        const remote = await getUserSettings(user.uid);
+        if (!active || !remote) return;
+        prefs = {
+          notificationsEnabled: remote.notificationsEnabled !== false,
+          inAppNotifications: remote.inAppNotifications !== false,
+          showMessagePreview: remote.showMessagePreview !== false,
+        };
+        saveLocalNotificationPreferences(user.uid, prefs);
+        syncNativePrefs();
       } catch {
-        return "Cadux";
+        // Keep local preferences when offline or mocked.
+      }
+      try {
+        const token = await obtainWebPushTokenIfConfigured();
+        if (active && token) {
+          await saveNotificationToken(user.uid, token, "web");
+        }
+      } catch {
+        // Web push registration is optional and never blocks foreground notifications.
       }
     };
 
-    const unsubscribe = subscribeConversations(user.uid, (conversations) => {
-      if (!active) return;
-      if (!seeded) {
-        seeded = true;
-        for (const conv of conversations) {
-          if (conv.lastMessageId) {
-            knownLastMessageIds.set(conv.id, conv.lastMessageId);
-            void markAndroidLastNotifiedMessage(conv.id, conv.lastMessageId);
-          }
-        }
-        return;
+    void loadRemotePrefsAndToken();
+    if (isAndroidNative()) {
+      void requestAndroidNotificationPermission();
+    }
+
+    const onPrefsChanged = () => {
+      prefs = loadNotificationPreferences(user.uid);
+      syncNativePrefs();
+    };
+    window.addEventListener("cadux:notif-prefs-changed", onPrefsChanged);
+
+    const resolveSenderProfile = async (senderId: string): Promise<UserProfile | null> => {
+      if (senderProfileCache.has(senderId)) return senderProfileCache.get(senderId) ?? null;
+      try {
+        const loaded = await getUserProfile(senderId);
+        senderProfileCache.set(senderId, loaded);
+        return loaded;
+      } catch {
+        return null;
       }
+    };
+
+    const isConversationMutedRemotely = async (conversationId: string): Promise<boolean> => {
+      if (isLocallyMuted(user.uid, conversationId)) return true;
+      try {
+        const snap = await getDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", user.uid));
+        if (!snap.exists()) return false;
+        const data = snap.data() as { muted?: boolean; lastReadMessageId?: string | null };
+        if (data.muted === true) {
+          saveLocalConversationMute(user.uid, conversationId, true);
+          syncNativePrefs();
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    };
+
+    const readConversationState = async (conversationId: string): Promise<{ lastReadMessageId: string | null; muted: boolean }> => {
+      try {
+        const snap = await getDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", user.uid));
+        if (!snap.exists()) return { lastReadMessageId: null, muted: false };
+        const data = snap.data() as { lastReadMessageId?: string | null; muted?: boolean };
+        return {
+          lastReadMessageId: data.lastReadMessageId ?? null,
+          muted: data.muted === true,
+        };
+      } catch {
+        return { lastReadMessageId: null, muted: false };
+      }
+    };
+
+    const handleConversationsSnapshot = async (conversations: Array<Conversation & { id: string }>) => {
+      if (!active) return;
+
+      const needsStateLookup = hasBaseline && conversations.some(
+        (conv) => Boolean(conv.lastMessageId && notifiedMap[conv.id] !== conv.lastMessageId && conv.lastMessageSenderId !== user.uid),
+      );
+      const stateById = new Map<string, { lastReadMessageId: string | null; muted: boolean }>();
+      if (needsStateLookup) {
+        await Promise.all(conversations.map(async (conv) => {
+          if (!conv.lastMessageId || notifiedMap[conv.id] === conv.lastMessageId || conv.lastMessageSenderId === user.uid) return;
+          stateById.set(conv.id, await readConversationState(conv.id));
+        }));
+      }
+
+      if (!active) return;
+      let mapChanged = false;
 
       for (const conv of conversations) {
         const messageId = conv.lastMessageId;
         if (!messageId) continue;
-        if (knownLastMessageIds.get(conv.id) === messageId) continue;
-        knownLastMessageIds.set(conv.id, messageId);
 
-        const incoming = Boolean(
-          conv.lastMessageSenderId
-          && conv.lastMessageSenderId !== user.uid
-          && conv.lastMessageSenderId !== "deleted-account",
-        );
-        let muted = false;
-        try {
-          muted = localStorage.getItem(`cadux-muted-${user.uid}-${conv.id}`) === "1";
-        } catch {
-          muted = false;
-        }
-        const viewingNow = document.visibilityState === "visible" && activeConversationRef.current === conv.id;
-        const previewText = conv.lastMessageText?.trim() ?? "";
+        const remoteState = stateById.get(conv.id);
+        const decision = evaluateConversationNotification({
+          userId: user.uid,
+          conversation: conv,
+          viewState: remoteState
+            ? {
+                lastReadMessageId: remoteState.lastReadMessageId,
+                lastReadAt: null,
+                muted: remoteState.muted,
+                nicknames: {},
+                hiddenMessageIds: [],
+              }
+            : undefined,
+          activeConversationId: activeConversationRef.current,
+          visibilityState: document.visibilityState,
+          preferences: prefs,
+          notifiedMap,
+          hasBaseline,
+          localMuted: isLocallyMuted(user.uid, conv.id),
+        });
 
-        if (!incoming || muted || viewingNow || !previewText || previewText === "Message deleted") {
-          void markAndroidLastNotifiedMessage(conv.id, messageId);
-          continue;
+        if (decision.shouldMarkHandled) {
+          if (notifiedMap[conv.id] !== messageId) {
+            notifiedMap[conv.id] = messageId;
+            mapChanged = true;
+          }
+          if (isAndroidNative()) {
+            void markAndroidLastNotifiedMessage(conv.id, messageId);
+          }
         }
+
+        if (!decision.shouldNotify) continue;
 
         const senderId = conv.lastMessageSenderId!;
         const isGroup = conv.kind === "group";
         const conversationTitle = conv.title?.trim() || "Group chat";
-        void resolveSenderName(senderId).then((senderName) => {
-          if (!active) return;
-          void showAndroidMessageNotification({
-            conversationId: conv.id,
-            senderName,
-            conversationTitle: isGroup ? conversationTitle : senderName,
-            messageText: previewText,
-            messageId,
-            isGroup,
-          });
+        const preview = formatNotificationPreview(conv.lastMessageText ?? "", prefs.showMessagePreview);
+
+        void Promise.all([
+          resolveSenderProfile(senderId),
+          isConversationMutedRemotely(conv.id),
+        ]).then(([senderProfile, mutedRemotely]) => {
+          if (!active || mutedRemotely) return;
+          if (document.visibilityState === "visible" && activeConversationRef.current === conv.id) return;
+
+          const senderName = senderProfile?.displayName?.trim()
+            || (senderProfile?.username ? `@${senderProfile.username}` : "")
+            || "Cadux";
+          const displayTitle = isGroup ? `${conversationTitle} · ${senderName}` : senderName;
+
+          if (isAndroidNative()) {
+            void showAndroidMessageNotification({
+              conversationId: conv.id,
+              senderName,
+              conversationTitle: isGroup ? conversationTitle : senderName,
+              messageText: preview,
+              messageId,
+              isGroup,
+            });
+          } else if (
+            typeof Notification !== "undefined"
+            && Notification.permission === "granted"
+            && (document.visibilityState !== "visible" || !document.hasFocus())
+          ) {
+            try {
+              const webNotif = new Notification(displayTitle, {
+                body: preview,
+                tag: `cadux-${conv.id}`,
+                icon: caduxLogo,
+              });
+              webNotif.onclick = () => {
+                try {
+                  window.focus();
+                } catch {
+                  // Ignore browser focus restrictions.
+                }
+                navigateRef.current(`${ROUTES.chat}/${conv.id}`);
+                webNotif.close();
+              };
+            } catch {
+              // Ignore environments disallowing Notification constructor directly.
+            }
+          }
+
+          if (prefs.inAppNotifications && document.visibilityState === "visible" && activeConversationRef.current !== conv.id) {
+            const bannerId = `${conv.id}:${messageId}`;
+            setBanners((current) => {
+              const deduped = current.filter((item) => item.conversationId !== conv.id && item.id !== bannerId);
+              return [
+                ...deduped.slice(-2),
+                {
+                  id: bannerId,
+                  conversationId: conv.id,
+                  title: displayTitle,
+                  body: preview,
+                  senderProfile,
+                  groupLabel: isGroup ? conversationTitle.slice(0, 2).toUpperCase() : undefined,
+                },
+              ];
+            });
+            window.setTimeout(() => {
+              if (!active) return;
+              setBanners((current) => current.filter((item) => item.id !== bannerId));
+            }, 5200);
+          }
         });
       }
-    }, () => undefined);
+
+      if (!hasBaseline) {
+        hasBaseline = true;
+        mapChanged = true;
+      }
+      if (mapChanged) {
+        persistNotifiedMessageMap(user.uid, notifiedMap);
+      }
+    };
+
+    const unsubscribe = subscribeConversations(
+      user.uid,
+      (conversations) => { void handleConversationsSnapshot(conversations); },
+      () => undefined,
+    );
 
     return () => {
       active = false;
+      window.removeEventListener("cadux:notif-prefs-changed", onPrefsChanged);
       unsubscribe();
     };
-  }, [user?.uid]);
+  }, [user?.uid, accountStatus]);
 
   useEffect(() => {
     document.documentElement.classList.add("is-cadux-app");
     document.body.classList.add("is-cadux-app");
     const viewport = window.visualViewport;
+    let wasKeyboardOpen = false;
     const syncViewportHeight = () => {
       if (!viewport) return;
       const keyboardLikelyOpen = viewport.height < window.innerHeight - 60;
       if (keyboardLikelyOpen) {
         document.documentElement.style.setProperty("--app-vvh", `${Math.round(viewport.height)}px`);
+        if (!wasKeyboardOpen) {
+          window.dispatchEvent(new CustomEvent("cadux:keyboard-opened"));
+        }
       } else {
         document.documentElement.style.removeProperty("--app-vvh");
       }
+      wasKeyboardOpen = keyboardLikelyOpen;
     };
     syncViewportHeight();
     viewport?.addEventListener("resize", syncViewportHeight);
@@ -229,12 +442,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, [switching, user?.uid]);
 
   useEffect(() => {
-    let cancelled = false;
     setProfile(null);
-    if (!user) return () => { cancelled = true; };
-    void getUserProfile(user.uid).then((value) => { if (!cancelled) setProfile(value); }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [user]);
+    if (!user) return undefined;
+    return subscribeUserProfile(user.uid, setProfile, () => undefined);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -257,8 +468,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setProfile(null);
     setMenuOpen(false);
     try {
-      // Start the popup synchronously from the menu click. Signing out first
-      // loses the browser's user-gesture activation and popup blockers reject it.
       await signIn();
     } catch {
       if (user) {
@@ -306,12 +515,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
         title="Account menu"
         aria-label="Open account menu"
       >
-        {avatar}
+        <AvatarBadge profile={profile} emoji={avatar} />
       </button>
       {menuOpen && (
         <div className="account-menu-popover" role="menu" aria-label="Account menu">
           <div className="account-menu-identity">
-            <span className="account-menu-avatar" aria-hidden="true">{avatar}</span>
+            <AvatarBadge className="account-menu-avatar" profile={profile} emoji={avatar} />
             <span className="account-menu-identity-copy">
               <strong>{username}</strong>
               <span>Cadux account</span>
@@ -335,9 +544,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setRailSection,
     isCompactViewport,
     avatar,
+    profile,
     username: profile?.username ?? "",
     displayName,
-  }), [railSection, isCompactViewport, avatar, profile?.username, displayName]);
+  }), [railSection, isCompactViewport, avatar, profile, displayName]);
 
   return (
     <AppShellContext.Provider value={shellValue}>
@@ -404,9 +614,50 @@ export function AppFrame({ children }: { children: ReactNode }) {
             </div>
           </aside>
           <div className="app-workspace">
+            {!isOnline && (
+              <div className="cadux-offline-banner" role="status" aria-live="polite">
+                <Icon name="wifi" />
+                <span>Offline — messages will sync when reconnected.</span>
+              </div>
+            )}
             <main className={`app-main${isChatRoute ? " app-main--chat" : ""}`} id="main">
               {switching ? <CaduxLoader label="Switching accounts" /> : children}
             </main>
+            {banners.length > 0 && (
+              <div className="cadux-notif-stack" aria-live="polite" aria-label="Incoming message notifications">
+                {banners.map((banner) => (
+                  <div key={banner.id} className="cadux-notif-toast" role="status">
+                    <button
+                      type="button"
+                      className="cadux-notif-toast-main"
+                      onClick={() => {
+                        setBanners((current) => current.filter((item) => item.id !== banner.id));
+                        setRailSection("messages");
+                        navigate(`${ROUTES.chat}/${banner.conversationId}`);
+                      }}
+                    >
+                      <AvatarBadge
+                        className={`cadux-notif-avatar${banner.groupLabel ? " is-group" : ""}`}
+                        profile={banner.senderProfile}
+                        groupLabel={banner.groupLabel}
+                      />
+                      <span className="cadux-notif-copy">
+                        <strong>{banner.title}</strong>
+                        <span>{banner.body}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cadux-notif-dismiss"
+                      aria-label="Dismiss notification"
+                      onClick={() => setBanners((current) => current.filter((item) => item.id !== banner.id))}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </AccountMenuTriggerContext.Provider>

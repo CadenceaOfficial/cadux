@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
-import { reauthenticateWithGoogle } from "../firebase/auth";
+import { connectGoogleAccountForPhoto, extractGoogleProfileInfo, reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
-import { AccountMenuSlot, useAppShell } from "./AppFrame";
+import { AccountMenuSlot, dispatchNotificationPreferencesChanged, useAppShell } from "./AppFrame";
 import {
   changeUsername,
   checkDirectUsername,
@@ -17,10 +17,16 @@ import {
   deleteMessage,
   deleteNote,
   getUserProfile,
+  getUserSettings,
   hideMessageForMe,
   markConversationRead,
   publishNote,
   removeConversationNickname,
+  saveConversationMuteState,
+  saveNotificationSettings,
+  saveNotificationToken,
+  subscribeUserProfile,
+  updateGoogleProfileAvatar,
   updateProfileAvatar,
   saveConversationNickname,
   saveTheme,
@@ -36,22 +42,36 @@ import {
   type StartChatErrorCode,
 } from "../firebase/firestore";
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
+import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
-import type { ChatMessage, Conversation, ConversationReadReceipt, ThemeName, UserNote, UserProfile } from "../domain/models";
+import type { AvatarSource, ChatMessage, Conversation, ConversationReadReceipt, MessageReplyMetadata, ThemeName, UserNote, UserProfile } from "../domain/models";
 import type { NoteColorId } from "../domain/notes";
 import type { ConversationViewState } from "../firebase/firestore";
 import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { Icon } from "../components/Icon";
+import { AvatarBadge } from "../components/AvatarBadge";
 import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxNotesSection, type ConnectedNotePeer } from "../components/CaduxNotes";
+import { EmojiPicker } from "../components/EmojiPicker";
 import { useMediaMatches } from "../hooks/useMediaMatches";
 import { ROUTES } from "../routes";
+import {
+  getSystemNotificationPermissionStatus,
+  loadNotificationPreferences,
+  obtainWebPushTokenIfConfigured,
+  persistNotifiedMessageMap,
+  loadNotifiedMessageMap,
+  requestSystemNotificationPermission,
+  saveLocalConversationMute,
+  saveLocalNotificationPreferences,
+} from "../notifications/messageNotifications";
 import {
   checkAndroidUpdate,
   getAndroidAppInfo,
   isAndroidNative,
+  markAndroidLastNotifiedMessage,
   type AndroidUpdateInfo,
 } from "../native/android";
 import { formatMegabytes, useAndroidUpdateInstaller } from "../hooks/useAndroidUpdateInstaller";
@@ -350,6 +370,13 @@ function conversationAvatar(conversation: ConversationItem, userId: string, prof
   return profileAvatars[peer] ?? "🙂";
 }
 
+function conversationAvatarProfile(conversation: ConversationItem, userId: string, profiles: Record<string, UserProfile>): UserProfile | null {
+  if (conversation.kind === "group") return null;
+  const peer = conversation.memberIds.find((member) => member !== userId) ?? "";
+  if (!peer) return null;
+  return profiles[peer] ?? null;
+}
+
 function formatClock(timestamp: { toDate: () => Date } | null | undefined): string {
   return timestamp ? timestamp.toDate().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 }
@@ -375,7 +402,8 @@ function formatDayLabel(timestamp: { toDate: () => Date } | null | undefined): {
   };
 }
 
-const COMPOSER_EMOJIS = ["🙂", "😄", "❤️", "👍", "🔥", "🎉", "🙏", "👀", "☕", "✨", "💬", "✅"] as const;
+const SWIPE_REPLY_THRESHOLD = 52;
+const SWIPE_REPLY_MAX_OFFSET = 72;
 
 function cancelMessageListAutoScroll(frame: { current: number | null }) {
   if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -524,8 +552,9 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
   );
 }
 
-function ConversationSidebar({ conversations, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
+function ConversationSidebar({ conversations, profiles, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
   conversations: ConversationItem[];
+  profiles: Record<string, UserProfile>;
   profileNames: Record<string, string>;
   profileAvatars: Record<string, string>;
   memberStates: Record<string, ConversationViewState>;
@@ -542,11 +571,11 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, username: shellUsername, displayName: shellDisplayName } = useAppShell();
+  const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, profile: shellProfile, username: shellUsername, displayName: shellDisplayName } = useAppShell();
   const [search, setSearch] = useState("");
   const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames).toLowerCase().includes(search.toLowerCase())), [conversations, memberStates, profileNames, search, userId]);
   const contacts = useMemo(() => {
-    const entries = new Map<string, { peerId: string; conversationId: string; name: string; avatar: string }>();
+    const entries = new Map<string, { peerId: string; conversationId: string; name: string; avatar: string; profile: UserProfile | null }>();
     for (const conversation of conversations) {
       if (conversation.kind !== "direct") continue;
       const peerId = conversation.memberIds.find((id) => id !== userId);
@@ -556,13 +585,15 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
         conversationId: conversation.id,
         name: memberStates[conversation.id]?.nicknames[peerId] || profileNames[peerId] || "Cadux member",
         avatar: profileAvatars[peerId] ?? "🙂",
+        profile: profiles[peerId] ?? null,
       });
     }
     return Array.from(entries.values());
-  }, [conversations, memberStates, profileAvatars, profileNames, userId]);
+  }, [conversations, memberStates, profileAvatars, profileNames, profiles, userId]);
 
   const resolvedUsername = username || shellUsername;
   const resolvedAvatar = profileAvatar || shellAvatar;
+  const currentUserProfile = profiles[userId] ?? shellProfile;
   const headingLabel = railSection === "calls" ? "Calls" : railSection === "contacts" ? "Contacts" : railSection === "files" ? "Files" : "Messages";
 
   return (
@@ -580,6 +611,7 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
         <CaduxNotesSection
           currentUserId={userId}
           currentUserAvatar={resolvedAvatar}
+          currentUserProfile={currentUserProfile}
           peers={notePeers}
           notesByUser={notesByUser}
           notesError={notesError}
@@ -598,9 +630,16 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
             const preview = conversation.lastMessageId && state?.hiddenMessageIds.includes(conversation.lastMessageId)
               ? "Message removed"
               : conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation");
+            const fallbackAvatar = conversationAvatar(conversation, userId, profileAvatars);
+            const peerProfile = conversationAvatarProfile(conversation, userId, profiles);
             return (
               <Link className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} onClick={() => { try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ } }} aria-current={active ? "page" : undefined} role="listitem">
-                <span className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</span>
+                <AvatarBadge
+                  className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}
+                  profile={peerProfile}
+                  emoji={fallbackAvatar}
+                  groupLabel={conversation.kind === "group" ? fallbackAvatar : undefined}
+                />
                 <span className="conversation-item-copy">
                   <span className="conversation-item-row"><strong>{title}</strong><span className="conversation-item-time">{formatClock(conversation.lastMessageAt)}</span></span>
                   <span className="conversation-item-row"><span className="conversation-item-preview">{preview}</span>{unread && <span className="conversation-unread-dot" role="img" aria-label="Unread messages" />}</span>
@@ -627,7 +666,7 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
           <div className="conversation-list" role="list" aria-label="Contacts">
             {contacts.map((contact) => (
               <Link key={contact.peerId} className="conversation-item" to={`${ROUTES.chat}/${contact.conversationId}`} onClick={() => setRailSection("messages")} role="listitem">
-                <span className="conversation-avatar">{contact.avatar}</span>
+                <AvatarBadge className="conversation-avatar" profile={contact.profile} emoji={contact.avatar} />
                 <span className="conversation-item-copy">
                   <span className="conversation-item-row"><strong>{contact.name}</strong></span>
                   <span className="conversation-item-row"><span className="conversation-item-preview">Open direct conversation</span></span>
@@ -653,7 +692,7 @@ function ConversationSidebar({ conversations, profileNames, profileAvatars, memb
       )}
 
       <div className="conversation-sidebar-user">
-        {isCompactViewport ? <AccountMenuSlot /> : <span className="app-user-avatar" aria-hidden="true">{resolvedAvatar}</span>}
+        {isCompactViewport ? <AccountMenuSlot /> : <AvatarBadge className="app-user-avatar" profile={currentUserProfile} emoji={resolvedAvatar} />}
         <span className="conversation-sidebar-id">
           <strong>{resolvedUsername ? `@${resolvedUsername}` : shellDisplayName}</strong>
           <span className="user-availability"><i className="availability-dot" aria-hidden="true" />Available</span>
@@ -676,12 +715,59 @@ function MessageStatusLines({ seen, pending }: { seen: boolean; pending: boolean
   );
 }
 
-function MessageRow({ message, own, seen, showTrailingStatus, senderName, senderAvatar, grouped, onContext }: { message: ChatMessage; own: boolean; seen: boolean; showTrailingStatus: boolean; senderName: string; senderAvatar: string; grouped: boolean; onContext: (message: ChatMessage, rect: DOMRect) => void }) {
-  const bubbleRef = useRef<HTMLParagraphElement>(null);
+interface ResolvedReplyQuote {
+  parentId: string;
+  senderName: string;
+  preview: string;
+  unavailable: boolean;
+}
+
+function MessageRow({
+  message,
+  own,
+  seen,
+  showTrailingStatus,
+  senderName,
+  senderAvatar,
+  senderProfile,
+  grouped,
+  highlighted,
+  replyQuote,
+  onReply,
+  onJumpToMessage,
+  onContext,
+}: {
+  message: ChatMessage;
+  own: boolean;
+  seen: boolean;
+  showTrailingStatus: boolean;
+  senderName: string;
+  senderAvatar: string;
+  senderProfile?: UserProfile | null;
+  grouped: boolean;
+  highlighted?: boolean;
+  replyQuote: ResolvedReplyQuote | null;
+  onReply: (message: ChatMessage) => void;
+  onJumpToMessage: (messageId: string) => void;
+  onContext: (message: ChatMessage, rect: DOMRect) => void;
+}) {
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const swipeStageRef = useRef<HTMLDivElement>(null);
+  const swipeIconRef = useRef<HTMLSpanElement>(null);
   const holdTimer = useRef<number | null>(null);
   const holdTriggered = useRef(false);
+  const swipeState = useRef<{
+    source: "pointer" | "touch" | null;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    axis: "x" | "y" | null;
+    thresholdReached: boolean;
+    offset: number;
+  }>({ source: null, pointerId: null, startX: 0, startY: 0, axis: null, thresholdReached: false, offset: 0 });
   const time = formatClock(message.createdAt);
   if (message.kind === "system") return <p className="deleted-account-notice" role="status">{message.text}</p>;
+
   function openMenu() {
     const rect = bubbleRef.current?.getBoundingClientRect();
     if (rect) onContext(message, rect);
@@ -693,12 +779,96 @@ function MessageRow({ message, own, seen, showTrailingStatus, senderName, sender
   function startTouchHold() {
     holdTriggered.current = false;
     cancelHold();
-    holdTimer.current = window.setTimeout(() => { holdTriggered.current = true; openMenu(); }, 520);
+    holdTimer.current = window.setTimeout(() => {
+      holdTimer.current = null;
+      if (!bubbleRef.current?.isConnected) return;
+      holdTriggered.current = true;
+      openMenu();
+    }, 520);
   }
-  useEffect(() => () => cancelHold(), []);
+  function beginSwipeGesture(source: "pointer" | "touch", pointerId: number | null, clientX: number, clientY: number) {
+    startTouchHold();
+    swipeState.current = {
+      source,
+      pointerId,
+      startX: clientX,
+      startY: clientY,
+      axis: null,
+      thresholdReached: false,
+      offset: 0,
+    };
+  }
+  function updateSwipeGesture(clientX: number, clientY: number) {
+    const state = swipeState.current;
+    const dx = clientX - state.startX;
+    const dy = clientY - state.startY;
+    if (state.axis === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.85) {
+        state.axis = "y";
+        cancelHold();
+        return;
+      }
+      const directionalMatch = own ? dx < 0 : dx > 0;
+      if (!directionalMatch || Math.abs(dx) <= Math.abs(dy) * 1.25) {
+        state.axis = "y";
+        return;
+      }
+      state.axis = "x";
+      cancelHold();
+    }
+    if (state.axis !== "x") return;
+
+    const signedDistance = own ? Math.max(0, -dx) : Math.max(0, dx);
+    const dampedOffset = Math.min(SWIPE_REPLY_MAX_OFFSET, signedDistance * 0.72) * (own ? -1 : 1);
+    state.offset = dampedOffset;
+    if (swipeStageRef.current) {
+      swipeStageRef.current.style.transition = "none";
+      swipeStageRef.current.style.transform = `translate3d(${dampedOffset}px, 0, 0)`;
+    }
+    const progress = Math.min(1, signedDistance / SWIPE_REPLY_THRESHOLD);
+    if (swipeIconRef.current) {
+      swipeIconRef.current.style.opacity = String(progress);
+      swipeIconRef.current.style.transform = `scale(${0.75 + 0.25 * progress})`;
+      if (signedDistance >= SWIPE_REPLY_THRESHOLD) {
+        swipeIconRef.current.classList.add("is-ready");
+      } else {
+        swipeIconRef.current.classList.remove("is-ready");
+      }
+    }
+    if (!state.thresholdReached && signedDistance >= SWIPE_REPLY_THRESHOLD) {
+      state.thresholdReached = true;
+      try { navigator.vibrate?.(10); } catch { /* Haptics are optional. */ }
+    }
+  }
+  function resetSwipeVisuals() {
+    if (swipeStageRef.current) {
+      swipeStageRef.current.style.transition = "transform 0.18s cubic-bezier(0.2, 0.75, 0.25, 1)";
+      swipeStageRef.current.style.transform = "";
+    }
+    if (swipeIconRef.current) {
+      swipeIconRef.current.style.opacity = "0";
+      swipeIconRef.current.style.transform = "scale(0.75)";
+      swipeIconRef.current.classList.remove("is-ready");
+    }
+    swipeState.current = { source: null, pointerId: null, startX: 0, startY: 0, axis: null, thresholdReached: false, offset: 0 };
+  }
+  useEffect(() => {
+    const bubbleNode = bubbleRef.current;
+    return () => {
+      if (!bubbleNode?.isConnected) cancelHold();
+    };
+  }, []);
+
   return (
-    <article className={`message-row${own ? " is-own" : ""}${grouped ? " is-grouped" : ""}`}>
-      {!own && <span className={`message-sender-avatar${grouped ? " is-spacer" : ""}`} aria-hidden="true">{grouped ? "" : senderAvatar}</span>}
+    <article id={`msg-${message.id}`} className={`message-row${own ? " is-own" : ""}${grouped ? " is-grouped" : ""}${highlighted ? " is-highlighted" : ""}`}>
+      {!own && (
+        <AvatarBadge
+          className={`message-sender-avatar${grouped ? " is-spacer" : ""}`}
+          profile={grouped ? null : senderProfile}
+          emoji={grouped ? "" : senderAvatar}
+        />
+      )}
       <div className="message-row-body">
         {!grouped && (
           <div className="message-meta">
@@ -707,8 +877,119 @@ function MessageRow({ message, own, seen, showTrailingStatus, senderName, sender
             {own && <MessageStatusLines seen={seen} pending={!message.createdAt} />}
           </div>
         )}
-        <div className="message-bubble-wrap">
-          <p ref={bubbleRef} className="message-bubble" tabIndex={0} aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`} onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); openMenu(); } }} onContextMenu={(event) => { event.preventDefault(); if (holdTriggered.current) { holdTriggered.current = false; return; } openMenu(); }} onPointerDown={(event) => { holdTriggered.current = false; if (event.pointerType === "touch") startTouchHold(); }} onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold} onTouchStart={startTouchHold} onTouchEnd={cancelHold} onTouchCancel={cancelHold}>{message.text}</p>
+        <div
+          className="message-swipe-container"
+          onPointerDown={(event) => {
+            holdTriggered.current = false;
+            if (event.pointerType === "touch" || event.pointerType === "pen") {
+              beginSwipeGesture("pointer", event.pointerId, event.clientX, event.clientY);
+            }
+          }}
+          onPointerMove={(event) => {
+            const state = swipeState.current;
+            if (state.source !== "pointer" || state.pointerId !== event.pointerId) return;
+            updateSwipeGesture(event.clientX, event.clientY);
+          }}
+          onPointerUp={(event) => {
+            cancelHold();
+            const state = swipeState.current;
+            if (state.source === "pointer" && state.pointerId === event.pointerId) {
+              const shouldReply = state.axis === "x" && state.thresholdReached;
+              resetSwipeVisuals();
+              if (shouldReply) onReply(message);
+            }
+          }}
+          onPointerCancel={(event) => {
+            cancelHold();
+            if (swipeState.current.source === "pointer" && swipeState.current.pointerId === event.pointerId) resetSwipeVisuals();
+          }}
+          onTouchStart={(event) => {
+            if (swipeState.current.source === "pointer") return;
+            holdTriggered.current = false;
+            const touchCount = event.touches?.length ?? 0;
+            if (touchCount === 1) {
+              const touch = event.touches[0];
+              beginSwipeGesture("touch", touch.identifier, touch.clientX, touch.clientY);
+            } else if (touchCount === 0) {
+              startTouchHold();
+            }
+          }}
+          onTouchMove={(event) => {
+            const state = swipeState.current;
+            if (state.source !== "touch") return;
+            const touches = event.touches ? Array.from(event.touches) : [];
+            const touch = touches.find((item) => item.identifier === state.pointerId) ?? touches[0];
+            if (!touch) return;
+            updateSwipeGesture(touch.clientX, touch.clientY);
+          }}
+          onTouchEnd={() => {
+            cancelHold();
+            const state = swipeState.current;
+            if (state.source === "touch") {
+              const shouldReply = state.axis === "x" && state.thresholdReached;
+              resetSwipeVisuals();
+              if (shouldReply) onReply(message);
+            }
+          }}
+          onTouchCancel={() => {
+            cancelHold();
+            if (swipeState.current.source === "touch") resetSwipeVisuals();
+          }}
+        >
+          <span ref={swipeIconRef} className={`swipe-reply-indicator${own ? " is-own" : ""}`} aria-hidden="true">
+            <Icon name="reply" />
+          </span>
+          <div ref={swipeStageRef} className="message-bubble-wrap">
+            <div
+              ref={bubbleRef}
+              className={`message-bubble${replyQuote ? " has-reply" : ""}`}
+              tabIndex={0}
+              aria-label={`Message from ${own ? "you" : senderName}: ${message.text}`}
+              onKeyDown={(event) => {
+                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                  event.preventDefault();
+                  openMenu();
+                } else if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                  event.preventDefault();
+                  onReply(message);
+                }
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                if (holdTriggered.current) {
+                  holdTriggered.current = false;
+                  return;
+                }
+                openMenu();
+              }}
+            >
+              {replyQuote && (
+                <button
+                  type="button"
+                  className={`message-reply-quote${replyQuote.unavailable ? " is-unavailable" : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (!replyQuote.unavailable) onJumpToMessage(replyQuote.parentId);
+                  }}
+                  disabled={replyQuote.unavailable}
+                  aria-label={replyQuote.unavailable ? "Original message unavailable" : `Jump to original message from ${replyQuote.senderName}`}
+                >
+                  <strong>{replyQuote.senderName}</strong>
+                  <span>{replyQuote.preview}</span>
+                </button>
+              )}
+              <span className="message-bubble-text">{message.text}</span>
+            </div>
+            <button
+              type="button"
+              className="message-quick-reply"
+              onClick={() => onReply(message)}
+              aria-label={`Reply to ${own ? "your message" : senderName}`}
+              title="Reply"
+            >
+              <Icon name="reply" />
+            </button>
+          </div>
         </div>
         {own && grouped && showTrailingStatus && (
           <div className="message-status-trailing">
@@ -741,11 +1022,13 @@ function NicknameEditor({ conversationId, memberId, value, onSave, onRemove }: {
   return <form className="nickname-editor" onSubmit={(event) => void save(event)}><label className="field-label" htmlFor={`nickname-${conversationId}-${memberId}`}>Your name for this member</label><div className="nickname-editor-row"><input id={`nickname-${conversationId}-${memberId}`} className="text-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={100} placeholder="Use their Cadux name" /><button className="btn btn--primary btn--sm" type="submit" disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save"}</button>{value && <button className="btn btn--ghost btn--sm" type="button" onClick={() => void remove()} disabled={busy}>Remove</button>}</div>{status && <p className="small-note" role="status">{status}</p>}</form>;
 }
 
-function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, userId, open, isDrawer, onClose, onSearchThread, onDurationChange, onSaveNickname, onRemoveNickname }: {
+function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nicknames, conversationMuted, userId, open, isDrawer, onClose, onSearchThread, onDurationChange, onSaveNickname, onRemoveNickname }: {
   conversation: ConversationItem;
+  profiles: Record<string, UserProfile>;
   profileNames: Record<string, string>;
   profileAvatars: Record<string, string>;
   nicknames: Record<string, string>;
+  conversationMuted?: boolean;
   userId: string;
   open: boolean;
   isDrawer: boolean;
@@ -765,25 +1048,24 @@ function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, us
   const [mediaExpanded, setMediaExpanded] = useState(false);
   const muteStorageKey = `cadux-muted-${userId}-${conversation.id}`;
   const [muted, setMuted] = useState<boolean>(() => {
-    try { return localStorage.getItem(muteStorageKey) === "1"; }
-    catch { return false; }
+    try { return Boolean(conversationMuted) || localStorage.getItem(muteStorageKey) === "1"; }
+    catch { return Boolean(conversationMuted); }
   });
 
   useEffect(() => {
-    try { setMuted(localStorage.getItem(muteStorageKey) === "1"); }
-    catch { setMuted(false); }
+    try { setMuted(Boolean(conversationMuted) || localStorage.getItem(muteStorageKey) === "1"); }
+    catch { setMuted(Boolean(conversationMuted)); }
     setOptionsOpen(false);
     setPinnedExpanded(false);
     setMediaExpanded(false);
-  }, [muteStorageKey]);
+  }, [muteStorageKey, conversationMuted]);
 
   function toggleNotifications() {
     setMuted((current) => {
       const next = !current;
-      try {
-        if (next) localStorage.setItem(muteStorageKey, "1");
-        else localStorage.removeItem(muteStorageKey);
-      } catch { /* Ignore storage restrictions. */ }
+      saveLocalConversationMute(userId, conversation.id, next);
+      dispatchNotificationPreferencesChanged();
+      void saveConversationMuteState(conversation.id, userId, next).catch(() => undefined);
       return next;
     });
   }
@@ -824,8 +1106,18 @@ function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, us
   }, [open, isDrawer]);
 
   const members = [
-    ...conversation.memberIds.map((id) => ({ id, name: id === userId ? "You" : nicknames[id] || profileNames[id] || "Cadux member", avatar: profileAvatars[id] ?? "🙂" })),
-    ...Array.from({ length: conversation.deletedParticipantCount ?? 0 }, (_, index) => ({ id: `deleted-${index}`, name: "Deleted Account", avatar: "⚪" })),
+    ...conversation.memberIds.map((id) => ({
+      id,
+      name: id === userId ? "You" : nicknames[id] || profileNames[id] || "Cadux member",
+      avatar: profileAvatars[id] ?? "🙂",
+      profile: profiles[id] ?? null,
+    })),
+    ...Array.from({ length: conversation.deletedParticipantCount ?? 0 }, (_, index) => ({
+      id: `deleted-${index}`,
+      name: "Deleted Account",
+      avatar: "⚪",
+      profile: null,
+    })),
   ];
 
   if (!open) return null;
@@ -876,7 +1168,12 @@ function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, us
       </div>
 
       <div className="details-hero">
-        <div className={`details-conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(conversation, userId, profileAvatars)}</div>
+        <AvatarBadge
+          className={`details-conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}
+          profile={conversationAvatarProfile(conversation, userId, profiles)}
+          emoji={conversationAvatar(conversation, userId, profileAvatars)}
+          groupLabel={conversation.kind === "group" ? conversationAvatar(conversation, userId, profileAvatars) : undefined}
+        />
         <h3>{conversation.kind === "group" ? conversation.title : conversationTitle(conversation, userId, profileNames, nicknames)}</h3>
         <p className="details-member-count">{conversation.memberIds.length} active {conversation.memberIds.length === 1 ? "member" : "members"}{conversation.deletedParticipantCount ? ` · ${conversation.deletedParticipantCount} deleted account${conversation.deletedParticipantCount === 1 ? "" : "s"}` : ""}</p>
       </div>
@@ -912,7 +1209,7 @@ function ChatDetails({ conversation, profileNames, profileAvatars, nicknames, us
         {mediaExpanded && <p className="small-note details-row-note">Shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>}
       </section>
 
-      <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><span aria-hidden="true">{member.avatar}</span>{member.name}</li>)}</ul></section>
+      <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><AvatarBadge className="details-member-avatar" profile={member.profile} emoji={member.avatar} />{member.name}</li>)}</ul></section>
       <section className="details-section" ref={personalNamesRef}><h4>Personal names</h4><p className="small-note">Only you can see these names. They do not change anyone’s username or profile.</p>{conversation.memberIds.filter((id) => id !== userId).map((id) => <NicknameEditor key={id} conversationId={conversation.id} memberId={id} value={nicknames[id] ?? ""} onSave={onSaveNickname} onRemove={onRemoveNickname} />)}</section>
       <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select ref={disappearingRef} id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
       <div className="encryption-note"><Icon name="lock" /><span><strong>Member-protected conversation</strong><small>Server-side access via Firestore Rules. No end-to-end encryption; AES-256-GCM and Cloud KMS are not configured.</small></span></div>
@@ -942,7 +1239,6 @@ export function ChatPage() {
   const [error, setError] = useState("");
   const [messageError, setMessageError] = useState("");
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
   const [detailsDesktopOpen, setDetailsDesktopOpen] = useState(true);
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -958,16 +1254,23 @@ export function ChatPage() {
   const [notesError, setNotesError] = useState("");
   const [contextMenu, setContextMenu] = useState<{ message: ChatMessage; left: number; top: number; own: boolean } | null>(null);
   const [actionToast, setActionToast] = useState("");
+  const [replyTarget, setReplyTarget] = useState<MessageReplyMetadata | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const detailsWasOpen = useRef(false);
   const messageListRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
   const emojiWrapRef = useRef<HTMLDivElement>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const messageScrollFrame = useRef<number | null>(null);
   const shouldFollowLatest = useRef(true);
   const lastMessageScrollTop = useRef(0);
   const pendingSendScroll = useRef(false);
+  const composerFocusedRef = useRef(false);
+  const preserveFocusOnSendRef = useRef(false);
+  const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const highlightTimerRef = useRef<number | null>(null);
   const lastRenderedMessage = useRef<{ conversationId: string; messageId: string | null }>({ conversationId: "", messageId: null });
   const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.username ? `@${profile.username}` : profile.displayName])), [profiles]);
   const profileAvatars = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.profileAvatar ?? "🙂"])), [profiles]);
@@ -999,12 +1302,14 @@ export function ChatPage() {
             name: displayName,
             username: profile?.username || undefined,
             avatar: profile?.profileAvatar ?? "🙂",
+            profile: profile ?? null,
             conversationId: conversation.id,
           });
         } else if (conversation.kind === "direct") {
           byUid.set(memberId, {
             ...existing,
             name: directNickname || existing.name,
+            profile: profile ?? existing.profile,
             conversationId: conversation.id,
           });
         }
@@ -1017,6 +1322,7 @@ export function ChatPage() {
   const nicknames = selected ? memberStates[selected.id]?.nicknames ?? {} : {};
   const hiddenMessageIds = useMemo(() => new Set(selected ? memberStates[selected.id]?.hiddenMessageIds ?? [] : []), [selected?.id, memberStates]);
   const visibleMessages = useMemo(() => messages.filter((message) => !hiddenMessageIds.has(message.id)), [messages, hiddenMessageIds]);
+  const messageById = useMemo(() => new Map(messages.map((item) => [item.id, item])), [messages]);
   const displayedMessages = useMemo(() => {
     const term = threadSearch.trim().toLowerCase();
     if (!threadSearchOpen || !term) return visibleMessages;
@@ -1049,6 +1355,14 @@ export function ChatPage() {
     const key = `${userId}:${conversationIdValue}`;
     const existing = readUpdates.current.get(key);
     if (existing?.messageId === messageId) return existing.promise;
+    const loaded = loadNotifiedMessageMap(userId);
+    if (loaded.map[conversationIdValue] !== messageId) {
+      loaded.map[conversationIdValue] = messageId;
+      persistNotifiedMessageMap(userId, loaded.map);
+    }
+    if (isAndroidNative()) {
+      void markAndroidLastNotifiedMessage(conversationIdValue, messageId);
+    }
     let promise: Promise<boolean>;
     const previousWrite = existing?.promise.catch(() => false) ?? Promise.resolve(false);
     promise = previousWrite.then(() => markConversationRead(conversationIdValue, userId, messageId)).catch((caught) => {
@@ -1067,7 +1381,8 @@ export function ChatPage() {
       setError(errorText(caught, "Could not load your conversations."));
       setLoading(false);
     });
-  }, [user]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!user || !conversationIds.length) { setMemberStates({}); return; }
@@ -1117,7 +1432,22 @@ export function ChatPage() {
       setProfiles((current) => ({ ...current, ...Object.fromEntries(results.filter((result): result is readonly [string, UserProfile] => result[1] !== null)) }));
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [conversations, messages, profiles, user]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversations, messages, profiles, user?.uid]);
+
+  useEffect(() => {
+    if (!user) return;
+    const subscribedIds = Array.from(new Set([
+      user.uid,
+      ...(selected?.memberIds ?? []),
+    ])).filter((id) => id && id !== "deleted-account" && id !== "system");
+    if (!subscribedIds.length || typeof subscribeUserProfile !== "function") return;
+    const unsubs = subscribedIds.map((id) => subscribeUserProfile(id, (nextProfile) => {
+      if (!nextProfile) return;
+      setProfiles((current) => ({ ...current, [id]: nextProfile }));
+    }));
+    return () => { unsubs.forEach((unsub) => unsub()); };
+  }, [user?.uid, selected?.id, selected?.memberIds?.join(",")]);
 
   useEffect(() => {
     setHeaderNotice(null);
@@ -1126,6 +1456,8 @@ export function ChatPage() {
     setAttachNoticeOpen(false);
     setEmojiPickerOpen(false);
     setDetailsDrawerOpen(false);
+    setReplyTarget(null);
+    setHighlightedMessageId(null);
   }, [conversationId]);
 
   const selectedId = selected?.id ?? "";
@@ -1219,6 +1551,32 @@ export function ChatPage() {
   }, [emojiPickerOpen]);
 
   useEffect(() => {
+    if (!replyTarget) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !emojiPickerOpen && !contextMenu) {
+        setReplyTarget(null);
+      }
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [replyTarget, emojiPickerOpen, contextMenu]);
+
+  useEffect(() => {
+    const onKeyboardOpened = () => {
+      if (shouldFollowLatest.current && messageListRef.current) {
+        requestAnimationFrame(() => {
+          if (messageListRef.current) scrollMessageListToLatest(messageListRef.current, messageScrollFrame);
+        });
+      }
+    };
+    window.addEventListener("cadux:keyboard-opened", onKeyboardOpened);
+    return () => {
+      window.removeEventListener("cadux:keyboard-opened", onKeyboardOpened);
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (detailsWasOpen.current && !detailsDrawerOpen && !inlineDetailsViewport) detailsButtonRef.current?.focus();
     detailsWasOpen.current = detailsDrawerOpen;
   }, [detailsDrawerOpen, inlineDetailsViewport]);
@@ -1238,28 +1596,139 @@ export function ChatPage() {
     return () => window.clearInterval(interval);
   }, [selected]);
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!user || !conversationId || !draft.trim() || sending) return;
+  function syncComposerHeight(field: HTMLTextAreaElement | null) {
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${Math.min(132, Math.max(34, field.scrollHeight))}px`;
+  }
+
+  function senderDisplayName(senderId: string): string {
+    if (senderId === user?.uid) return "You";
+    if (senderId === "deleted-account") return "Deleted Account";
+    return nicknames[senderId]
+      || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? peerNames[0] ?? "Cadux member");
+  }
+
+  function startReply(message: ChatMessage) {
+    if (message.kind === "system") return;
+    const senderName = senderDisplayName(message.senderId);
+    setReplyTarget({
+      messageId: message.id,
+      senderId: message.senderId,
+      senderName,
+      textPreview: message.text.trim().slice(0, 140),
+    });
+    setContextMenu(null);
+    const field = composerRef.current;
+    if (field) {
+      field.focus({ preventScroll: true });
+      composerFocusedRef.current = true;
+    }
+  }
+
+  function jumpToOriginalMessage(parentId: string) {
+    const targetElement = document.getElementById(`msg-${parentId}`);
+    if (!targetElement) {
+      setActionToast("Original message is unavailable");
+      return;
+    }
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    targetElement.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    setHighlightedMessageId(parentId);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setHighlightedMessageId(null), 1600);
+  }
+
+  function resolveReplyQuote(message: ChatMessage): ResolvedReplyQuote | null {
+    const parentId = message.parentMessageId;
+    if (!parentId) return null;
+    if (hiddenMessageIds.has(parentId)) {
+      return {
+        parentId,
+        senderName: "Hidden message",
+        preview: "Removed from your view",
+        unavailable: true,
+      };
+    }
+    const parent = messageById.get(parentId);
+    if (parent) {
+      return {
+        parentId,
+        senderName: senderDisplayName(parent.senderId),
+        preview: parent.text.trim().slice(0, 140),
+        unavailable: false,
+      };
+    }
+    if (messages.length < 100) {
+      return {
+        parentId,
+        senderName: message.replyTo?.senderName || "Member",
+        preview: "Original message was deleted",
+        unavailable: true,
+      };
+    }
+    return {
+      parentId,
+      senderName: message.replyTo?.senderName || "Member",
+      preview: message.replyTo?.textPreview || "Earlier message",
+      unavailable: true,
+    };
+  }
+
+  function send(event?: FormEvent<HTMLFormElement>, forceKeepFocus = false) {
+    event?.preventDefault();
+    if (!user || !conversationId || !draft.trim()) return;
     const submittedDraft = draft;
     const submittedText = submittedDraft.trim();
+    const submittedReply = replyTarget;
+    const targetConversationId = conversationId;
+    const targetUserId = user.uid;
+    const unreadLastMessageId = selected?.lastMessageId
+      && messages.some((message) => message.id === selected.lastMessageId)
+      && memberStates[selected.id]?.lastReadMessageId !== selected.lastMessageId
+      ? selected.lastMessageId
+      : null;
+
     if (selected && selected.disappearingAfterSeconds > 0) {
       setMessageError("Disappearing messages cannot be sent until the secure expiry-aware message reader is deployed.");
       return;
     }
-    setSending(true); setMessageError("");
-    try {
-      if (selected?.lastMessageId && messages.some((message) => message.id === selected.lastMessageId)
-        && memberStates[selected.id]?.lastReadMessageId !== selected.lastMessageId) {
-        try { await markReadOnce(selected.id, user.uid, selected.lastMessageId); }
-        catch (caught) { if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught); }
+
+    const keepFocus = forceKeepFocus
+      || preserveFocusOnSendRef.current
+      || composerFocusedRef.current
+      || document.activeElement === composerRef.current;
+    preserveFocusOnSendRef.current = false;
+
+    // Clear optimistically before queuing async send so continuous typing and focus stay uninterrupted.
+    setMessageError("");
+    setDraft("");
+    setReplyTarget(null);
+    if (composerRef.current) {
+      composerRef.current.style.height = "";
+      if (keepFocus) {
+        composerRef.current.focus({ preventScroll: true });
+        composerFocusedRef.current = true;
       }
-      pendingSendScroll.current = true;
-      await sendMessage(conversationId, user.uid, submittedText);
-      setDraft((current) => current === submittedDraft ? "" : current);
     }
-    catch (caught) { pendingSendScroll.current = false; setMessageError(errorText(caught, "Message could not be sent.")); }
-    finally { setSending(false); }
+
+    sendQueueRef.current = sendQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          if (unreadLastMessageId) {
+            try { await markReadOnce(targetConversationId, targetUserId, unreadLastMessageId); }
+            catch (caught) { if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught); }
+          }
+          pendingSendScroll.current = true;
+          await sendMessage(targetConversationId, targetUserId, submittedText, submittedReply);
+        } catch (caught) {
+          pendingSendScroll.current = false;
+          setDraft((current) => current ? current : submittedDraft);
+          if (submittedReply) setReplyTarget((current) => current ?? submittedReply);
+          setMessageError(errorText(caught, "Message could not be sent."));
+        }
+      });
   }
 
   function insertEmoji(emoji: string) {
@@ -1275,9 +1744,11 @@ export function ChatPage() {
     setDraft(next);
     setEmojiPickerOpen(false);
     requestAnimationFrame(() => {
-      field.focus();
+      field.focus({ preventScroll: true });
+      composerFocusedRef.current = true;
       const caret = start + emoji.length;
       field.setSelectionRange(caret, caret);
+      syncComposerHeight(field);
     });
   }
 
@@ -1378,6 +1849,7 @@ export function ChatPage() {
       {user && (
         <ConversationSidebar
           conversations={conversations}
+          profiles={profiles}
           profileNames={profileNames}
           profileAvatars={profileAvatars}
           memberStates={memberStates}
@@ -1400,7 +1872,12 @@ export function ChatPage() {
         {selected ? <>
           <header className="chat-header">
             <button className="back-to-conversations" type="button" onClick={() => navigate(ROUTES.chat)} aria-label="Back to conversations"><Icon name="arrow-left" /></button>
-            <span className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}>{conversationAvatar(selected, user?.uid ?? "", profileAvatars)}</span>
+            <AvatarBadge
+              className={`chat-header-avatar${selected.kind === "group" ? " is-group" : ""}`}
+              profile={conversationAvatarProfile(selected, user?.uid ?? "", profiles)}
+              emoji={conversationAvatar(selected, user?.uid ?? "", profileAvatars)}
+              groupLabel={selected.kind === "group" ? conversationAvatar(selected, user?.uid ?? "", profileAvatars) : undefined}
+            />
             <div className="chat-header-copy"><h1>{title}</h1><p>{chatSubtitle}</p></div>
             <div className="chat-header-actions">
               <button className={`icon-button${headerNotice === "voice" ? " is-active" : ""}`} type="button" onClick={() => setHeaderNotice((current) => current === "voice" ? null : "voice")} aria-label="Voice call" title="Voice call" aria-pressed={headerNotice === "voice"}><Icon name="phone" /></button>
@@ -1467,7 +1944,21 @@ export function ChatPage() {
                   return (
                     <div key={message.id} className="message-group-item">
                       {showDay && <div className="thread-day"><span>{day.label}</span></div>}
-                      <MessageRow message={message} own={own} seen={seen} showTrailingStatus={isLastInGroup} senderName={senderName} senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"} grouped={grouped} onContext={openMessageMenu} />
+                      <MessageRow
+                        message={message}
+                        own={own}
+                        seen={seen}
+                        showTrailingStatus={isLastInGroup}
+                        senderName={senderName}
+                        senderAvatar={senderId === "deleted-account" ? "⚪" : profiles[senderId]?.profileAvatar ?? "🙂"}
+                        senderProfile={senderId === "deleted-account" ? null : profiles[senderId] ?? null}
+                        grouped={grouped}
+                        highlighted={highlightedMessageId === message.id}
+                        replyQuote={resolveReplyQuote(message)}
+                        onReply={startReply}
+                        onJumpToMessage={jumpToOriginalMessage}
+                        onContext={openMessageMenu}
+                      />
                     </div>
                   );
                 })}
@@ -1478,6 +1969,27 @@ export function ChatPage() {
                 <div className="file-sharing-status" role="status">
                   <span>File sharing is unavailable until Cloud Storage is enabled and secured.</span>
                   <button type="button" className="icon-button" onClick={() => setAttachNoticeOpen(false)} aria-label="Dismiss attachment notice"><Icon name="close" /></button>
+                </div>
+              )}
+              {replyTarget && (
+                <div className="composer-reply-preview" role="region" aria-label="Reply preview">
+                  <span className="composer-reply-accent" aria-hidden="true" />
+                  <div className="composer-reply-copy">
+                    <strong>Replying to {replyTarget.senderName}</strong>
+                    <span>{replyTarget.textPreview}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-button composer-reply-cancel"
+                    onClick={() => {
+                      setReplyTarget(null);
+                      if (composerFocusedRef.current) composerRef.current?.focus({ preventScroll: true });
+                    }}
+                    aria-label="Cancel reply"
+                    title="Cancel reply"
+                  >
+                    <Icon name="close" />
+                  </button>
                 </div>
               )}
               <form className="message-composer" onSubmit={(event) => void send(event)}>
@@ -1493,26 +2005,47 @@ export function ChatPage() {
                 </button>
                 <div className="composer-field" ref={emojiWrapRef}>
                   {emojiPickerOpen && (
-                    <div className="composer-emoji-popover" role="dialog" aria-label="Choose an emoji">
-                      {COMPOSER_EMOJIS.map((emoji) => (
-                        <button key={emoji} type="button" className="composer-emoji-option" onClick={() => insertEmoji(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>
-                      ))}
-                    </div>
+                    <EmojiPicker userId={user?.uid ?? ""} onSelect={insertEmoji} />
                   )}
                   <textarea
                     ref={composerRef}
                     value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      syncComposerHeight(event.currentTarget);
+                    }}
+                    onFocus={() => { composerFocusedRef.current = true; }}
+                    onBlur={(event) => {
+                      if (event.relatedTarget === sendButtonRef.current) return;
+                      composerFocusedRef.current = false;
+                    }}
                     placeholder="Message..."
                     aria-label="Message..."
+                    autoComplete="on"
+                    autoCorrect="on"
+                    autoCapitalize="sentences"
+                    spellCheck={true}
+                    inputMode="text"
+                    enterKeyHint="send"
                     maxLength={4000}
                     rows={1}
                     disabled={selected.disappearingAfterSeconds > 0}
-                    onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        void send(undefined, true);
+                      }
+                    }}
                   />
                   <button
                     className={`composer-smile${emojiPickerOpen ? " is-active" : ""}`}
                     type="button"
+                    onMouseDown={(event) => {
+                      if (composerFocusedRef.current || document.activeElement === composerRef.current) {
+                        event.preventDefault();
+                      }
+                    }}
                     onClick={() => setEmojiPickerOpen((value) => !value)}
                     aria-label="Add an emoji"
                     title="Add an emoji"
@@ -1522,15 +2055,35 @@ export function ChatPage() {
                     <Icon name="smile" />
                   </button>
                 </div>
-                <button className="send-message-button" type="submit" disabled={!draft.trim() || sending || selected.disappearingAfterSeconds > 0} aria-label="Send message" title="Send message"><Icon name="send" /></button>
+                <button
+                  ref={sendButtonRef}
+                  className="send-message-button"
+                  type="submit"
+                  disabled={!draft.trim() || selected.disappearingAfterSeconds > 0}
+                  onMouseDown={(event) => {
+                    if (composerFocusedRef.current || document.activeElement === composerRef.current) {
+                      preserveFocusOnSendRef.current = true;
+                      event.preventDefault();
+                    }
+                  }}
+                  onPointerDown={() => {
+                    preserveFocusOnSendRef.current = composerFocusedRef.current || document.activeElement === composerRef.current;
+                  }}
+                  aria-label="Send message"
+                  title="Send message"
+                >
+                  <Icon name="send" />
+                </button>
               </form>
             </div>
             {showInlineDetails && (
               <ChatDetails
                 conversation={selected}
+                profiles={profiles}
                 profileNames={detailsProfileNames}
                 profileAvatars={profileAvatars}
                 nicknames={nicknames}
+                conversationMuted={memberStates[selected.id]?.muted}
                 userId={user?.uid ?? ""}
                 open={true}
                 isDrawer={false}
@@ -1545,9 +2098,11 @@ export function ChatPage() {
           {showDrawerDetails && (
             <ChatDetails
               conversation={selected}
+              profiles={profiles}
               profileNames={detailsProfileNames}
               profileAvatars={profileAvatars}
               nicknames={nicknames}
+              conversationMuted={memberStates[selected.id]?.muted}
               userId={user?.uid ?? ""}
               open={true}
               isDrawer={true}
@@ -1562,6 +2117,7 @@ export function ChatPage() {
       </section>
       {actionToast && <div className="chat-action-toast" role="status">{actionToast}</div>}
       {contextMenu && createPortal(<div className="message-context-menu" role="menu" aria-label="Message actions" style={{ left: contextMenu.left, top: contextMenu.top }}>
+        <button type="button" role="menuitem" onClick={() => startReply(contextMenu.message)}><Icon name="reply" />Reply</button>
         <button type="button" role="menuitem" onClick={() => void copyMessage(contextMenu.message)}><Icon name="copy" />Copy</button>
         <button type="button" role="menuitem" onClick={() => void hideSelectedMessage(contextMenu.message)}><Icon name="close" />Delete from me</button>
         {contextMenu.own && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteSelectedMessage(contextMenu.message)}><Icon name="close" />Delete for everyone</button>}
@@ -1588,10 +2144,23 @@ export function ProfilePage() {
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [avatar, setAvatar] = useState<ProfileAvatar>(PROFILE_AVATARS[0]);
+  const [avatarSource, setAvatarSource] = useState<AvatarSource>("emoji");
+  const initialGoogle = extractGoogleProfileInfo(user);
+  const [googleConnected, setGoogleConnected] = useState(initialGoogle.connected);
+  const [googlePhotoUrl, setGooglePhotoUrl] = useState<string | null>(initialGoogle.photoUrl);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleError, setGoogleError] = useState("");
   const [saved, setSaved] = useState(false);
   const [avatarSaved, setAvatarSaved] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const info = extractGoogleProfileInfo(user);
+    setGoogleConnected(info.connected);
+    if (info.photoUrl) setGooglePhotoUrl(info.photoUrl);
+  }, [user]);
+
   useEffect(() => {
     let cancelled = false;
     if (!user) return () => { cancelled = true; };
@@ -1600,6 +2169,12 @@ export function ProfilePage() {
       setProfile(value);
       setDisplayName(value.displayName);
       if (PROFILE_AVATARS.includes(value.profileAvatar as ProfileAvatar)) setAvatar(value.profileAvatar as ProfileAvatar);
+      if (value.avatarSource === "google" && isValidGooglePhotoUrl(value.googlePhotoUrl)) {
+        setAvatarSource("google");
+        setGooglePhotoUrl(value.googlePhotoUrl);
+      } else {
+        setAvatarSource("emoji");
+      }
     }).catch((caught) => { if (!cancelled) setError(errorText(caught, "Profile could not be loaded.")); });
     return () => { cancelled = true; };
   }, [user]);
@@ -1617,16 +2192,60 @@ export function ProfilePage() {
     finally { setBusy(false); }
   }
 
+  async function handleConnectGooglePhoto() {
+    if (!user || googleBusy) return;
+    setGoogleBusy(true);
+    setGoogleError("");
+    setAvatarSaved(false);
+    try {
+      const info = await connectGoogleAccountForPhoto(user);
+      setGoogleConnected(info.connected);
+      if (info.photoUrl) {
+        setGooglePhotoUrl(info.photoUrl);
+        setAvatarSource("google");
+      } else {
+        setGoogleError("Your connected Google account does not have a public profile photo set.");
+      }
+    } catch (caught) {
+      setGoogleError(errorText(caught, "Could not connect your Google account photo. Please try again."));
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
+
   async function saveAvatar() {
     if (!user) return;
-    setBusy(true); setError(""); setAvatarSaved(false);
+    setBusy(true); setError(""); setAvatarSaved(false); setGoogleError("");
     try {
-      await updateProfileAvatar(user.uid, avatar);
-      setProfile((current) => current ? { ...current, profileAvatar: avatar } : current);
+      if (avatarSource === "google") {
+        const photoToSave = googlePhotoUrl ?? (isValidGooglePhotoUrl(profile?.googlePhotoUrl) ? profile.googlePhotoUrl : "");
+        if (!photoToSave) {
+          setGoogleError("Connect a Google account with a profile photo first, or choose a Cadux emoji avatar.");
+          return;
+        }
+        await updateGoogleProfileAvatar(user.uid, photoToSave, avatar);
+        setProfile((current) => current ? {
+          ...current,
+          profileAvatar: avatar,
+          avatarSource: "google",
+          googlePhotoUrl: photoToSave,
+        } : current);
+      } else {
+        await updateProfileAvatar(user.uid, avatar);
+        setProfile((current) => current ? { ...current, profileAvatar: avatar, avatarSource: "emoji" } : current);
+      }
       setAvatarSaved(true);
     } catch (caught) { setError(errorText(caught, "Profile picture could not be saved.")); }
     finally { setBusy(false); }
   }
+
+  const effectivePreviewPhoto = googlePhotoUrl ?? (isValidGooglePhotoUrl(profile?.googlePhotoUrl) ? profile.googlePhotoUrl : null);
+  const currentSavedSource: AvatarSource = profile?.avatarSource === "google" && isValidGooglePhotoUrl(profile?.googlePhotoUrl)
+    ? "google"
+    : "emoji";
+  const unchangedAvatar = avatarSource === "google"
+    ? currentSavedSource === "google" && effectivePreviewPhoto === profile?.googlePhotoUrl
+    : currentSavedSource === "emoji" && avatar === profile?.profileAvatar;
 
   return (
     <section className="settings-page">
@@ -1634,12 +2253,86 @@ export function ProfilePage() {
       <p className="eyebrow">Your account</p><h1>Profile</h1><p className="settings-lede">Manage the profile information other Cadux users can see.</p>
       <section className="settings-card">
         <h2>Profile picture</h2>
-        <div className="profile-avatar-preview" aria-label={`Selected profile picture ${avatar}`}>{avatar}</div>
+        <div className="profile-avatar-summary">
+          <AvatarBadge
+            className="profile-avatar-preview"
+            avatarSource={avatarSource}
+            googlePhotoUrl={effectivePreviewPhoto ?? undefined}
+            emoji={avatar}
+          />
+          <div className="profile-avatar-meta">
+            <strong>{avatarSource === "google" && effectivePreviewPhoto ? "Google account profile photo" : "Cadux emoji avatar"}</strong>
+            <span className="small-note">
+              Active on your profile: {currentSavedSource === "google" ? "Google photo" : `Emoji (${profile?.profileAvatar ?? "🙂"})`}
+            </span>
+          </div>
+        </div>
+
+        <div className={`profile-google-card${avatarSource === "google" ? " is-selected" : ""}`}>
+          <div className="profile-google-copy">
+            <div className="profile-google-heading">
+              <GoogleMark />
+              <div>
+                <strong>Google Account Photo</strong>
+                <p className="small-note">
+                  {googleConnected
+                    ? effectivePreviewPhoto
+                      ? "Preview your official Google account photo before saving."
+                      : "Google account connected, but no public Google photo is available."
+                    : "Connect your Google account using basic profile permissions (openid, profile, email)."}
+                </p>
+              </div>
+            </div>
+            {effectivePreviewPhoto && (
+              <AvatarBadge className="profile-google-thumb" avatarSource="google" googlePhotoUrl={effectivePreviewPhoto} emoji="🙂" />
+            )}
+          </div>
+          <div className="profile-google-actions">
+            {effectivePreviewPhoto && (
+              <button
+                type="button"
+                className={`btn btn--sm ${avatarSource === "google" ? "btn--primary" : "btn--ghost"}`}
+                aria-pressed={avatarSource === "google"}
+                onClick={() => { setAvatarSource("google"); setAvatarSaved(false); setGoogleError(""); }}
+              >
+                {avatarSource === "google" ? "Google photo selected" : "Use Google photo"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void handleConnectGooglePhoto()}
+              disabled={googleBusy}
+            >
+              {googleBusy ? "Connecting Google…" : googleConnected ? "Refresh Google photo" : "Connect Google account"}
+            </button>
+          </div>
+          {googleError && <p className="form-error" role="alert">{googleError}</p>}
+        </div>
+
+        <div className="profile-emoji-header">
+          <strong>Or choose a Cadux emoji avatar</strong>
+          {avatarSource === "google" && <span className="small-note">Tap any emoji below to switch back to an emoji avatar.</span>}
+        </div>
         <div className="emoji-selector" role="group" aria-label="Choose a profile picture emoji">
-          {PROFILE_AVATARS.map((emoji) => <button key={emoji} className={`emoji-choice${avatar === emoji ? " is-selected" : ""}`} type="button" aria-pressed={avatar === emoji} aria-label={`Choose ${emoji}`} onClick={() => { setAvatar(emoji); setAvatarSaved(false); }}><span aria-hidden="true">{emoji}</span></button>)}
+          {PROFILE_AVATARS.map((emoji) => {
+            const isSelected = avatarSource === "emoji" && avatar === emoji;
+            return (
+              <button
+                key={emoji}
+                className={`emoji-choice${isSelected ? " is-selected" : ""}`}
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`Choose ${emoji}`}
+                onClick={() => { setAvatar(emoji); setAvatarSource("emoji"); setAvatarSaved(false); setGoogleError(""); }}
+              >
+                <span aria-hidden="true">{emoji}</span>
+              </button>
+            );
+          })}
         </div>
         {avatarSaved && <p className="success-message" role="status">Profile picture saved.</p>}
-        <button className="btn btn--primary" type="button" onClick={() => void saveAvatar()} disabled={busy || avatar === profile?.profileAvatar}>{busy ? "Saving…" : "Save profile picture"}</button>
+        <button className="btn btn--primary" type="button" onClick={() => void saveAvatar()} disabled={busy || unchangedAvatar}>{busy ? "Saving…" : "Save profile picture"}</button>
       </section>
       <form className="settings-card profile-form" onSubmit={(event) => void submit(event)}>
         <h2>Profile information</h2>
@@ -1694,7 +2387,7 @@ function AndroidUpdatesSettingsCard() {
   return (
     <section className="settings-card">
       <h2>App updates</h2>
-      <p>Installed Android version: <strong>{currentVersion || "V0.8"}</strong>. Check GitHub Releases and install updates directly inside Cadux.</p>
+      <p>Installed Android version: <strong>{currentVersion || "V0.9"}</strong>. Check GitHub Releases and install updates directly inside Cadux.</p>
       {updateInfo?.updateAvailable && (
         <div className="setup-notice" role="status">
           <strong>Update available: {updateInfo.latestVersion}</strong>
@@ -1741,17 +2434,35 @@ export function SettingsPage() {
   const [deletionBusy, setDeletionBusy] = useState(false);
   const [deletionError, setDeletionError] = useState("");
   const [deletionComplete, setDeletionComplete] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState(() => loadNotificationPreferences(user?.uid ?? ""));
+  const [notifPermission, setNotifPermission] = useState<"granted" | "denied" | "prompt" | "unsupported">("prompt");
+  const [notifSaved, setNotifSaved] = useState(false);
+  const [notifError, setNotifError] = useState("");
   const usernameNormalized = normalizeUsername(username);
   const usernameError = usernameValidationError(username);
 
   useEffect(() => {
     let cancelled = false;
+    void getSystemNotificationPermissionStatus().then((status) => {
+      if (!cancelled) setNotifPermission(status);
+    }).catch(() => undefined);
     if (!user) return () => { cancelled = true; };
+    setNotifPrefs(loadNotificationPreferences(user.uid));
     void getUserProfile(user.uid).then((value) => {
       if (cancelled || !value) return;
       setProfile(value);
       setUsername(value.username ?? "");
     }).catch((caught) => { if (!cancelled) setError(errorText(caught, "Account details could not be loaded.")); });
+    void getUserSettings(user.uid).then((settings) => {
+      if (cancelled || !settings) return;
+      const merged = {
+        notificationsEnabled: settings.notificationsEnabled !== false,
+        inAppNotifications: settings.inAppNotifications !== false,
+        showMessagePreview: settings.showMessagePreview !== false,
+      };
+      setNotifPrefs(merged);
+      saveLocalNotificationPreferences(user.uid, merged);
+    }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [user]);
 
@@ -1778,6 +2489,35 @@ export function SettingsPage() {
     }, 280);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [username, usernameError, usernameNormalized, profile?.username]);
+
+  async function updateNotificationPref(patch: Partial<typeof notifPrefs>) {
+    if (!user) return;
+    const next = { ...notifPrefs, ...patch };
+    setNotifPrefs(next);
+    setNotifSaved(false);
+    setNotifError("");
+    saveLocalNotificationPreferences(user.uid, next);
+    dispatchNotificationPreferencesChanged();
+    try {
+      await saveNotificationSettings(user.uid, next, theme);
+      setNotifSaved(true);
+    } catch (caught) {
+      setNotifError(errorText(caught, "Notification settings were saved locally but could not sync to Firebase."));
+    }
+  }
+
+  async function enableSystemNotifications() {
+    setNotifError("");
+    const result = await requestSystemNotificationPermission();
+    setNotifPermission(result);
+    if (result === "granted" && user) {
+      await updateNotificationPref({ notificationsEnabled: true });
+      const token = await obtainWebPushTokenIfConfigured();
+      if (token) {
+        await saveNotificationToken(user.uid, token, "web").catch(() => undefined);
+      }
+    }
+  }
 
   async function changeTheme(next: ThemeName) {
     setTheme(next); setSaved(false); setError("");
@@ -1846,6 +2586,61 @@ export function SettingsPage() {
         <button className="btn btn--primary" type="submit" disabled={usernameBusy || usernameStatus !== "available" || usernameCheck !== usernameNormalized}>{usernameBusy ? "Changing…" : "Change username"}</button>
       </form>
       <section className="settings-card"><h2>Appearance</h2><p>Theme preference is saved on this device and in your Cadux settings.</p><div className="theme-choice-row"><button className={`theme-choice${theme === "light" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("light")}><Icon name="sun" /><span>Light</span></button><button className={`theme-choice${theme === "dark" ? " is-selected" : ""}`} type="button" onClick={() => void changeTheme("dark")}><Icon name="moon" /><span>Dark</span></button></div>{saved && <p className="success-message" role="status">Theme saved.</p>}{error && <p className="form-error" role="alert">{error}</p>}</section>
+      <section className="settings-card">
+        <h2>Notifications</h2>
+        <p>Control real-time in-app banners, background push alerts, and notification preview privacy.</p>
+        <div className="details-row">
+          <span className="details-row-label"><Icon name="bell" />Message notifications</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifPrefs.notificationsEnabled}
+            aria-label="Enable message notifications"
+            className={`cadux-switch${notifPrefs.notificationsEnabled ? " is-on" : ""}`}
+            onClick={() => void updateNotificationPref({ notificationsEnabled: !notifPrefs.notificationsEnabled })}
+          />
+        </div>
+        <div className="details-row">
+          <span className="details-row-label"><Icon name="message" />In-app message banners</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifPrefs.inAppNotifications}
+            aria-label="Show in-app notification banners"
+            className={`cadux-switch${notifPrefs.inAppNotifications ? " is-on" : ""}`}
+            onClick={() => void updateNotificationPref({ inAppNotifications: !notifPrefs.inAppNotifications })}
+          />
+        </div>
+        <div className="details-row">
+          <span className="details-row-label"><Icon name="lock" />Show message previews</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifPrefs.showMessagePreview}
+            aria-label="Show message previews in notifications"
+            className={`cadux-switch${notifPrefs.showMessagePreview ? " is-on" : ""}`}
+            onClick={() => void updateNotificationPref({ showMessagePreview: !notifPrefs.showMessagePreview })}
+          />
+        </div>
+        <div className="account-error-actions">
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => void enableSystemNotifications()}
+            disabled={notifPermission === "granted" || notifPermission === "unsupported"}
+          >
+            {notifPermission === "granted"
+              ? "Device notifications enabled"
+              : notifPermission === "denied"
+                ? "Notifications blocked in browser settings"
+                : notifPermission === "unsupported"
+                  ? "Browser notifications unavailable"
+                  : "Allow device notifications"}
+          </button>
+        </div>
+        {notifSaved && <p className="success-message" role="status">Notification settings saved.</p>}
+        {notifError && <p className="form-error" role="alert">{notifError}</p>}
+      </section>
       <section className="settings-card"><h2>Help and support</h2><p>Find help or review safety and reporting information.</p><Link className="btn btn--ghost" to="/support/help">Open Help</Link></section>
       {isAndroidNative() && <AndroidUpdatesSettingsCard />}
       <section className="settings-card settings-danger"><h2>Account deletion</h2><p>Delete your Cadux account and personal profile. Historical messages will remain for other participants with your identity removed.</p><p className="small-note">You will need to reauthenticate with Google. This operation is permanent.</p>{!accountDeletionEnabled && <p className="inline-notice" role="status">Account deletion is disabled in this build. Deploy and verify the trusted deletion service before enabling it.</p>}{deletionComplete && <p className="success-message" role="status">Account deletion completed.</p>}{deletionError && <p className="form-error" role="alert">{deletionError}</p>}<button className="btn btn--danger" type="button" onClick={() => void deleteAccount()} disabled={!accountDeletionEnabled || deletionBusy}>{deletionBusy ? "Reauthenticating and deleting…" : "Delete Cadux account"}</button></section>

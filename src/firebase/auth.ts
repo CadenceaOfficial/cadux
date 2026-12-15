@@ -1,5 +1,7 @@
 import {
   GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
@@ -9,11 +11,22 @@ import {
   type Unsubscribe,
   type User,
 } from "firebase/auth";
+import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { auth, firebaseWebConfig, requireAuth } from "./client";
 import { isAndroidNative, signInWithAndroidBridge } from "../native/android";
 
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
+function createGoogleProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  if (typeof provider.addScope === "function") {
+    provider.addScope("openid");
+    provider.addScope("profile");
+    provider.addScope("email");
+  }
+  provider.setCustomParameters({ prompt: "select_account" });
+  return provider;
+}
+
+const googleProvider = createGoogleProvider();
 
 function currentTheme(): "dark" | "light" {
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
@@ -53,6 +66,55 @@ export async function reauthenticateWithGoogle(user: User): Promise<void> {
   }
   const result = await reauthenticateWithPopup(user, googleProvider);
   if (result.user.uid !== user.uid) throw new Error("Reauthentication must use the Google account currently signed in to Cadux.");
+}
+
+export interface ConnectedGoogleInfo {
+  connected: boolean;
+  email: string | null;
+  photoUrl: string | null;
+}
+
+export function extractGoogleProfileInfo(user: User | null | undefined): ConnectedGoogleInfo {
+  if (!user) return { connected: false, email: null, photoUrl: null };
+  const googleEntry = user.providerData?.find((entry) => entry.providerId === "google.com") ?? null;
+  const candidatePhoto = googleEntry?.photoURL ?? user.photoURL ?? null;
+  return {
+    connected: Boolean(googleEntry),
+    email: googleEntry?.email ?? user.email ?? null,
+    photoUrl: isValidGooglePhotoUrl(candidatePhoto) ? candidatePhoto : null,
+  };
+}
+
+export async function connectGoogleAccountForPhoto(user: User): Promise<ConnectedGoogleInfo> {
+  const alreadyLinked = Boolean(user.providerData?.some((entry) => entry.providerId === "google.com"));
+  try {
+    if (isAndroidNative()) {
+      const credential = await nativeGoogleCredential();
+      if (alreadyLinked) {
+        await reauthenticateWithCredential(user, credential);
+      } else {
+        await linkWithCredential(user, credential);
+      }
+    } else if (alreadyLinked) {
+      await reauthenticateWithPopup(user, createGoogleProvider());
+    } else {
+      await linkWithPopup(user, createGoogleProvider());
+    }
+    if (typeof user.reload === "function") {
+      await user.reload().catch(() => undefined);
+    }
+    const refreshedUser = auth?.currentUser ?? user;
+    return extractGoogleProfileInfo(refreshedUser);
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+    if (code.includes("credential-already-in-use")) {
+      throw new Error("That Google account is already connected to another Cadux user.");
+    }
+    if (code.includes("provider-already-linked")) {
+      return extractGoogleProfileInfo(user);
+    }
+    throw error;
+  }
 }
 
 export function observeAuth(

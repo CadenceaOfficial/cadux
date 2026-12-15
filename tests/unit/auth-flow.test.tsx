@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/firebase/client", () => ({
+  app: null,
   firebaseReady: true,
   firebaseConfigError: null,
   firebaseWebConfig: {
@@ -46,6 +47,9 @@ vi.mock("../../src/firebase/auth", () => ({
     mocks.currentUser = null;
     mocks.authCallback?.(null);
   },
+  extractGoogleProfileInfo: () => ({ connected: false, email: null, photoUrl: null }),
+  connectGoogleAccountForPhoto: async () => ({ connected: false, email: null, photoUrl: null }),
+  reauthenticateWithGoogle: async () => undefined,
 }));
 
 vi.mock("firebase/firestore", () => ({
@@ -81,7 +85,11 @@ vi.mock("../../src/firebase/firestore", () => ({
   createGroupConversation: async () => "new-group",
   deleteMessage: async () => undefined,
   getUserProfile: async () => null,
+  subscribeUserProfile: () => () => undefined,
   saveTheme: async () => undefined,
+  saveNotificationSettings: async () => undefined,
+  saveNotificationToken: async () => undefined,
+  saveConversationMuteState: async () => undefined,
   sendMessage: async () => undefined,
   collectGroupNoteConnections: () => [],
   publishNote: async () => undefined,
@@ -91,6 +99,7 @@ vi.mock("../../src/firebase/firestore", () => ({
   updateDisappearingDuration: async () => undefined,
   updateUserProfile: async () => undefined,
   updateProfileAvatar: async () => undefined,
+  updateGoogleProfileAvatar: async () => undefined,
 }));
 
 vi.mock("../../src/firebase/account-deletion", () => ({

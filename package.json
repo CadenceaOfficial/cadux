@@ -1,7 +1,8 @@
 {
   "name": "cadux-platform",
   "private": true,
-  "version": "0.1.0",
+  "license": "MIT",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -25,6 +26,7 @@
   "dependencies": {
     "@capacitor/android": "^8.7.1",
     "@capacitor/core": "^8.7.1",
+    "emojibase-data": "^18.0.0",
     "firebase": "^12.19.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

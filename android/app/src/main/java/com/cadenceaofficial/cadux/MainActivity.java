@@ -58,6 +58,23 @@ public class MainActivity extends BridgeActivity {
         configureWebViewClients();
         configureBackHandler();
         applySystemTheme(false);
+        handleLaunchIntent(getIntent());
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().onResume();
+            bridge.getWebView().post(() -> {
+                if (bridge != null && bridge.getWebView() != null && !isFinishing() && !isDestroyed()) {
+                    bridge.getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('cadux:app-resume'));",
+                        null
+                    );
+                }
+            });
+        }
     }
 
     @Override
