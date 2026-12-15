@@ -29,11 +29,16 @@ const mocks = vi.hoisted(() => ({
   pluginClearConversationNotification: vi.fn(async () => undefined),
   pluginSyncBackgroundCredentials: vi.fn(async () => undefined),
   pluginClearBackgroundCredentials: vi.fn(async () => undefined),
+  pluginEnsureMediaPermissions: vi.fn(async () => ({ audioGranted: true, videoGranted: true, granted: true })),
+  pluginSetAudioRoute: vi.fn(async ({ speaker }: { speaker: boolean }) => ({ speaker })),
+  pluginShowIncomingCallNotification: vi.fn(async () => undefined),
+  pluginClearCallNotification: vi.fn(async () => undefined),
   signInWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
   signInWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
   reauthenticateWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
   reauthenticateWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
   credentialFromParts: vi.fn((idToken?: string | null, accessToken?: string | null) => ({ idToken, accessToken })),
+  emulatorRequested: false,
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -62,12 +67,23 @@ vi.mock("@capacitor/core", () => ({
         clearBackgroundCredentials: mocks.pluginClearBackgroundCredentials,
       };
     }
+    if (name === "CaduxCalls") {
+      return {
+        ensureMediaPermissions: mocks.pluginEnsureMediaPermissions,
+        setAudioRoute: mocks.pluginSetAudioRoute,
+        showIncomingCallNotification: mocks.pluginShowIncomingCallNotification,
+        clearCallNotification: mocks.pluginClearCallNotification,
+      };
+    }
     return {};
   },
 }));
 
 vi.mock("../../src/firebase/client", () => ({
   auth: {},
+  get emulatorRequested() {
+    return mocks.emulatorRequested;
+  },
   firebaseWebConfig: {
     apiKey: "test-api-key",
     authDomain: "cadux-22a5d.firebaseapp.com",
@@ -100,6 +116,7 @@ import {
   clearAndroidBackgroundCredentials,
   clearAndroidConversationNotification,
   downloadAndInstallAndroidUpdate,
+  ensureAndroidCallMediaPermissions,
   getAndroidAppInfo,
   isAndroidNative,
   markAndroidLastNotifiedMessage,
@@ -113,6 +130,10 @@ describe("Android native bridge", () => {
   beforeEach(() => {
     mocks.isNativePlatform.mockReturnValue(false);
     mocks.getPlatform.mockReturnValue("web");
+    mocks.emulatorRequested = false;
+    mocks.signInWithPopup.mockClear();
+    mocks.signInWithCredential.mockClear();
+    mocks.pluginSignIn.mockClear();
     document.body.innerHTML = "";
     delete window.__caduxHandleBack;
   });
@@ -254,5 +275,40 @@ describe("Android native bridge", () => {
 
     await clearAndroidBackgroundCredentials();
     expect(mocks.pluginClearBackgroundCredentials).toHaveBeenCalledTimes(1);
+  });
+
+  it("grants web media fallback on non-Android and delegates Android call permissions to CaduxCalls", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    expect(await ensureAndroidCallMediaPermissions(true)).toEqual({
+      audioGranted: true,
+      videoGranted: true,
+      granted: true,
+    });
+    expect(mocks.pluginEnsureMediaPermissions).not.toHaveBeenCalled();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+    mocks.pluginEnsureMediaPermissions.mockResolvedValueOnce({
+      audioGranted: true,
+      videoGranted: true,
+      granted: true,
+    });
+    await expect(ensureAndroidCallMediaPermissions(true)).resolves.toEqual({
+      audioGranted: true,
+      videoGranted: true,
+      granted: true,
+    });
+    expect(mocks.pluginEnsureMediaPermissions).toHaveBeenCalledWith({ video: true });
+  });
+
+  it("uses popup emulator sign-in on Android when Firebase Emulators are enabled", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+    mocks.emulatorRequested = true;
+
+    const emulatorUser = await signInWithGoogle();
+    expect(emulatorUser.uid).toBe("web-uid");
+    expect(mocks.signInWithPopup).toHaveBeenCalledTimes(1);
+    expect(mocks.pluginSignIn).not.toHaveBeenCalled();
   });
 });

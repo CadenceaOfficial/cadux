@@ -146,6 +146,8 @@ test("Firebase Hosting sends the configured security headers", async ({ request 
   expect(headers["x-content-type-options"]).toBe("nosniff");
   expect(headers["x-frame-options"]).toBe("DENY");
   expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(headers["permissions-policy"]).toContain("camera=(self)");
+  expect(headers["permissions-policy"]).toContain("microphone=(self)");
 });
 
 test("marketing and login layouts fit all requested viewport widths", async ({ page }) => {

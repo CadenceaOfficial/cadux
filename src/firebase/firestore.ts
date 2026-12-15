@@ -27,10 +27,8 @@ import { DEFAULT_NOTE_COLOR, isNoteColorId, normalizeNoteText, noteValidationErr
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
 import {
-  computeBackoffWithJitter,
-  isTransientConnectionError,
-  recordConnectionDiagnostic,
   runWithConnectionRecovery,
+  subscribeWithReconnect,
 } from "./connection";
 
 export interface OnboardingInput {
@@ -136,87 +134,6 @@ export async function changeUsername(userId: string, value: string): Promise<voi
     transaction.update(profileRef, { username: nextUsername, updatedAt: serverTimestamp() });
     if (previousUsernameRef && previousReservation?.exists()) transaction.delete(previousUsernameRef);
   });
-}
-
-function subscribeWithReconnect(
-  attach: (onReconnectError: (error: Error) => void) => Unsubscribe,
-  onFatalError: (error: Error) => void,
-  contextLabel: string,
-): Unsubscribe {
-  let active = true;
-  let retryTimer: number | null = null;
-  let attempt = 0;
-  let currentUnsub: Unsubscribe = () => undefined;
-
-  const clearTimer = () => {
-    if (retryTimer !== null && typeof window !== "undefined") {
-      window.clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-  };
-
-  const start = () => {
-    if (!active) return;
-    clearTimer();
-    try {
-      currentUnsub();
-    } catch {
-      // Ignore cleanup errors on superseded listeners.
-    }
-    currentUnsub = attach((error) => {
-      if (!active) return;
-      if (isTransientConnectionError(error) && attempt < 6) {
-        attempt += 1;
-        const delayMs = computeBackoffWithJitter(attempt - 1, 600, 12000);
-        recordConnectionDiagnostic({
-          stage: "firestore-sync",
-          status: "retry",
-          attempt,
-          durationMs: delayMs,
-          code: typeof error === "object" && error !== null && "code" in error ? String(error.code) : "listener",
-          message: `${contextLabel}: ${error.message}`,
-        });
-        clearTimer();
-        if (typeof window !== "undefined") {
-          retryTimer = window.setTimeout(start, delayMs);
-        } else {
-          onFatalError(error);
-        }
-        return;
-      }
-      recordConnectionDiagnostic({
-        stage: "firestore-sync",
-        status: "error",
-        attempt: Math.max(1, attempt),
-        durationMs: 0,
-        code: typeof error === "object" && error !== null && "code" in error ? String(error.code) : "listener",
-        message: `${contextLabel}: ${error.message}`,
-      });
-      onFatalError(error);
-    });
-  };
-
-  const onNetworkOrResume = () => {
-    if (!active || retryTimer === null) return;
-    start();
-  };
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", onNetworkOrResume);
-    window.addEventListener("cadux:app-resume", onNetworkOrResume);
-  }
-
-  start();
-
-  return () => {
-    active = false;
-    clearTimer();
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", onNetworkOrResume);
-      window.removeEventListener("cadux:app-resume", onNetworkOrResume);
-    }
-    currentUnsub();
-  };
 }
 
 export async function getUserProfile(userId: string): Promise<UserProfile | null> {

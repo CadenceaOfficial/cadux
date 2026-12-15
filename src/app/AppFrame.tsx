@@ -2,9 +2,12 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
+import { CallProvider } from "../context/CallContext";
 import { Icon } from "../components/Icon";
 import { CaduxLoader } from "../components/CaduxLoader";
+import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { AvatarBadge } from "../components/AvatarBadge";
+import { CallOverlay } from "../components/CallOverlay";
 import { useMediaMatches } from "../hooks/useMediaMatches";
 import {
   getUserProfile,
@@ -552,7 +555,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
   return (
     <AppShellContext.Provider value={shellValue}>
       <AccountMenuTriggerContext.Provider value={renderAccountMenu}>
-        <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
+        <CallProvider>
+          <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
           <aside className="app-rail" aria-label="Application navigation">
             <Link
               className="app-rail-brand"
@@ -614,6 +618,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
             </div>
           </aside>
           <div className="app-workspace">
+            <CaduxTestModeBanner compact />
             {!isOnline && (
               <div className="cadux-offline-banner" role="status" aria-live="polite">
                 <Icon name="wifi" />
@@ -660,6 +665,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
             )}
           </div>
         </div>
+        <CallOverlay />
+        </CallProvider>
       </AccountMenuTriggerContext.Provider>
     </AppShellContext.Provider>
   );

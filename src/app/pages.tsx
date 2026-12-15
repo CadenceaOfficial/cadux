@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
+import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { connectGoogleAccountForPhoto, extractGoogleProfileInfo, reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
 import { AccountMenuSlot, dispatchNotificationPreferencesChanged, useAppShell } from "./AppFrame";
@@ -49,11 +50,13 @@ import type { NoteColorId } from "../domain/notes";
 import type { ConversationViewState } from "../firebase/firestore";
 import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
 import { useAuth } from "../context/AuthContext";
+import { useOptionalCall } from "../context/CallContext";
 import { useTheme } from "../context/ThemeContext";
 import { Icon } from "../components/Icon";
 import { AvatarBadge } from "../components/AvatarBadge";
 import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxNotesSection, type ConnectedNotePeer } from "../components/CaduxNotes";
+import { CallHistoryPanel } from "../components/CallHistoryPanel";
 import { EmojiPicker } from "../components/EmojiPicker";
 import { useMediaMatches } from "../hooks/useMediaMatches";
 import { ROUTES } from "../routes";
@@ -190,6 +193,7 @@ export function LoginPage() {
       <div className="auth-background-mark" aria-hidden="true">C</div>
       <section className="auth-card" aria-labelledby="login-title">
         <div className="auth-card-top"><AuthBrand /></div>
+        <CaduxTestModeBanner />
         <p className="eyebrow">A quieter way to stay close</p>
         <h1 id="login-title">Welcome to <em>Cadux.</em></h1>
         <p className="auth-lede">Sign in with Google to continue. Cadux requires adult age self-declaration and Terms acceptance before opening messages.</p>
@@ -310,6 +314,7 @@ export function OnboardingPage({ usernameOnly = false }: { usernameOnly?: boolea
     <main className="auth-page onboarding-page">
       <section className="onboarding-card" aria-labelledby="onboarding-title">
         <div className="auth-card-top"><AuthBrand /></div>
+        <CaduxTestModeBanner />
         <p className="eyebrow">One more step</p>
         <h1 id="onboarding-title">{usernameOnly ? <>Choose your <em>username.</em></> : <>Set up your <em>account.</em></>}</h1>
         <p className="auth-lede">{usernameOnly ? "Your age check and Terms acceptance are already saved. Choose a unique username before opening Cadux." : "Cadux is for adults aged 18 and above. Your date of birth is checked against the eligibility threshold, but Cadux does not independently verify identity or age."}</p>
@@ -601,6 +606,18 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
       <div className="conversation-sidebar-head">
         <h1>{headingLabel}</h1>
         <div className="conversation-sidebar-actions">
+          {isCompactViewport && (
+            <button
+              className={`icon-button mobile-calls-toggle${railSection === "calls" ? " is-active" : ""}`}
+              type="button"
+              onClick={() => setRailSection(railSection === "calls" ? "messages" : "calls")}
+              aria-label={railSection === "calls" ? "Messages" : "Call history"}
+              title={railSection === "calls" ? "Messages" : "Call history"}
+              aria-pressed={railSection === "calls"}
+            >
+              <Icon name={railSection === "calls" ? "message" : "phone"} />
+            </button>
+          )}
           <button className="icon-button conversation-sidebar-toggle" type="button" onClick={onToggle} aria-label="Hide conversations" title="Hide conversations"><Icon name="arrow-left" /></button>
           <NewConversationForms userId={userId} onCreated={(id) => { setRailSection("messages"); onCreated(id); }} />
         </div>
@@ -652,12 +669,13 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
       </>}
 
       {railSection === "calls" && (
-        <div className="rail-section-panel">
-          <span className="rail-section-icon"><Icon name="phone" /></span>
-          <h2>Voice &amp; video calls</h2>
-          <p>Voice and video calling are not enabled in this Firebase web build yet. Text conversations are ready in Messages.</p>
-          <button className="btn btn--primary btn--sm" type="button" onClick={() => setRailSection("messages")}>Open Messages</button>
-        </div>
+        <CallHistoryPanel
+          currentUserId={userId}
+          profiles={profiles}
+          profileNames={profileNames}
+          onOpenConversation={(id) => { setRailSection("messages"); onCreated(id); }}
+          onBackToMessages={() => setRailSection("messages")}
+        />
       )}
 
       {railSection === "contacts" && (
@@ -1227,6 +1245,8 @@ function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nic
 
 export function ChatPage() {
   const { user } = useAuth();
+  const callContext = useOptionalCall();
+  const startCall = callContext?.startCall ?? (async () => undefined);
   const { conversationId } = useParams();
   const navigate = useNavigate();
   const inlineDetailsViewport = useMediaMatches("(min-width: 1200px)");
@@ -1243,7 +1263,7 @@ export function ChatPage() {
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [durationError, setDurationError] = useState("");
-  const [headerNotice, setHeaderNotice] = useState<"voice" | "video" | null>(null);
+  const [headerNotice, setHeaderNotice] = useState("");
   const [threadSearchOpen, setThreadSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
   const [attachNoticeOpen, setAttachNoticeOpen] = useState(false);
@@ -1450,7 +1470,7 @@ export function ChatPage() {
   }, [user?.uid, selected?.id, selected?.memberIds?.join(",")]);
 
   useEffect(() => {
-    setHeaderNotice(null);
+    setHeaderNotice("");
     setThreadSearchOpen(false);
     setThreadSearch("");
     setAttachNoticeOpen(false);
@@ -1816,7 +1836,7 @@ export function ChatPage() {
 
   function openThreadSearch() {
     setThreadSearchOpen(true);
-    setHeaderNotice(null);
+    setHeaderNotice("");
     requestAnimationFrame(() => threadSearchInputRef.current?.focus());
   }
 
@@ -1880,16 +1900,64 @@ export function ChatPage() {
             />
             <div className="chat-header-copy"><h1>{title}</h1><p>{chatSubtitle}</p></div>
             <div className="chat-header-actions">
-              <button className={`icon-button${headerNotice === "voice" ? " is-active" : ""}`} type="button" onClick={() => setHeaderNotice((current) => current === "voice" ? null : "voice")} aria-label="Voice call" title="Voice call" aria-pressed={headerNotice === "voice"}><Icon name="phone" /></button>
-              <button className={`icon-button${headerNotice === "video" ? " is-active" : ""}`} type="button" onClick={() => setHeaderNotice((current) => current === "video" ? null : "video")} aria-label="Video call" title="Video call" aria-pressed={headerNotice === "video"}><Icon name="video" /></button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => {
+                  if (!selected) return;
+                  if (selected.kind !== "direct") {
+                    setHeaderNotice("Voice calling is currently available for one-to-one direct conversations.");
+                    return;
+                  }
+                  const peerId = selected.memberIds.find((id) => id !== user?.uid);
+                  if (!peerId) return;
+                  setHeaderNotice("");
+                  void startCall({
+                    conversationId: selected.id,
+                    peerId,
+                    peerName: title,
+                    peerProfile: profiles[peerId] ?? null,
+                    callType: "audio",
+                  });
+                }}
+                aria-label="Voice call"
+                title="Voice call"
+              >
+                <Icon name="phone" />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => {
+                  if (!selected) return;
+                  if (selected.kind !== "direct") {
+                    setHeaderNotice("Video calling is currently available for one-to-one direct conversations.");
+                    return;
+                  }
+                  const peerId = selected.memberIds.find((id) => id !== user?.uid);
+                  if (!peerId) return;
+                  setHeaderNotice("");
+                  void startCall({
+                    conversationId: selected.id,
+                    peerId,
+                    peerName: title,
+                    peerProfile: profiles[peerId] ?? null,
+                    callType: "video",
+                  });
+                }}
+                aria-label="Video call"
+                title="Video call"
+              >
+                <Icon name="video" />
+              </button>
               <button className={`icon-button${threadSearchOpen ? " is-active" : ""}`} type="button" onClick={() => { if (threadSearchOpen) { setThreadSearchOpen(false); setThreadSearch(""); } else { openThreadSearch(); } }} aria-label="Search messages" title="Search messages" aria-pressed={threadSearchOpen}><Icon name="search" /></button>
               <button ref={detailsButtonRef} className={`icon-button details-open-button${showInlineDetails || showDrawerDetails ? " is-active" : ""}`} type="button" onClick={toggleDetailsPanel} aria-label="Conversation details" title="Conversation details" aria-pressed={showInlineDetails || showDrawerDetails}><Icon name="info" /></button>
             </div>
           </header>
           {headerNotice && (
             <div className="chat-header-banner" role="status">
-              <span>{headerNotice === "voice" ? "Voice calling is not available yet in this web build." : "Video calling is not available yet in this web build."}</span>
-              <button type="button" className="icon-button" onClick={() => setHeaderNotice(null)} aria-label="Dismiss notice"><Icon name="close" /></button>
+              <span>{headerNotice}</span>
+              <button type="button" className="icon-button" onClick={() => setHeaderNotice("")} aria-label="Dismiss notice"><Icon name="close" /></button>
             </div>
           )}
           {threadSearchOpen && (
@@ -2387,7 +2455,7 @@ function AndroidUpdatesSettingsCard() {
   return (
     <section className="settings-card">
       <h2>App updates</h2>
-      <p>Installed Android version: <strong>{currentVersion || "V0.9"}</strong>. Check GitHub Releases and install updates directly inside Cadux.</p>
+      <p>Installed Android version: <strong>{currentVersion || "V0.10"}</strong>. Check GitHub Releases and install updates directly inside Cadux.</p>
       {updateInfo?.updateAvailable && (
         <div className="setup-notice" role="status">
           <strong>Update available: {updateInfo.latestVersion}</strong>

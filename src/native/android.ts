@@ -72,15 +72,41 @@ interface CaduxNotificationsPlugin {
   clearBackgroundCredentials(): Promise<void>;
 }
 
+export interface AndroidCallMediaPermissions {
+  audioGranted: boolean;
+  videoGranted: boolean;
+  granted: boolean;
+}
+
+export interface AndroidCallIntentPayload {
+  callId: string;
+  conversationId?: string;
+  action?: "view" | "accept" | "reject";
+}
+
+interface CaduxCallsPlugin {
+  ensureMediaPermissions(options: { video: boolean }): Promise<AndroidCallMediaPermissions>;
+  setAudioRoute(options: { speaker: boolean; active: boolean }): Promise<{ speaker: boolean }>;
+  showIncomingCallNotification(options: {
+    callId: string;
+    conversationId: string;
+    callerName: string;
+    callType: "audio" | "video";
+  }): Promise<void>;
+  clearCallNotification(options: { callId: string }): Promise<void>;
+}
+
 const CaduxAuth = registerPlugin<CaduxAuthPlugin>("CaduxAuth");
 const CaduxNative = registerPlugin<CaduxNativePlugin>("CaduxNative");
 const CaduxUpdater = registerPlugin<CaduxUpdaterPlugin>("CaduxUpdater");
 const CaduxNotifications = registerPlugin<CaduxNotificationsPlugin>("CaduxNotifications");
+const CaduxCalls = registerPlugin<CaduxCallsPlugin>("CaduxCalls");
 
 declare global {
   interface Window {
     __caduxHandleBack?: () => boolean;
     __caduxPendingChatId?: string;
+    __caduxPendingCallIntent?: AndroidCallIntentPayload;
   }
 }
 
@@ -149,6 +175,12 @@ export async function signInWithAndroidBridge(config: {
 export function registerAndroidBackHandler(): void {
   if (typeof window === "undefined") return;
   window.__caduxHandleBack = () => {
+    const callMinimize = document.querySelector<HTMLButtonElement>(".call-modal-backdrop .call-minimize-btn");
+    if (callMinimize) {
+      callMinimize.click();
+      return true;
+    }
+
     const detailsClose = document.querySelector<HTMLButtonElement>(".details-overlay .details-close");
     if (detailsClose) {
       detailsClose.click();
@@ -251,4 +283,31 @@ export async function syncAndroidNotificationPreferences(options: {
 export async function clearAndroidBackgroundCredentials(): Promise<void> {
   if (!isAndroidNative()) return;
   await CaduxNotifications.clearBackgroundCredentials().catch(() => undefined);
+}
+
+export async function ensureAndroidCallMediaPermissions(video: boolean): Promise<AndroidCallMediaPermissions> {
+  if (!isAndroidNative()) {
+    return { audioGranted: true, videoGranted: true, granted: true };
+  }
+  return CaduxCalls.ensureMediaPermissions({ video });
+}
+
+export async function setAndroidCallAudioRoute(speaker: boolean, active = true): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxCalls.setAudioRoute({ speaker, active }).catch(() => undefined);
+}
+
+export async function showAndroidIncomingCallNotification(options: {
+  callId: string;
+  conversationId: string;
+  callerName: string;
+  callType: "audio" | "video";
+}): Promise<void> {
+  if (!isAndroidNative()) return;
+  await CaduxCalls.showIncomingCallNotification(options).catch(() => undefined);
+}
+
+export async function clearAndroidIncomingCallNotification(callId: string): Promise<void> {
+  if (!isAndroidNative() || !callId) return;
+  await CaduxCalls.clearCallNotification({ callId }).catch(() => undefined);
 }

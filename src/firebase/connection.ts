@@ -1,4 +1,5 @@
 import type { User } from "firebase/auth";
+import type { Unsubscribe } from "firebase/firestore";
 
 export type ConnectionStage =
   | "firebase-init"
@@ -6,7 +7,9 @@ export type ConnectionStage =
   | "token-refresh"
   | "account-check"
   | "firestore-sync"
-  | "notifications";
+  | "notifications"
+  | "webrtc-ice"
+  | "webrtc-call";
 
 export interface ConnectionDiagnosticEntry {
   timestamp: string;
@@ -282,4 +285,89 @@ export async function refreshAuthTokenSafely(
 
 export function isOfflineBrowser(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+/**
+ * Wraps a Firestore real-time subscription with bounded jittered retries on
+ * transient network disconnections and immediate retry on browser/native resume.
+ */
+export function subscribeWithReconnect(
+  attach: (onReconnectError: (error: Error) => void) => Unsubscribe,
+  onFatalError: (error: Error) => void,
+  contextLabel: string,
+): Unsubscribe {
+  let active = true;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+  let currentUnsub: Unsubscribe = () => undefined;
+
+  const clearTimer = () => {
+    if (retryTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const start = () => {
+    if (!active) return;
+    clearTimer();
+    try {
+      currentUnsub();
+    } catch {
+      // Ignore cleanup errors on superseded listeners.
+    }
+    currentUnsub = attach((error) => {
+      if (!active) return;
+      if (isTransientConnectionError(error) && attempt < 6) {
+        attempt += 1;
+        const delayMs = computeBackoffWithJitter(attempt - 1, 600, 12000);
+        recordConnectionDiagnostic({
+          stage: "firestore-sync",
+          status: "retry",
+          attempt,
+          durationMs: delayMs,
+          code: extractErrorCode(error),
+          message: `${contextLabel}: ${error.message}`,
+        });
+        clearTimer();
+        if (typeof window !== "undefined") {
+          retryTimer = window.setTimeout(start, delayMs);
+        } else {
+          onFatalError(error);
+        }
+        return;
+      }
+      recordConnectionDiagnostic({
+        stage: "firestore-sync",
+        status: "error",
+        attempt: Math.max(1, attempt),
+        durationMs: 0,
+        code: extractErrorCode(error),
+        message: `${contextLabel}: ${error.message}`,
+      });
+      onFatalError(error);
+    });
+  };
+
+  const onNetworkOrResume = () => {
+    if (!active || retryTimer === null) return;
+    start();
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onNetworkOrResume);
+    window.addEventListener("cadux:app-resume", onNetworkOrResume);
+  }
+
+  start();
+
+  return () => {
+    active = false;
+    clearTimer();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onNetworkOrResume);
+      window.removeEventListener("cadux:app-resume", onNetworkOrResume);
+    }
+    currentUnsub();
+  };
 }

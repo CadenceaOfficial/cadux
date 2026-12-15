@@ -1,0 +1,209 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "V[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching android/app/build.gradle versionName (e.g., V0.10)"
+        required: false
+        type: string
+      notes:
+        description: "Optional release notes"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Validate release version and tag
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' android/app/build.gradle | head -n1)"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*/\1/p' android/app/build.gradle | head -n1)"
+          if [[ -z "$VERSION_NAME" || -z "$VERSION_CODE" || "$VERSION_CODE" -le 0 ]]; then
+            echo "::error::Could not read valid versionName/versionCode from android/app/build.gradle."
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            RELEASE_TAG="$REF_NAME"
+          else
+            RELEASE_TAG="${INPUT_TAG:-$VERSION_NAME}"
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^V[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::Release tag '$RELEASE_TAG' must match V<major>.<minor> (for example V0.10)."
+            exit 1
+          fi
+          if [[ "$VERSION_NAME" != "$RELEASE_TAG" ]]; then
+            echo "::error::android/app/build.gradle versionName ($VERSION_NAME) must match release tag ($RELEASE_TAG) so in-app updates work accurately."
+            exit 1
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "asset_name=Cadux-${RELEASE_TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Validate production Firebase variables and signing secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VITE_FIREBASE_API_KEY"
+          test -n "$VITE_FIREBASE_AUTH_DOMAIN"
+          test -n "$VITE_FIREBASE_APP_ID"
+          test -n "$VITE_FIREBASE_MESSAGING_SENDER_ID"
+          test "$VITE_FIREBASE_PROJECT_ID" = "cadux-22a5d"
+          test -n "$CADUX_KEYSTORE_BASE64"
+          test -n "$CADUX_KEYSTORE_PASSWORD"
+          test -n "$CADUX_KEY_ALIAS"
+          test -n "$CADUX_KEY_PASSWORD"
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          CADUX_KEYSTORE_BASE64: ${{ secrets.CADUX_KEYSTORE_BASE64 }}
+          CADUX_KEYSTORE_PASSWORD: ${{ secrets.CADUX_KEYSTORE_PASSWORD }}
+          CADUX_KEY_ALIAS: ${{ secrets.CADUX_KEY_ALIAS }}
+          CADUX_KEY_PASSWORD: ${{ secrets.CADUX_KEY_PASSWORD }}
+
+      - name: Ensure Android SDK 36 components are available
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1 || true)"
+          fi
+          if [[ -n "$SDKMANAGER" ]]; then
+            { yes 2>/dev/null || true; } | "$SDKMANAGER" --licenses >/dev/null
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production web assets and sync Android
+        run: |
+          set -euo pipefail
+          npm run android:sync
+          if grep -rqE "demo-cadux-22a5d|cadux-emulator|127\.0\.0\.1:9099|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
+            echo "::error::Production APK bundle unexpectedly retained emulator code or TEST MODE text."
+            exit 1
+          fi
+          if ! grep -rq "cadux-22a5d" android/app/src/main/assets/public/assets/*.js; then
+            echo "::error::Production APK bundle does not reference production project cadux-22a5d."
+            exit 1
+          fi
+        env:
+          VITE_USE_FIREBASE_EMULATORS: "false"
+          VITE_BUILD_TARGET: production-release
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
+          VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
+          VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
+          VITE_ACCOUNT_DELETION_ENABLED: ${{ vars.VITE_ACCOUNT_DELETION_ENABLED || 'false' }}
+
+      - name: Build and verify signed release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$CADUX_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          export CADUX_KEYSTORE_PATH="$KEYSTORE_FILE"
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "$SIGNED_APK" ]]; then
+            echo "::error::Signed release APK not found at $SIGNED_APK (check signing config)."
+            exit 1
+          fi
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$SDK_ROOT/build-tools/36.0.0/apksigner"
+          if [[ ! -x "$APKSIGNER" ]]; then
+            APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          fi
+          CERT_INFO="$("$APKSIGNER" verify --print-certs "$SIGNED_APK")"
+          echo "$CERT_INFO"
+          EXPECTED_SHA256="6a207d0ffba6ec4f14ef3fab5fcdfba6f1b297070e2bc5a874e8ad9ad2699a6c"
+          if ! printf '%s' "$CERT_INFO" | grep -qi "$EXPECTED_SHA256"; then
+            echo "::error::Release APK certificate SHA-256 does not match Cadux release signing key ($EXPECTED_SHA256)."
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          cp "$SIGNED_APK" "release-artifacts/${ASSET_NAME}"
+        env:
+          ASSET_NAME: ${{ steps.version.outputs.asset_name }}
+          KEYSTORE_FILE: ${{ runner.temp }}/cadux-release.keystore
+          CADUX_KEYSTORE_BASE64: ${{ secrets.CADUX_KEYSTORE_BASE64 }}
+          CADUX_KEYSTORE_PASSWORD: ${{ secrets.CADUX_KEYSTORE_PASSWORD }}
+          CADUX_KEY_ALIAS: ${{ secrets.CADUX_KEY_ALIAS }}
+          CADUX_KEY_PASSWORD: ${{ secrets.CADUX_KEY_PASSWORD }}
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/cadux-release.keystore
+        run: rm -f "$KEYSTORE_FILE"
+
+      - name: Publish signed APK to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ASSET: release-artifacts/${{ steps.version.outputs.asset_name }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            if [[ -n "$INPUT_NOTES" ]]; then
+              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --notes "$INPUT_NOTES"
+            else
+              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --generate-notes
+            fi
+          fi
+
+      - name: Upload workflow artifact backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.asset_name }}
+          path: release-artifacts/${{ steps.version.outputs.asset_name }}
+          retention-days: 14

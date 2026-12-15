@@ -13,17 +13,33 @@ import {
 import { connectFunctionsEmulator, getFunctions, type Functions } from "firebase/functions";
 import { recordConnectionDiagnostic } from "./connection";
 
-const env = import.meta.env;
-const emulatorRequested = env.VITE_USE_FIREBASE_EMULATORS === "true";
-const configuredProjectId = env.VITE_FIREBASE_PROJECT_ID?.trim() ?? "";
-const emulatorProjectId = configuredProjectId.startsWith("demo-") ? configuredProjectId : "demo-cadux-22a5d";
+const rawEmulatorFlag = import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true";
+const configuredProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() ?? "";
+const isProductionReleaseTarget = import.meta.env.VITE_BUILD_TARGET === "production-release";
+const isHostedProductionHostname = typeof window !== "undefined"
+  && /(?:^|\.)(?:web\.app|firebaseapp\.com|github\.io)$/i.test(window.location.hostname);
+
+const emulatorConflictError = rawEmulatorFlag && isProductionReleaseTarget
+  ? "Firebase initialization refused: emulator mode cannot be enabled in a production-release build."
+  : rawEmulatorFlag && configuredProjectId === "cadux-22a5d"
+    ? "Firebase initialization refused: emulator mode cannot be combined with production project cadux-22a5d."
+    : rawEmulatorFlag && isHostedProductionHostname
+      ? "Firebase initialization refused: emulator mode is disabled on hosted production web origins."
+      : null;
+
+const emulatorRequested = import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true" && !emulatorConflictError;
+const rawEmulatorHost = import.meta.env.VITE_FIREBASE_EMULATOR_HOST?.trim() ?? "";
+const emulatorHost = rawEmulatorHost && !/[\s/?#@]/.test(rawEmulatorHost) ? rawEmulatorHost : "127.0.0.1";
+const emulatorProjectId = import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true"
+  ? (configuredProjectId.startsWith("demo-") ? configuredProjectId : "demo-cadux-22a5d")
+  : "";
 
 const productionConfig = {
-  apiKey: env.VITE_FIREBASE_API_KEY?.trim() ?? "",
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN?.trim() ?? "",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? "",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() ?? "",
   projectId: configuredProjectId,
-  appId: env.VITE_FIREBASE_APP_ID?.trim() ?? "",
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ?? "",
+  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() ?? "",
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ?? "",
 };
 
 const productionConfigFields = [
@@ -34,17 +50,23 @@ const productionConfigFields = [
   ["VITE_FIREBASE_PROJECT_ID", productionConfig.projectId],
 ] as const;
 
-export const firebaseConfigMissing = emulatorRequested
+export const firebaseConfigMissing = emulatorRequested || emulatorConflictError
   ? []
   : productionConfigFields.filter(([, value]) => !value).map(([name]) => name);
 
-export const firebaseConfigError = emulatorRequested
-  ? null
-  : firebaseConfigMissing.length > 0
-    ? `Missing Firebase web configuration: ${firebaseConfigMissing.join(", ")}`
-    : productionConfig.projectId !== "cadux-22a5d"
-      ? "Firebase initialization refused: this app is configured only for the supplied cadux-22a5d project."
-      : null;
+export const firebaseConfigError = emulatorConflictError
+  ? emulatorConflictError
+  : emulatorRequested
+    ? null
+    : firebaseConfigMissing.length > 0
+      ? `Missing Firebase web configuration: ${firebaseConfigMissing.join(", ")}`
+      : productionConfig.projectId !== "cadux-22a5d"
+        ? "Firebase initialization refused: this app is configured only for the supplied cadux-22a5d project."
+        : null;
+
+export const activeFirebaseProjectId = emulatorRequested
+  ? emulatorProjectId
+  : configuredProjectId || "cadux-22a5d";
 
 const appConfig = emulatorRequested
   ? {
@@ -68,7 +90,7 @@ if (appConfig) {
   const initStart = typeof performance !== "undefined" ? performance.now() : 0;
   app = initializeApp(appConfig);
 
-  const siteKey = env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
+  const siteKey = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
   if (!emulatorRequested && siteKey) {
     try {
       initializeAppCheck(app, {
@@ -108,10 +130,10 @@ if (appConfig) {
   }
   functions = getFunctions(app, "us-central1");
 
-  if (emulatorRequested) {
-    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-    connectFirestoreEmulator(db, "127.0.0.1", 8080);
-    connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+  if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true" && emulatorRequested) {
+    connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
+    connectFirestoreEmulator(db, emulatorHost, 8080);
+    connectFunctionsEmulator(functions, emulatorHost, 5001);
   }
   recordConnectionDiagnostic({
     stage: "firebase-init",
@@ -121,10 +143,10 @@ if (appConfig) {
   });
 }
 
-export { app, auth, db, functions, appCheckStatus, emulatorRequested };
+export { app, auth, db, functions, appCheckStatus, emulatorHost, emulatorRequested };
 export const firebaseWebConfig = emulatorRequested || firebaseConfigError ? null : productionConfig;
 export const firebaseReady = Boolean(app && auth && db);
-export const accountDeletionEnabled = emulatorRequested || env.VITE_ACCOUNT_DELETION_ENABLED === "true";
+export const accountDeletionEnabled = emulatorRequested || import.meta.env.VITE_ACCOUNT_DELETION_ENABLED === "true";
 
 export function requireAuth(): Auth {
   if (!auth) throw new Error(firebaseConfigError ?? "Firebase Authentication is not configured.");

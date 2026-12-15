@@ -826,6 +826,254 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == userId;
     }
 
+    // 1:1 WebRTC calling signalling and immutable call-history records.
+    // Assumed Data Model (calls/{callId}):
+    //   - conversationId: string (required, immutable, == directConversationIdFor(callerId, calleeId))
+    //   - callerId: string (required, immutable, == creator uid)
+    //   - calleeId: string (required, immutable, != callerId)
+    //   - participantIds: list (required, immutable, size == 2, [callerId, calleeId])
+    //   - callType: string (required, immutable, 'audio' | 'video')
+    //   - status: string (required, 'ringing' | 'accepted' | 'rejected' | 'cancelled' | 'missed' | 'ended' | 'failed')
+    //   - offer: map (required, { type: 'offer', sdp: string (10..32768) }, immutable except ICE-restart while 'accepted')
+    //   - answer: null on create, or map ({ type: 'answer', sdp: string (10..32768) }) on 'accepted'
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - answeredAt: null on create, == request.time on 'ringing' -> 'accepted' (immutable once set)
+    //   - endedAt: null while active, == request.time on terminal status
+    //   - durationSec: int (required, 0 while active / ringing->terminal, 0..86400 on accepted->terminal)
+    //   - endReason: null or string (size <= 48)
+    //   - updatedAt: timestamp (required, == request.time)
+    //
+    // Assumed Data Model (calls/{callId}/callerCandidates/{candidateId} & calleeCandidates/{candidateId}):
+    //   - senderId: string (required, immutable, == callerId or calleeId matching subcollection)
+    //   - candidate: string (required, 1..2048 chars)
+    //   - sdpMid: optional null or string (1..64 chars)
+    //   - sdpMLineIndex: optional null or int (0..32)
+    //   - usernameFragment: optional null or string (1..256 chars)
+    //   - createdAt: timestamp (required, == request.time)
+    match /calls/{callId} {
+      function isValidSdpPayload(payload, expectedType) {
+        return payload is map
+          && payload.keys().hasAll(['type', 'sdp'])
+          && payload.keys().hasOnly(['type', 'sdp'])
+          && payload.type is string
+          && payload.type == expectedType
+          && payload.sdp is string
+          && payload.sdp.size() >= 10
+          && payload.sdp.size() <= 32768;
+      }
+
+      function isValidCall(data) {
+        return data.keys().hasAll([
+            'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType',
+            'status', 'offer', 'answer', 'createdAt', 'answeredAt', 'endedAt',
+            'durationSec', 'endReason', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType',
+            'status', 'offer', 'answer', 'createdAt', 'answeredAt', 'endedAt',
+            'durationSec', 'endReason', 'updatedAt'
+          ])
+          && data.callerId is string
+          && data.callerId.size() >= 1
+          && data.callerId.size() <= 128
+          && data.calleeId is string
+          && data.calleeId.size() >= 1
+          && data.calleeId.size() <= 128
+          && data.calleeId != data.callerId
+          && data.participantIds is list
+          && data.participantIds.size() == 2
+          && data.participantIds[0] == data.callerId
+          && data.participantIds[1] == data.calleeId
+          && data.conversationId is string
+          && data.conversationId == directConversationIdFor(data.callerId, data.calleeId)
+          && data.callType is string
+          && data.callType in ['audio', 'video']
+          && data.status is string
+          && data.status in ['ringing', 'accepted', 'rejected', 'cancelled', 'missed', 'ended', 'failed']
+          && isValidSdpPayload(data.offer, 'offer')
+          && (data.answer == null || isValidSdpPayload(data.answer, 'answer'))
+          && data.createdAt is timestamp
+          && (data.answeredAt == null || data.answeredAt is timestamp)
+          && (data.endedAt == null || data.endedAt is timestamp)
+          && data.durationSec is int
+          && data.durationSec >= 0
+          && data.durationSec <= 86400
+          && (data.endReason == null || (data.endReason is string && data.endReason.size() <= 48))
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      function isValidDirectCallConversation(conversationId, callerId, calleeId) {
+        let conversation = get(/databases/$(database)/documents/conversations/$(conversationId));
+        let calleeProfile = get(profilePath(calleeId));
+        return conversationId == directConversationIdFor(callerId, calleeId)
+          && conversation != null
+          && conversation.data.kind == 'direct'
+          && conversation.data.memberIds is list
+          && conversation.data.memberIds.size() == 2
+          && conversation.data.memberIds.hasAll([callerId, calleeId])
+          && directParticipantIsEligible(callerId)
+          && calleeProfile != null
+          && (!('accountStatus' in calleeProfile.data.keys())
+            || calleeProfile.data.accountStatus == 'active')
+          && !exists(accountDeletionJobPath(calleeId));
+      }
+
+      function isValidCallTransition() {
+        let prev = resource.data;
+        let next = request.resource.data;
+        let prevStatus = prev.status;
+        let nextStatus = next.status;
+        let immutableFields = [
+          'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType', 'createdAt'
+        ];
+
+        return !next.diff(prev).affectedKeys().hasAny(immutableFields)
+          && next.conversationId == prev.conversationId
+          && next.callerId == prev.callerId
+          && next.calleeId == prev.calleeId
+          && next.participantIds == prev.participantIds
+          && next.callType == prev.callType
+          && next.createdAt == prev.createdAt
+          && (
+            (prevStatus == 'ringing'
+              && (
+                (nextStatus == 'accepted'
+                  && request.auth.uid == prev.calleeId
+                  && next.offer == prev.offer
+                  && isValidSdpPayload(next.answer, 'answer')
+                  && next.answeredAt == request.time
+                  && next.endedAt == null
+                  && next.durationSec == 0
+                  && next.endReason == null)
+                || (nextStatus in ['rejected', 'cancelled', 'missed', 'failed']
+                  && next.offer == prev.offer
+                  && next.answer == prev.answer
+                  && next.answer == null
+                  && next.answeredAt == prev.answeredAt
+                  && next.answeredAt == null
+                  && next.endedAt == request.time
+                  && next.durationSec == 0
+                  && ((nextStatus == 'rejected' && request.auth.uid == prev.calleeId)
+                    || (nextStatus in ['cancelled', 'missed'] && request.auth.uid == prev.callerId)
+                    || nextStatus == 'failed'))
+              ))
+            || (prevStatus == 'accepted'
+              && next.answeredAt == prev.answeredAt
+              && next.answeredAt is timestamp
+              && (
+                (nextStatus == 'accepted'
+                  && next.endedAt == null
+                  && next.durationSec == 0
+                  && next.endReason == null
+                  && isValidSdpPayload(next.offer, 'offer')
+                  && (next.answer == null || isValidSdpPayload(next.answer, 'answer')))
+                || (nextStatus in ['ended', 'failed']
+                  && next.offer == prev.offer
+                  && next.answer == prev.answer
+                  && next.endedAt == request.time
+                  && next.durationSec is int
+                  && next.durationSec >= 0
+                  && next.durationSec <= 86400)
+              ))
+          );
+      }
+
+      function isCallParticipant() {
+        return signedIn()
+          && isEligible(request.auth.uid)
+          && exists(/databases/$(database)/documents/calls/$(callId))
+          && request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantIds;
+      }
+
+      function isValidIceCandidate(data, expectedSender) {
+        return data.keys().hasAll(['senderId', 'candidate', 'createdAt'])
+          && data.keys().hasOnly([
+            'senderId', 'candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment', 'createdAt'
+          ])
+          && data.senderId is string
+          && data.senderId == expectedSender
+          && data.candidate is string
+          && data.candidate.size() >= 1
+          && data.candidate.size() <= 2048
+          && (!('sdpMid' in data.keys())
+            || data.sdpMid == null
+            || (data.sdpMid is string && data.sdpMid.size() >= 1 && data.sdpMid.size() <= 64))
+          && (!('sdpMLineIndex' in data.keys())
+            || data.sdpMLineIndex == null
+            || (data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32))
+          && (!('usernameFragment' in data.keys())
+            || data.usernameFragment == null
+            || (data.usernameFragment is string && data.usernameFragment.size() >= 1 && data.usernameFragment.size() <= 256))
+          && data.createdAt is timestamp
+          && data.createdAt == request.time;
+      }
+
+      allow get: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource != null
+        && resource.data.participantIds is list
+        && (request.auth.uid in resource.data.participantIds);
+      allow list: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.participantIds.hasAny([request.auth.uid])
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 50;
+      allow create: if isEligible(request.auth.uid)
+        && callId.matches('^[A-Za-z0-9_-]{8,96}$')
+        && isValidCall(request.resource.data)
+        && request.resource.data.callerId == request.auth.uid
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.answer == null
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.answeredAt == null
+        && request.resource.data.endedAt == null
+        && request.resource.data.durationSec == 0
+        && request.resource.data.endReason == null
+        && isValidDirectCallConversation(
+          request.resource.data.conversationId,
+          request.resource.data.callerId,
+          request.resource.data.calleeId
+        );
+      allow update: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.participantIds is list
+        && (request.auth.uid in resource.data.participantIds)
+        && (request.auth.uid == resource.data.callerId || request.auth.uid == resource.data.calleeId)
+        && isValidCall(request.resource.data)
+        && isValidCallTransition();
+      allow delete: if false;
+
+      match /callerCandidates/{candidateId} {
+        allow get: if isCallParticipant();
+        allow list: if isCallParticipant()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create: if isCallParticipant()
+          && candidateId.matches('^[A-Za-z0-9_-]{8,96}$')
+          && get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid
+          && get(/databases/$(database)/documents/calls/$(callId)).data.status in ['ringing', 'accepted']
+          && isValidIceCandidate(request.resource.data, request.auth.uid);
+        allow update, delete: if false;
+      }
+
+      match /calleeCandidates/{candidateId} {
+        allow get: if isCallParticipant();
+        allow list: if isCallParticipant()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create: if isCallParticipant()
+          && candidateId.matches('^[A-Za-z0-9_-]{8,96}$')
+          && get(/databases/$(database)/documents/calls/$(callId)).data.calleeId == request.auth.uid
+          && get(/databases/$(database)/documents/calls/$(callId)).data.status in ['ringing', 'accepted']
+          && isValidIceCandidate(request.resource.data, request.auth.uid);
+        allow update, delete: if false;
+      }
+    }
+
     // Storage uploads and account-deletion requests require services that have
     // not been enabled. All unmatched paths remain denied by default.
     match /{document=**} {

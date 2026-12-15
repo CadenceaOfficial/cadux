@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore, type DocumentReference } from "firebase-admin/firestore";
 import { initializeApp } from "firebase-admin/app";
@@ -12,6 +12,120 @@ const REGION = "us-central1";
 const SYSTEM_NOTICE = "This account has been deleted.";
 const DELETED_SENDER_ID = "deleted-account";
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_@]{1,18}[a-z0-9]$/;
+const DEFAULT_STUN_URLS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"];
+
+interface OutboundFcmMessage {
+  token: string;
+  tokenRef: DocumentReference;
+  notification?: { title: string; body: string };
+  data: Record<string, string>;
+  android?: Record<string, unknown>;
+  webpush?: Record<string, unknown>;
+}
+
+async function dispatchFcmWithTokenCleanup(messages: OutboundFcmMessage[], operation: string): Promise<void> {
+  if (messages.length === 0) return;
+  const db = getFirestore();
+  const invalidTokenRefs: DocumentReference[] = [];
+  try {
+    const response = await getMessaging().sendEach(
+      messages.map(({ token, notification, data, android, webpush }) => ({
+        token,
+        ...(notification ? { notification } : {}),
+        data,
+        ...(android ? { android } : {}),
+        ...(webpush ? { webpush } : {}),
+      })),
+    );
+    response.responses.forEach((result, index) => {
+      const code = result.error?.code ?? "";
+      if (
+        !result.success
+        && (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token")
+      ) {
+        invalidTokenRefs.push(messages[index].tokenRef);
+      }
+    });
+    if (invalidTokenRefs.length > 0) {
+      const cleanupBatch = db.batch();
+      invalidTokenRefs.forEach((ref) => cleanupBatch.delete(ref));
+      await cleanupBatch.commit();
+    }
+  } catch (error) {
+    console.warn("Push dispatch skipped", {
+      operation,
+      errorCode: typeof error === "object" && error !== null && "code" in error ? error.code : "unknown",
+    });
+  }
+}
+
+export const getCaduxTurnCredentials = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in to request call network configuration.");
+  const stunRaw = process.env.CADUX_STUN_URLS?.trim();
+  const stunUrls = stunRaw
+    ? stunRaw.split(",").map((item) => item.trim()).filter((item) => /^stuns?:[^\s]+$/i.test(item))
+    : DEFAULT_STUN_URLS;
+  const stunServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = (
+    stunUrls.length > 0 ? stunUrls : DEFAULT_STUN_URLS
+  ).map((urls) => ({ urls }));
+
+  const cfTokenId = process.env.CLOUDFLARE_TURN_TOKEN_ID?.trim();
+  const cfApiToken = process.env.CLOUDFLARE_TURN_API_TOKEN?.trim();
+  if (cfTokenId && cfApiToken) {
+    try {
+      const ttl = 3600;
+      const response = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfApiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ttl }),
+      });
+      if (response.ok) {
+        const body = (await response.json()) as { iceServers?: Array<{ urls?: string | string[]; username?: string; credential?: string }> };
+        if (Array.isArray(body.iceServers) && body.iceServers.length > 0) {
+          return {
+            iceServers: [...stunServers, ...body.iceServers],
+            turnConfigured: true,
+            expiresInSeconds: ttl,
+          };
+        }
+      }
+    } catch (error) {
+      console.warn("TURN credential fetch failed", {
+        operation: "turn-cloudflare",
+        errorCode: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+
+  const sharedSecret = process.env.TURN_SHARED_SECRET?.trim();
+  const turnUrlsRaw = process.env.TURN_URLS?.trim();
+  if (sharedSecret && turnUrlsRaw) {
+    const turnUrls = turnUrlsRaw.split(",").map((item) => item.trim()).filter((item) => /^turns?:[^\s]+$/i.test(item));
+    if (turnUrls.length > 0) {
+      const ttl = 3600;
+      const expiry = Math.floor(Date.now() / 1000) + ttl;
+      const username = `${expiry}:${request.auth.uid}`;
+      const credential = createHmac("sha1", sharedSecret).update(username).digest("base64");
+      return {
+        iceServers: [
+          ...stunServers,
+          ...turnUrls.map((urls) => ({ urls, username, credential })),
+        ],
+        turnConfigured: true,
+        expiresInSeconds: ttl,
+      };
+    }
+  }
+
+  return {
+    iceServers: stunServers,
+    turnConfigured: false,
+    expiresInSeconds: 0,
+  };
+});
 
 function messageIdForDeletedAccount(uid: string): string {
   return `account_deleted_${createHash("sha256").update(uid).digest("hex").slice(0, 32)}`;
@@ -201,15 +315,7 @@ export const sendCaduxPushNotificationsOnMessage = onDocumentCreated({
   const groupTitle = typeof conversation.title === "string" && conversation.title.trim() ? conversation.title.trim() : "Group chat";
   const title = isGroup ? groupTitle : senderName;
 
-  const invalidTokenRefs: DocumentReference[] = [];
-  const messagesToSend: Array<{
-    token: string;
-    tokenRef: DocumentReference;
-    notification: { title: string; body: string };
-    data: Record<string, string>;
-    android: { priority: "high"; notification: { channelId: string; tag: string } };
-    webpush: { fcmOptions: { link: string } };
-  }> = [];
+  const messagesToSend: OutboundFcmMessage[] = [];
 
   await Promise.all(memberIds.map(async (recipientId) => {
     const [settingsSnap, memberStateSnap, tokensSnap] = await Promise.all([
@@ -261,38 +367,76 @@ export const sendCaduxPushNotificationsOnMessage = onDocumentCreated({
     });
   }));
 
-  if (messagesToSend.length === 0) return;
+  await dispatchFcmWithTokenCleanup(messagesToSend, "message-notification");
+});
 
-  try {
-    const response = await getMessaging().sendEach(
-      messagesToSend.map(({ token, notification, data, android, webpush }) => ({
-        token,
-        notification,
-        data,
-        android,
-        webpush,
-      })),
-    );
-    response.responses.forEach((result, index) => {
-      const code = result.error?.code ?? "";
-      if (
-        !result.success
-        && (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token")
-      ) {
-        invalidTokenRefs.push(messagesToSend[index].tokenRef);
-      }
+export const sendCaduxPushNotificationsOnCall = onDocumentCreated({
+  document: "calls/{callId}",
+  region: REGION,
+}, async (event) => {
+  const snapshot = event.data;
+  if (!snapshot) return;
+  const callData = snapshot.data() as Record<string, unknown>;
+  if (callData.status !== "ringing") return;
+  const callerId = typeof callData.callerId === "string" ? callData.callerId : "";
+  const calleeId = typeof callData.calleeId === "string" ? callData.calleeId : "";
+  const conversationId = typeof callData.conversationId === "string" ? callData.conversationId : "";
+  const callType = callData.callType === "video" ? "video" : "audio";
+  if (!callerId || !calleeId || !conversationId) return;
+
+  const db = getFirestore();
+  const { callId } = event.params;
+  const [callerProfileSnap, settingsSnap, memberStateSnap, tokensSnap] = await Promise.all([
+    db.collection("profiles").doc(callerId).get(),
+    db.collection("user_settings").doc(calleeId).get(),
+    db.collection("conversations").doc(conversationId).collection("memberState").doc(calleeId).get(),
+    db.collection("users").doc(calleeId).collection("notificationTokens").limit(10).get(),
+  ]);
+  if (tokensSnap.empty) return;
+  const settings = settingsSnap.data() ?? {};
+  const memberState = memberStateSnap.data() ?? {};
+  if (settings.notificationsEnabled === false || memberState.muted === true) return;
+
+  const caller = callerProfileSnap.data() ?? {};
+  const callerName = typeof caller.username === "string" && caller.username
+    ? `@${caller.username}`
+    : (typeof caller.displayName === "string" && caller.displayName ? caller.displayName : "Cadux");
+  const callLabel = callType === "video" ? "Incoming video call" : "Incoming voice call";
+
+  const outbound: OutboundFcmMessage[] = [];
+  tokensSnap.docs.forEach((tokenDoc) => {
+    const tokenValue = tokenDoc.data()?.token;
+    if (typeof tokenValue !== "string" || !tokenValue) return;
+    outbound.push({
+      token: tokenValue,
+      tokenRef: tokenDoc.ref,
+      notification: { title: callerName, body: callLabel },
+      data: {
+        type: "incoming_call",
+        callId,
+        conversationId,
+        callerId,
+        callerName,
+        callType,
+      },
+      android: {
+        priority: "high",
+        ttl: 40_000,
+        notification: {
+          channelId: "cadux_calls",
+          tag: `cadux-call-${callId}`,
+        },
+      },
+      webpush: {
+        headers: { TTL: "40" },
+        fcmOptions: {
+          link: `/app/chat/${encodeURIComponent(conversationId)}?callId=${encodeURIComponent(callId)}`,
+        },
+      },
     });
-    if (invalidTokenRefs.length > 0) {
-      const cleanupBatch = db.batch();
-      invalidTokenRefs.forEach((ref) => cleanupBatch.delete(ref));
-      await cleanupBatch.commit();
-    }
-  } catch (error) {
-    console.warn("Push dispatch skipped", {
-      operation: "message-notification",
-      errorCode: typeof error === "object" && error !== null && "code" in error ? error.code : "unknown",
-    });
-  }
+  });
+
+  await dispatchFcmWithTokenCleanup(outbound, "incoming-call-notification");
 });
 
 async function finalizeDeletion(uid: string, jobRef: DocumentReference): Promise<void> {

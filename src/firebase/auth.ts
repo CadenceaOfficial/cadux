@@ -12,7 +12,7 @@ import {
   type User,
 } from "firebase/auth";
 import { isValidGooglePhotoUrl } from "../domain/avatars";
-import { auth, firebaseWebConfig, requireAuth } from "./client";
+import { auth, emulatorRequested, firebaseWebConfig, requireAuth } from "./client";
 import { isAndroidNative, signInWithAndroidBridge } from "../native/android";
 
 function createGoogleProvider(): GoogleAuthProvider {
@@ -44,7 +44,7 @@ async function nativeGoogleCredential() {
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  if (isAndroidNative()) {
+  if (isAndroidNative() && !emulatorRequested) {
     const credential = await nativeGoogleCredential();
     const result = await signInWithCredential(requireAuth(), credential);
     return result.user;
@@ -58,7 +58,7 @@ export async function signOutCadux(): Promise<void> {
 }
 
 export async function reauthenticateWithGoogle(user: User): Promise<void> {
-  if (isAndroidNative()) {
+  if (isAndroidNative() && !emulatorRequested) {
     const credential = await nativeGoogleCredential();
     const result = await reauthenticateWithCredential(user, credential);
     if (result.user.uid !== user.uid) throw new Error("Reauthentication must use the Google account currently signed in to Cadux.");
@@ -88,7 +88,7 @@ export function extractGoogleProfileInfo(user: User | null | undefined): Connect
 export async function connectGoogleAccountForPhoto(user: User): Promise<ConnectedGoogleInfo> {
   const alreadyLinked = Boolean(user.providerData?.some((entry) => entry.providerId === "google.com"));
   try {
-    if (isAndroidNative()) {
+    if (isAndroidNative() && !emulatorRequested) {
       const credential = await nativeGoogleCredential();
       if (alreadyLinked) {
         await reauthenticateWithCredential(user, credential);

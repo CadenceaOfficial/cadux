@@ -102,6 +102,21 @@ vi.mock("../../src/firebase/firestore", () => ({
   updateGoogleProfileAvatar: async () => undefined,
 }));
 
+vi.mock("../../src/calls/callSignaling", () => ({
+  allocateCallId: () => "mock-call-id-01",
+  createCallRecord: async () => "mock-call-id-01",
+  acceptCallRecord: async () => undefined,
+  rejectCallRecord: async () => undefined,
+  cancelCallRecord: async () => undefined,
+  endCallRecord: async () => undefined,
+  updateCallRestartOffer: async () => undefined,
+  updateCallRestartAnswer: async () => undefined,
+  publishCallIceCandidate: async () => undefined,
+  subscribeUserCalls: (_uid: string, onValue: (calls: never[]) => void) => { onValue([]); return () => undefined; },
+  subscribeCallRecord: () => () => undefined,
+  subscribeRemoteIceCandidates: () => () => undefined,
+}));
+
 vi.mock("../../src/firebase/account-deletion", () => ({
   deleteCaduxAccount: vi.fn(async () => ({ deleted: true, processedConversationCount: 0 })),
   getCaduxAccountDeletionStatus: vi.fn(async () => ({ pending: mocks.deletionPending, status: mocks.deletionPending ? "pendingRetry" : null })),

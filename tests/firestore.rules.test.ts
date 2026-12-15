@@ -1050,4 +1050,536 @@ describe("Firestore authorization rules", () => {
     }));
     await assertSucceeds(deleteDoc(doc(dbA, "users", "member-a", "notificationTokens", tokenId)));
   });
+
+  it("enforces 1:1 WebRTC call creation, direct-conversation membership, and call history queries", async () => {
+    await Promise.all([
+      seedEligibleUser("call-a"),
+      seedEligibleUser("call-b"),
+      seedEligibleUser("call-c"),
+      seedEligibleUser("call-deleting"),
+    ]);
+    const dbA = eligibleDb("call-a");
+    const dbB = eligibleDb("call-b");
+    const dbC = eligibleDb("call-c");
+    const unauthDb = environment.unauthenticatedContext().firestore();
+
+    const dmAB = directConversationId("call-a", "call-b");
+    const dmADel = directConversationId("call-a", "call-deleting");
+    await assertSucceeds(setDoc(doc(dbA, "conversations", dmAB), directConversation(["call-a", "call-b"], "call-a")));
+    await assertSucceeds(setDoc(doc(dbA, "conversations", dmADel), directConversation(["call-a", "call-deleting"], "call-a")));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "conversations", "group-call-chat"), {
+        ...directConversation(["call-a", "call-b", "call-c"], "call-a"),
+        kind: "group",
+        title: "Group",
+      });
+      await setDoc(doc(db, "account_deletion_jobs", "call-deleting"), { status: "pending" });
+    });
+
+    const validOffer = { type: "offer", sdp: "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=-\r\n" };
+    const makeCallPayload = (overrides: Record<string, unknown> = {}) => ({
+      conversationId: dmAB,
+      callerId: "call-a",
+      calleeId: "call-b",
+      participantIds: ["call-a", "call-b"],
+      callType: "video",
+      status: "ringing",
+      offer: validOffer,
+      answer: null,
+      createdAt: serverTimestamp(),
+      answeredAt: null,
+      endedAt: null,
+      durationSec: 0,
+      endReason: null,
+      updatedAt: serverTimestamp(),
+      ...overrides,
+    });
+
+    // Reject calls without direct conversation, to pending-deletion user, to self, or to group conversation.
+    await assertFails(setDoc(doc(dbA, "calls", "call_no_dm_01"), makeCallPayload({
+      conversationId: directConversationId("call-a", "call-c"),
+      calleeId: "call-c",
+      participantIds: ["call-a", "call-c"],
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_del_01"), makeCallPayload({
+      conversationId: dmADel,
+      calleeId: "call-deleting",
+      participantIds: ["call-a", "call-deleting"],
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_self_01"), makeCallPayload({
+      conversationId: directConversationId("call-a", "call-a"),
+      calleeId: "call-a",
+      participantIds: ["call-a", "call-a"],
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_group_01"), makeCallPayload({
+      conversationId: "group-call-chat",
+    })));
+
+    // Reject unauthenticated, ineligible, invalid callId, impersonation, bad schemas, and bad SDP/timestamps.
+    await assertFails(setDoc(doc(unauthDb, "calls", "call_unauth_01"), makeCallPayload()));
+    await assertFails(setDoc(doc(eligibleDb("not-onboarded"), "calls", "call_inelig_01"), makeCallPayload({
+      callerId: "not-onboarded",
+      conversationId: directConversationId("not-onboarded", "call-b"),
+      participantIds: ["not-onboarded", "call-b"],
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "short"), makeCallPayload()));
+    await assertFails(setDoc(doc(dbB, "calls", "call_impersonate"), makeCallPayload()));
+    await assertFails(setDoc(doc(dbA, "calls", "call_bad_order"), makeCallPayload({
+      participantIds: ["call-b", "call-a"],
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_bad_type"), makeCallPayload({ callType: "screen" })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_bad_status"), makeCallPayload({ status: "accepted" })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_bad_offer_type"), makeCallPayload({
+      offer: { type: "answer", sdp: validOffer.sdp },
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_short_offer"), makeCallPayload({
+      offer: { type: "offer", sdp: "short" },
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_huge_offer"), makeCallPayload({
+      offer: { type: "offer", sdp: "a".repeat(32769) },
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_extra_offer"), makeCallPayload({
+      offer: { type: "offer", sdp: validOffer.sdp, extra: true },
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_extra_field"), makeCallPayload({ extra: "nope" })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_nonnull_answer"), makeCallPayload({
+      answer: { type: "answer", sdp: validOffer.sdp },
+    })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_nonzero_dur"), makeCallPayload({ durationSec: 5 })));
+    await assertFails(setDoc(doc(dbA, "calls", "call_spoof_time"), makeCallPayload({
+      createdAt: Timestamp.fromMillis(1),
+    })));
+
+    // Valid audio & video call creation succeeds.
+    await assertSucceeds(setDoc(doc(dbA, "calls", "call_valid_01"), makeCallPayload()));
+    await assertSucceeds(setDoc(doc(dbB, "calls", "call_valid_02"), makeCallPayload({
+      callerId: "call-b",
+      calleeId: "call-a",
+      participantIds: ["call-b", "call-a"],
+      callType: "audio",
+    })));
+
+    // Both participants can get existing calls; outsiders and unauthenticated users cannot probe even missing IDs.
+    expect((await assertSucceeds(getDoc(doc(dbA, "calls", "call_valid_01")))).data()?.status).toBe("ringing");
+    expect((await assertSucceeds(getDoc(doc(dbB, "calls", "call_valid_01")))).data()?.callType).toBe("video");
+    await assertFails(getDoc(doc(dbA, "calls", "nonexistent_call_id")));
+    await assertFails(getDoc(doc(dbC, "calls", "call_valid_01")));
+    await assertFails(getDoc(doc(dbC, "calls", "nonexistent_call_id")));
+    await assertFails(getDoc(doc(unauthDb, "calls", "call_valid_01")));
+
+    // Participant queries with participantIds array-contains and bounded limit succeed (including createdAt desc index shape).
+    const historyQueryA = query(
+      collection(dbA, "calls"),
+      where("participantIds", "array-contains", "call-a"),
+      orderBy("createdAt", "desc"),
+      limit(50),
+    );
+    const simpleQueryB = query(
+      collection(dbB, "calls"),
+      where("participantIds", "array-contains", "call-b"),
+      limit(20),
+    );
+    expect((await assertSucceeds(getDocs(historyQueryA))).size).toBe(2);
+    expect((await assertSucceeds(getDocs(simpleQueryB))).size).toBe(2);
+
+    // Unfiltered, cross-user, missing-limit, or over-limit queries are denied.
+    await assertFails(getDocs(query(collection(dbA, "calls"), limit(10))));
+    await assertFails(getDocs(query(collection(dbC, "calls"), where("participantIds", "array-contains", "call-a"), limit(10))));
+    await assertFails(getDocs(query(collection(dbA, "calls"), where("participantIds", "array-contains", "call-a"))));
+    await assertFails(getDocs(query(collection(dbA, "calls"), where("participantIds", "array-contains", "call-a"), limit(51))));
+  });
+
+  it("enforces 1:1 WebRTC call state transitions, ICE restarts, and terminal immutability", async () => {
+    await Promise.all([
+      seedEligibleUser("tr-caller"),
+      seedEligibleUser("tr-callee"),
+      seedEligibleUser("tr-outsider"),
+    ]);
+    const callerDb = eligibleDb("tr-caller");
+    const calleeDb = eligibleDb("tr-callee");
+    const outsiderDb = eligibleDb("tr-outsider");
+
+    const dmId = directConversationId("tr-caller", "tr-callee");
+    await assertSucceeds(setDoc(doc(callerDb, "conversations", dmId), directConversation(["tr-caller", "tr-callee"], "tr-caller")));
+
+    const offer1 = { type: "offer", sdp: "v=0\r\no=- 111 2 IN IP4 127.0.0.1\r\ns=offer1\r\n" };
+    const offer2 = { type: "offer", sdp: "v=0\r\no=- 222 2 IN IP4 127.0.0.1\r\ns=offer2\r\n" };
+    const answer1 = { type: "answer", sdp: "v=0\r\no=- 333 2 IN IP4 127.0.0.1\r\ns=answer1\r\n" };
+    const answer2 = { type: "answer", sdp: "v=0\r\no=- 444 2 IN IP4 127.0.0.1\r\ns=answer2\r\n" };
+
+    const createRingingCall = async (callId: string) => {
+      await assertSucceeds(setDoc(doc(callerDb, "calls", callId), {
+        conversationId: dmId,
+        callerId: "tr-caller",
+        calleeId: "tr-callee",
+        participantIds: ["tr-caller", "tr-callee"],
+        callType: "video",
+        status: "ringing",
+        offer: offer1,
+        answer: null,
+        createdAt: serverTimestamp(),
+        answeredAt: null,
+        endedAt: null,
+        durationSec: 0,
+        endReason: null,
+        updatedAt: serverTimestamp(),
+      }));
+    };
+
+    // 1. Accept -> ICE restart renegotiation -> End lifecycle.
+    await createRingingCall("call_accept_end");
+    const callRefCaller = doc(callerDb, "calls", "call_accept_end");
+    const callRefCallee = doc(calleeDb, "calls", "call_accept_end");
+
+    // Denied transitions while ringing: caller self-accept, callee cancel/miss, ringing->ended, ringing->ringing, outsider update.
+    await assertFails(updateDoc(callRefCaller, {
+      status: "accepted",
+      answer: answer1,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCallee, {
+      status: "cancelled",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCallee, {
+      status: "missed",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      offer: offer2,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(outsiderDb, "calls", "call_accept_end"), {
+      status: "failed",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Callee accept must include valid answer SDP and answeredAt == request.time, and cannot mutate offer or immutable fields.
+    await assertFails(updateDoc(callRefCallee, {
+      status: "accepted",
+      answer: null,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCallee, {
+      status: "accepted",
+      offer: offer2,
+      answer: answer1,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCallee, {
+      status: "accepted",
+      answer: answer1,
+      answeredAt: serverTimestamp(),
+      callType: "audio",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(callRefCallee, {
+      status: "accepted",
+      answer: answer1,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Accepted ICE restart: caller updates offer & clears answer, then callee sets new answer.
+    await assertFails(updateDoc(callRefCaller, {
+      offer: offer2,
+      answer: null,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      offer: { type: "offer", sdp: "x".repeat(32769) },
+      answer: null,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      offer: offer2,
+      answer: null,
+      durationSec: 10,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(callRefCaller, {
+      offer: offer2,
+      answer: null,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(callRefCallee, {
+      answer: answer2,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Ending accepted call: reject negative/float/excessive duration, long endReason, or SDP tampering; allow valid end.
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: -1,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: 86401,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: 12.5,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: 42,
+      endReason: "r".repeat(49),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callRefCaller, {
+      status: "ended",
+      offer: offer1,
+      endedAt: serverTimestamp(),
+      durationSec: 42,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(callRefCaller, {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: 42,
+      endReason: "hangup",
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Terminal state is frozen and deletion is denied.
+    await assertFails(updateDoc(callRefCallee, {
+      status: "failed",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(callRefCaller));
+    await assertFails(deleteDoc(callRefCallee));
+
+    // 2. Reject, cancel, miss, and ringing->failed transitions.
+    await createRingingCall("call_reject_01");
+    await assertFails(updateDoc(doc(callerDb, "calls", "call_reject_01"), {
+      status: "rejected",
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(calleeDb, "calls", "call_reject_01"), {
+      status: "rejected",
+      endedAt: serverTimestamp(),
+      endReason: "rejected",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(calleeDb, "calls", "call_reject_01"), {
+      status: "accepted",
+      answer: answer1,
+      answeredAt: serverTimestamp(),
+      endedAt: null,
+      updatedAt: serverTimestamp(),
+    }));
+
+    await createRingingCall("call_cancel_01");
+    await assertSucceeds(updateDoc(doc(callerDb, "calls", "call_cancel_01"), {
+      status: "cancelled",
+      endedAt: serverTimestamp(),
+      endReason: "caller_cancelled",
+      updatedAt: serverTimestamp(),
+    }));
+
+    await createRingingCall("call_miss_01");
+    await assertSucceeds(updateDoc(doc(callerDb, "calls", "call_miss_01"), {
+      status: "missed",
+      endedAt: serverTimestamp(),
+      endReason: "no_answer",
+      updatedAt: serverTimestamp(),
+    }));
+
+    await createRingingCall("call_fail_ring");
+    await assertFails(updateDoc(doc(calleeDb, "calls", "call_fail_ring"), {
+      status: "failed",
+      endedAt: serverTimestamp(),
+      durationSec: 1,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(calleeDb, "calls", "call_fail_ring"), {
+      status: "failed",
+      endedAt: serverTimestamp(),
+      endReason: "permission_denied",
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it("enforces 1:1 WebRTC ICE candidate subcollections for callers and callees", async () => {
+    await Promise.all([
+      seedEligibleUser("ice-caller"),
+      seedEligibleUser("ice-callee"),
+      seedEligibleUser("ice-outsider"),
+    ]);
+    const callerDb = eligibleDb("ice-caller");
+    const calleeDb = eligibleDb("ice-callee");
+    const outsiderDb = eligibleDb("ice-outsider");
+
+    const dmId = directConversationId("ice-caller", "ice-callee");
+    await assertSucceeds(setDoc(doc(callerDb, "conversations", dmId), directConversation(["ice-caller", "ice-callee"], "ice-caller")));
+
+    const offer = { type: "offer", sdp: "v=0\r\no=- 101 2 IN IP4 127.0.0.1\r\ns=ice\r\n" };
+    const answer = { type: "answer", sdp: "v=0\r\no=- 202 2 IN IP4 127.0.0.1\r\ns=ice\r\n" };
+    const callId = "call_ice_01";
+    await assertSucceeds(setDoc(doc(callerDb, "calls", callId), {
+      conversationId: dmId,
+      callerId: "ice-caller",
+      calleeId: "ice-callee",
+      participantIds: ["ice-caller", "ice-callee"],
+      callType: "audio",
+      status: "ringing",
+      offer,
+      answer: null,
+      createdAt: serverTimestamp(),
+      answeredAt: null,
+      endedAt: null,
+      durationSec: 0,
+      endReason: null,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Orphaned subcollection access when parent call does not exist must fail.
+    await assertFails(setDoc(doc(callerDb, "calls", "missing_call_01", "callerCandidates", "cand_0001"), {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(getDocs(query(collection(callerDb, "calls", "missing_call_01", "callerCandidates"), limit(10))));
+
+    // Caller writes to callerCandidates; callee writes to calleeCandidates; cross-writes and outsider writes fail.
+    const callerCandRef = doc(callerDb, "calls", callId, "callerCandidates", "cand_caller_01");
+    const calleeCandRef = doc(calleeDb, "calls", callId, "calleeCandidates", "cand_callee_01");
+    await assertSucceeds(setDoc(callerCandRef, {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      usernameFragment: "ufrag123",
+      createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(calleeCandRef, {
+      senderId: "ice-callee",
+      candidate: "candidate:2 1 UDP 2122260223 198.51.100.2 54322 typ srflx",
+      sdpMid: null,
+      sdpMLineIndex: 0,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "calleeCandidates", "cand_wrong_01"), {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(calleeDb, "calls", callId, "callerCandidates", "cand_wrong_02"), {
+      senderId: "ice-callee",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(outsiderDb, "calls", callId, "callerCandidates", "cand_out_01"), {
+      senderId: "ice-outsider",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      createdAt: serverTimestamp(),
+    }));
+
+    // Candidate field and ID validation.
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "short"), {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_bad_sender"), {
+      senderId: "ice-callee",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_empty"), {
+      senderId: "ice-caller",
+      candidate: "",
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_huge"), {
+      senderId: "ice-caller",
+      candidate: "c".repeat(2049),
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_bad_mline"), {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMLineIndex: 33,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_extra"), {
+      senderId: "ice-caller",
+      candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      extra: true,
+      createdAt: serverTimestamp(),
+    }));
+
+    // Both participants can get and list candidates up to limit 100; outsiders and unbounded lists are denied.
+    expect((await assertSucceeds(getDoc(doc(calleeDb, "calls", callId, "callerCandidates", "cand_caller_01")))).data()?.senderId).toBe("ice-caller");
+    expect((await assertSucceeds(getDocs(query(collection(calleeDb, "calls", callId, "callerCandidates"), limit(100))))).size).toBe(1);
+    expect((await assertSucceeds(getDocs(query(collection(callerDb, "calls", callId, "calleeCandidates"), limit(100))))).size).toBe(1);
+    await assertFails(getDocs(collection(calleeDb, "calls", callId, "callerCandidates")));
+    await assertFails(getDocs(query(collection(calleeDb, "calls", callId, "callerCandidates"), limit(101))));
+    await assertFails(getDoc(doc(outsiderDb, "calls", callId, "callerCandidates", "cand_caller_01")));
+    await assertFails(getDocs(query(collection(outsiderDb, "calls", callId, "callerCandidates"), limit(10))));
+
+    // Candidates remain creatable while accepted, immutable once created, and blocked once call ends.
+    await assertSucceeds(updateDoc(doc(calleeDb, "calls", callId), {
+      status: "accepted",
+      answer,
+      answeredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_caller_02"), {
+      senderId: "ice-caller",
+      candidate: "candidate:3 1 UDP 2122260223 192.0.2.1 54323 typ host",
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(callerCandRef, { candidate: "mutated" }));
+    await assertFails(deleteDoc(callerCandRef));
+    await assertFails(deleteDoc(calleeCandRef));
+
+    await assertSucceeds(updateDoc(doc(callerDb, "calls", callId), {
+      status: "ended",
+      endedAt: serverTimestamp(),
+      durationSec: 5,
+      endReason: "hangup",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(callerDb, "calls", callId, "callerCandidates", "cand_after_end"), {
+      senderId: "ice-caller",
+      candidate: "candidate:4 1 UDP 2122260223 192.0.2.1 54324 typ host",
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(calleeDb, "calls", callId, "calleeCandidates", "cand_after_end"), {
+      senderId: "ice-callee",
+      candidate: "candidate:4 1 UDP 2122260223 198.51.100.2 54325 typ host",
+      createdAt: serverTimestamp(),
+    }));
+  });
 });

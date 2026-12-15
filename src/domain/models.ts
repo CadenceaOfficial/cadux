@@ -4,6 +4,41 @@ import type { NoteColorId } from "./notes";
 export type ThemeName = "light" | "dark";
 export type ConversationKind = "direct" | "group";
 export type AvatarSource = "emoji" | "google";
+export type CallType = "audio" | "video";
+export type CallStatus = "ringing" | "accepted" | "rejected" | "cancelled" | "missed" | "ended" | "failed";
+export type CallHistoryStatus = "incoming" | "outgoing" | "missed" | "rejected";
+
+export interface CallSdpPayload {
+  type: "offer" | "answer";
+  sdp: string;
+}
+
+export interface CallRecord {
+  id: string;
+  conversationId: string;
+  callerId: string;
+  calleeId: string;
+  participantIds: string[];
+  callType: CallType;
+  status: CallStatus;
+  offer: CallSdpPayload;
+  answer: CallSdpPayload | null;
+  createdAt: Timestamp;
+  answeredAt: Timestamp | null;
+  endedAt: Timestamp | null;
+  durationSec: number;
+  endReason?: string | null;
+  updatedAt: Timestamp;
+}
+
+export interface CallIceCandidateRecord {
+  id: string;
+  senderId: string;
+  candidate: string;
+  sdpMid: string | null;
+  sdpMLineIndex: number | null;
+  createdAt: Timestamp;
+}
 
 export interface UserProfile {
   displayName: string;

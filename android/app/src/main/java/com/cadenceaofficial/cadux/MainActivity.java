@@ -1,8 +1,11 @@
 package com.cadenceaofficial.cadux;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -11,6 +14,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -19,9 +24,12 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -32,7 +40,10 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.PluginHandle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
@@ -45,6 +56,9 @@ public class MainActivity extends BridgeActivity {
 
     private boolean isLightTheme = false;
     private String pendingOpenChatId = null;
+    private String pendingOpenCallPayloadJson = null;
+    private PermissionRequest pendingWebRtcPermissionRequest = null;
+    private ActivityResultLauncher<String[]> webRtcPermissionLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,6 +66,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CaduxNativePlugin.class);
         registerPlugin(CaduxUpdaterPlugin.class);
         registerPlugin(CaduxNotificationsPlugin.class);
+        registerPlugin(CaduxCallsPlugin.class);
+        webRtcPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(),
+            ignored -> resolvePendingWebRtcPermissionRequest()
+        );
         super.onCreate(savedInstanceState);
 
         configureEdgeToEdgeInsets();
@@ -96,6 +115,23 @@ public class MainActivity extends BridgeActivity {
             }
             return;
         }
+        if ("open-call".equals(host)) {
+            String callId = data.getLastPathSegment();
+            if (callId != null && !callId.isEmpty()) {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("callId", callId);
+                    String action = data.getQueryParameter("action");
+                    String conversationId = data.getQueryParameter("conversationId");
+                    payload.put("action", action != null && !action.isEmpty() ? action : "view");
+                    payload.put("conversationId", conversationId != null ? conversationId : "");
+                    pendingOpenCallPayloadJson = payload.toString();
+                    dispatchOpenCallToWebView(pendingOpenCallPayloadJson);
+                } catch (Exception ignored) {
+                }
+            }
+            return;
+        }
         PluginHandle handle = bridge.getPlugin("CaduxAuth");
         if (handle != null && handle.getInstance() instanceof CaduxAuthPlugin authPlugin) {
             authPlugin.handleAuthDeepLink(data);
@@ -113,6 +149,43 @@ public class MainActivity extends BridgeActivity {
                 null
             );
         });
+    }
+
+    private void dispatchOpenCallToWebView(String payloadJson) {
+        if (bridge == null || bridge.getWebView() == null || payloadJson == null || payloadJson.isEmpty()) return;
+        WebView webView = bridge.getWebView();
+        webView.post(() -> {
+            if (bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) return;
+            bridge.getWebView().evaluateJavascript(
+                "window.__caduxPendingCallIntent=" + payloadJson + ";window.dispatchEvent(new CustomEvent('cadux:open-call',{detail:" + payloadJson + "}));",
+                null
+            );
+        });
+    }
+
+    private void resolvePendingWebRtcPermissionRequest() {
+        PermissionRequest request = pendingWebRtcPermissionRequest;
+        pendingWebRtcPermissionRequest = null;
+        if (request == null) return;
+        List<String> granted = new ArrayList<>();
+        for (String resource : request.getResources()) {
+            if (
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) {
+                granted.add(resource);
+            } else if (
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            ) {
+                granted.add(resource);
+            }
+        }
+        if (granted.isEmpty()) {
+            request.deny();
+        } else {
+            request.grant(granted.toArray(new String[0]));
+        }
     }
 
     public void applySystemTheme(boolean light) {
@@ -160,6 +233,9 @@ public class MainActivity extends BridgeActivity {
         WebSettings settings = webView.getSettings();
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        if (isDebuggableApp()) {
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        }
 
         bridge.setWebViewClient(new CaduxWebViewClient(bridge));
         webView.setWebChromeClient(new CaduxWebChromeClient(bridge));
@@ -191,10 +267,46 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private boolean isAppOrigin(Uri uri) {
+    private boolean isDebuggableApp() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    private boolean isCapacitorAssetOrigin(Uri uri) {
         if (uri == null) return false;
         String host = uri.getHost();
-        return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host);
+        return "https".equalsIgnoreCase(uri.getScheme())
+            && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host))
+            && uri.getPort() == -1;
+    }
+
+    private static boolean isPrivateLanIpv4(String host) {
+        if (host == null || !host.matches("^\\d{1,3}(?:\\.\\d{1,3}){3}$")) return false;
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            int first = Integer.parseInt(parts[0]);
+            int second = Integer.parseInt(parts[1]);
+            for (String part : parts) {
+                int octet = Integer.parseInt(part);
+                if (octet < 0 || octet > 255) return false;
+            }
+            return first == 10
+                || (first == 192 && second == 168)
+                || (first == 172 && second >= 16 && second <= 31);
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private boolean isAppOrigin(Uri uri) {
+        if (isCapacitorAssetOrigin(uri)) return true;
+        if (!isDebuggableApp() || uri == null) return false;
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+        return "localhost".equalsIgnoreCase(host)
+            || "127.0.0.1".equals(host)
+            || isPrivateLanIpv4(host);
     }
 
     private void openExternalUrl(Uri uri) {
@@ -263,7 +375,17 @@ public class MainActivity extends BridgeActivity {
         WebSettings popupSettings = popupWebView.getSettings();
         popupSettings.setJavaScriptEnabled(true);
         popupSettings.setDomStorageEnabled(true);
+        popupSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+        if (isDebuggableApp()) {
+            popupSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        }
         popupWebView.setBackgroundColor(bgColor);
+        popupWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onCloseWindow(WebView window) {
+                dialog.dismiss();
+            }
+        });
         popupWebView.setWebViewClient(new CaduxWebViewClient(bridge) {
             @Override
             public void onPageFinished(WebView view, String url) {
@@ -297,7 +419,7 @@ public class MainActivity extends BridgeActivity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            if (isAppOrigin(url) && request.isForMainFrame()) {
+            if (isCapacitorAssetOrigin(url) && request.isForMainFrame()) {
                 String path = url.getPath();
                 if (path == null || path.isEmpty() || "/".equals(path) || "/index.html".equals(path)) {
                     Uri routerUri = url.buildUpon().path("/site-router.html").build();
@@ -330,13 +452,19 @@ public class MainActivity extends BridgeActivity {
                 && !isFinishing()
                 && !isDestroyed()
                 && view == bridge.getWebView()
-                && pendingOpenChatId != null
                 && url != null
                 && isAppOrigin(Uri.parse(url))
             ) {
-                String chatId = pendingOpenChatId;
-                pendingOpenChatId = null;
-                dispatchOpenChatToWebView(chatId);
+                if (pendingOpenChatId != null) {
+                    String chatId = pendingOpenChatId;
+                    pendingOpenChatId = null;
+                    dispatchOpenChatToWebView(chatId);
+                }
+                if (pendingOpenCallPayloadJson != null) {
+                    String payloadJson = pendingOpenCallPayloadJson;
+                    pendingOpenCallPayloadJson = null;
+                    dispatchOpenCallToWebView(payloadJson);
+                }
             }
         }
     }
@@ -345,6 +473,57 @@ public class MainActivity extends BridgeActivity {
 
         CaduxWebChromeClient(Bridge bridge) {
             super(bridge);
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            if (request == null || !isCapacitorAssetOrigin(request.getOrigin())) {
+                if (request != null) request.deny();
+                return;
+            }
+            List<String> missingAndroidPermissions = new ArrayList<>();
+            List<String> requestedResources = new ArrayList<>();
+            for (String resource : request.getResources()) {
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                    requestedResources.add(resource);
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        missingAndroidPermissions.add(Manifest.permission.RECORD_AUDIO);
+                    }
+                } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                    requestedResources.add(resource);
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        missingAndroidPermissions.add(Manifest.permission.CAMERA);
+                    }
+                }
+            }
+            if (requestedResources.isEmpty()) {
+                request.deny();
+                return;
+            }
+            if (missingAndroidPermissions.isEmpty()) {
+                runOnUiThread(() -> request.grant(requestedResources.toArray(new String[0])));
+                return;
+            }
+            runOnUiThread(() -> {
+                if (pendingWebRtcPermissionRequest != null) {
+                    pendingWebRtcPermissionRequest.deny();
+                }
+                pendingWebRtcPermissionRequest = request;
+                if (webRtcPermissionLauncher != null) {
+                    webRtcPermissionLauncher.launch(missingAndroidPermissions.toArray(new String[0]));
+                } else {
+                    pendingWebRtcPermissionRequest = null;
+                    request.deny();
+                }
+            });
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            super.onPermissionRequestCanceled(request);
+            if (pendingWebRtcPermissionRequest == request) {
+                pendingWebRtcPermissionRequest = null;
+            }
         }
 
         @Override
