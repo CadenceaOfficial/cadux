@@ -66,7 +66,8 @@ npm audit --audit-level=moderate
 - `npm run android:sync`: passed and copied `index.html` plus `call-recovery.html` into the native bundle. `./gradlew testDebugUnitTest assembleRelease --no-daemon --console=plain`: passed; 19 Android JVM tests passed and the v1.2 release variant assembled. The local APK is unsigned; the release workflow signs with and checks the existing certificate.
 - APK manifest inspection confirmed application ID `com.cadenceaofficial.cadux`, version code `13`, version name `v1.2`; packaged assets contain the app entry and recovery page.
 - No Android handset or emulator was attached. Lock-screen Accept/Decline, notification permission UI, Android process-kill recovery, and device-specific Keyguard behavior were not physically verified. Automated browser/Functions tests and JVM tests do not substitute for those checks.
-- Release tag and signed GitHub Release status: pending the authorized push/tag workflow. See `PROJECT_STATUS.md` for the final published asset and workflow result.
+- GitHub Actions release run [`49826045108`](https://github.com/CadenceaOfficial/cadux/actions/runs/49826045108) passed signing and certificate validation. GitHub Release [`v1.2`](https://github.com/CadenceaOfficial/cadux/releases/tag/v1.2) is Latest and contains `Cadux-v1.2.apk`. The downloaded APK was verified locally: application ID `com.cadenceaofficial.cadux`, version code 13, version name v1.2, and signature matching the pinned existing certificate.
+- The release workflow reported non-failing maintenance warnings that `actions/setup-java@v4` is deprecated and `actions/setup-java@v4` / `actions/upload-artifact@v4` use Node 20 (GitHub currently forces Node 24). The release completed successfully; action upgrades remain maintenance work.
 
 ### Username availability production fix (2026-12-07)
 
