@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
+import { Timestamp } from "firebase/firestore";
 import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
 import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { connectGoogleAccountForPhoto, extractGoogleProfileInfo, reauthenticateWithGoogle } from "../firebase/auth";
@@ -25,7 +26,6 @@ import {
   removeConversationNickname,
   saveConversationMuteState,
   saveNotificationSettings,
-  saveNotificationToken,
   subscribeUserProfile,
   updateGoogleProfileAvatar,
   updateProfileAvatar,
@@ -45,7 +45,15 @@ import {
 import { isAdultOn, isCalendarDate, parseBirthDate } from "../domain/age";
 import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
-import type { AvatarSource, ChatMessage, Conversation, ConversationReadReceipt, MessageReplyMetadata, ThemeName, UserNote, UserProfile } from "../domain/models";
+import { createClientMessageId, type AvatarSource, type ChatMessage, type Conversation, type ConversationReadReceipt, type MessageReplyMetadata, type ThemeName, type UserNote, type UserProfile } from "../domain/models";
+import {
+  enqueueOutboxSend,
+  getOutboxMessages,
+  reconcileOutboxWithServerMessages,
+  removeOutboxMessage,
+  subscribeOutbox,
+  type OutboxMessage,
+} from "../firebase/outbox";
 import type { NoteColorId } from "../domain/notes";
 import type { ConversationViewState } from "../firebase/firestore";
 import { normalizeUsername, PROFILE_AVATARS, suggestUsernames, usernameValidationError, type ProfileAvatar } from "../domain/usernames";
@@ -58,14 +66,17 @@ import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxNotesSection, type ConnectedNotePeer } from "../components/CaduxNotes";
 import { CallHistoryPanel } from "../components/CallHistoryPanel";
 import { EmojiPicker } from "../components/EmojiPicker";
+import { StorageBackupSection } from "../components/StorageBackupSection";
+import { getArchivedMessagesForConversation } from "../backup/archiveStore";
+import type { BackedUpMessageRecord } from "../backup/backupTypes";
 import { useMediaMatches } from "../hooks/useMediaMatches";
 import { ROUTES } from "../routes";
 import {
   getSystemNotificationPermissionStatus,
   loadNotificationPreferences,
-  obtainWebPushTokenIfConfigured,
   persistNotifiedMessageMap,
   loadNotifiedMessageMap,
+  registerCurrentDevicePushToken,
   requestSystemNotificationPermission,
   saveLocalConversationMute,
   saveLocalNotificationPreferences,
@@ -73,8 +84,12 @@ import {
 import {
   checkAndroidUpdate,
   getAndroidAppInfo,
+  getAndroidIncomingCallPermissionStatus,
   isAndroidNative,
   markAndroidLastNotifiedMessage,
+  openAndroidFullScreenIntentSettings,
+  openAndroidNotificationSettings,
+  type AndroidIncomingCallPermissionStatus,
   type AndroidUpdateInfo,
 } from "../native/android";
 import { formatMegabytes, useAndroidUpdateInstaller } from "../hooks/useAndroidUpdateInstaller";
@@ -723,12 +738,12 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
 function MessageStatusLines({ seen, pending }: { seen: boolean; pending: boolean }) {
   return (
     <span
-      className={`msg-tick msg-lines${seen ? " is-seen" : ""}`}
+      className={`msg-tick msg-lines${pending ? " is-pending" : seen ? " is-seen" : ""}`}
       aria-label={pending ? "Sending" : seen ? "Seen" : "Sent"}
       title={pending ? "Sending" : seen ? "Seen" : "Sent"}
     >
       <span className="msg-line-bar" />
-      {seen && <span className="msg-line-bar" />}
+      {seen && !pending && <span className="msg-line-bar" />}
     </span>
   );
 }
@@ -892,7 +907,7 @@ function MessageRow({
           <div className="message-meta">
             <strong>{own ? "You" : senderName}</strong>
             <time dateTime={message.createdAt?.toDate?.().toISOString()}>{time || "Sending…"}</time>
-            {own && <MessageStatusLines seen={seen} pending={!message.createdAt} />}
+            {own && <MessageStatusLines seen={seen} pending={!message.createdAt || Boolean(message.pendingSync)} />}
           </div>
         )}
         <div
@@ -1011,7 +1026,7 @@ function MessageRow({
         </div>
         {own && grouped && showTrailingStatus && (
           <div className="message-status-trailing">
-            <MessageStatusLines seen={seen} pending={!message.createdAt} />
+            <MessageStatusLines seen={seen} pending={!message.createdAt || Boolean(message.pendingSync)} />
           </div>
         )}
         {message.expiresAt && <span className="message-expiry">Expires {formatClock(message.expiresAt)}</span>}
@@ -1276,6 +1291,9 @@ export function ChatPage() {
   const [actionToast, setActionToast] = useState("");
   const [replyTarget, setReplyTarget] = useState<MessageReplyMetadata | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [outboxMessages, setOutboxMessages] = useState<OutboxMessage[]>(() => (user ? getOutboxMessages(user.uid) : []));
+  const [archivedRecords, setArchivedRecords] = useState<BackedUpMessageRecord[]>([]);
+  const [showArchivedHistory, setShowArchivedHistory] = useState(false);
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const detailsWasOpen = useRef(false);
   const messageListRef = useRef<HTMLDivElement>(null);
@@ -1289,7 +1307,6 @@ export function ChatPage() {
   const pendingSendScroll = useRef(false);
   const composerFocusedRef = useRef(false);
   const preserveFocusOnSendRef = useRef(false);
-  const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
   const highlightTimerRef = useRef<number | null>(null);
   const lastRenderedMessage = useRef<{ conversationId: string; messageId: string | null }>({ conversationId: "", messageId: null });
   const profileNames = useMemo(() => Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id, profile.username ? `@${profile.username}` : profile.displayName])), [profiles]);
@@ -1341,13 +1358,86 @@ export function ChatPage() {
   const selected = conversations.find((conversation) => conversation.id === conversationId);
   const nicknames = selected ? memberStates[selected.id]?.nicknames ?? {} : {};
   const hiddenMessageIds = useMemo(() => new Set(selected ? memberStates[selected.id]?.hiddenMessageIds ?? [] : []), [selected?.id, memberStates]);
-  const visibleMessages = useMemo(() => messages.filter((message) => !hiddenMessageIds.has(message.id)), [messages, hiddenMessageIds]);
-  const messageById = useMemo(() => new Map(messages.map((item) => [item.id, item])), [messages]);
+  const outboxForConversation = useMemo(() => {
+    if (!conversationId) return [];
+    const confirmedIds = new Set(messages.filter((message) => !message.pendingSync).map((message) => message.id));
+    return outboxMessages.filter((item) => item.conversationId === conversationId && !confirmedIds.has(item.messageId));
+  }, [conversationId, messages, outboxMessages]);
+  const outboxMessageIds = useMemo(() => new Set(outboxForConversation.map((item) => item.messageId)), [outboxForConversation]);
+  const visibleMessages = useMemo(
+    () => messages.filter((message) => !hiddenMessageIds.has(message.id) && !(message.pendingSync && outboxMessageIds.has(message.id))),
+    [messages, hiddenMessageIds, outboxMessageIds],
+  );
+  const archivedSenderNames = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const record of archivedRecords) {
+      if (record.senderId && !names[record.senderId]) {
+        names[record.senderId] = record.senderUsername ? `@${record.senderUsername}` : record.senderDisplayName;
+      }
+    }
+    return names;
+  }, [archivedRecords]);
+  const archivedOnlyMessages = useMemo<ChatMessage[]>(() => {
+    if (!archivedRecords.length) return [];
+    const liveIds = new Set(visibleMessages.map((item) => item.id));
+    // Live Firestore currently returns up to the newest 100 permanent messages without
+    // automatic archiving deletion. Any backup record absent inside the active window
+    // (or when total live messages < 100) was deleted from Firestore ("Delete for everyone")
+    // and must not be resurrected inline.
+    if (visibleMessages.length < 100) {
+      return [];
+    }
+    let oldestLiveMs = Number.POSITIVE_INFINITY;
+    for (const liveMsg of visibleMessages) {
+      const ms = liveMsg.createdAt?.toMillis?.();
+      if (typeof ms === "number" && Number.isFinite(ms) && ms < oldestLiveMs) {
+        oldestLiveMs = ms;
+      }
+    }
+    if (!Number.isFinite(oldestLiveMs)) {
+      return [];
+    }
+    return archivedRecords
+      .filter((record) => !liveIds.has(record.id) && !hiddenMessageIds.has(record.id) && record.createdAtMs <= oldestLiveMs)
+      .map((record) => ({
+        id: record.id,
+        senderId: record.senderId,
+        text: record.text,
+        kind: record.kind,
+        ...(record.parentMessageId ? { parentMessageId: record.parentMessageId } : {}),
+        ...(record.replyTo ? { replyTo: record.replyTo } : {}),
+        createdAt: Timestamp.fromMillis(record.createdAtMs),
+        neverExpires: record.neverExpires,
+        expiresAt: record.expiresAtMs ? Timestamp.fromMillis(record.expiresAtMs) : null,
+      }))
+      .sort((left, right) => {
+        const leftMs = left.createdAt?.toMillis?.() ?? 0;
+        const rightMs = right.createdAt?.toMillis?.() ?? 0;
+        return leftMs - rightMs || left.id.localeCompare(right.id);
+      });
+  }, [archivedRecords, visibleMessages, hiddenMessageIds]);
+  const mergedThreadMessages = useMemo(() => {
+    if (!archivedOnlyMessages.length) return visibleMessages;
+    if (visibleMessages.length === 0 || showArchivedHistory) {
+      return [...archivedOnlyMessages, ...visibleMessages].sort((left, right) => {
+        const leftMs = left.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+        const rightMs = right.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+        return leftMs - rightMs || left.id.localeCompare(right.id);
+      });
+    }
+    return visibleMessages;
+  }, [archivedOnlyMessages, visibleMessages, showArchivedHistory]);
+  const messageById = useMemo(() => new Map(mergedThreadMessages.map((item) => [item.id, item])), [mergedThreadMessages]);
   const displayedMessages = useMemo(() => {
     const term = threadSearch.trim().toLowerCase();
-    if (!threadSearchOpen || !term) return visibleMessages;
-    return visibleMessages.filter((message) => message.text.toLowerCase().includes(term));
-  }, [threadSearch, threadSearchOpen, visibleMessages]);
+    if (!threadSearchOpen || !term) return mergedThreadMessages;
+    return mergedThreadMessages.filter((message) => message.text.toLowerCase().includes(term));
+  }, [threadSearch, threadSearchOpen, mergedThreadMessages]);
+  const displayedOutbox = useMemo(() => {
+    const term = threadSearch.trim().toLowerCase();
+    if (!threadSearchOpen || !term) return outboxForConversation;
+    return outboxForConversation.filter((item) => item.text.toLowerCase().includes(term));
+  }, [outboxForConversation, threadSearch, threadSearchOpen]);
   const messageIndexMap = useMemo(() => new Map(messages.map((item, idx) => [item.id, idx])), [messages]);
   const peerReceipts = useMemo(
     () => Object.values(readReceipts).filter((receipt) => receipt.userId !== user?.uid),
@@ -1478,10 +1568,41 @@ export function ChatPage() {
     setDetailsDrawerOpen(false);
     setReplyTarget(null);
     setHighlightedMessageId(null);
+    setShowArchivedHistory(false);
   }, [conversationId]);
 
   const selectedId = selected?.id ?? "";
   const selectedDisappearingSeconds = selected?.disappearingAfterSeconds ?? 0;
+
+  useEffect(() => {
+    if (!user?.uid || !conversationId) {
+      setArchivedRecords([]);
+      return;
+    }
+    let cancelled = false;
+    void getArchivedMessagesForConversation(user.uid, conversationId).then((items) => {
+      if (!cancelled) setArchivedRecords(items);
+    }).catch(() => {
+      if (!cancelled) setArchivedRecords([]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, conversationId, selectedId]);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setOutboxMessages([]);
+      return undefined;
+    }
+    return subscribeOutbox(user.uid, setOutboxMessages);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!user?.uid || !conversationId || messagesConversationId !== conversationId) return;
+    const confirmedIds = new Set(messages.filter((message) => !message.pendingSync).map((message) => message.id));
+    reconcileOutboxWithServerMessages(user.uid, conversationId, confirmedIds);
+  }, [user?.uid, conversationId, messagesConversationId, messages]);
 
   useEffect(() => {
     if (!conversationId || !selectedId) { setMessages([]); setMessagesConversationId(""); return; }
@@ -1506,15 +1627,16 @@ export function ChatPage() {
       if (!selected) lastRenderedMessage.current = { conversationId: "", messageId: null };
       return;
     }
-    const latest = visibleMessages.at(-1);
+    const latest = displayedOutbox.at(-1)?.messageId ?? visibleMessages.at(-1)?.id ?? null;
+    const latestSenderId = displayedOutbox.length ? user?.uid : visibleMessages.at(-1)?.senderId;
     const previous = lastRenderedMessage.current;
     const conversationChanged = previous.conversationId !== selected.id;
     if (conversationChanged) {
       shouldFollowLatest.current = true;
       lastMessageScrollTop.current = messageListRef.current?.scrollTop ?? 0;
     }
-    const hasNewLatest = !conversationChanged && Boolean(latest?.id && latest.id !== previous.messageId);
-    const sentMessageArrived = hasNewLatest && pendingSendScroll.current && latest?.senderId === user?.uid;
+    const hasNewLatest = !conversationChanged && Boolean(latest && latest !== previous.messageId);
+    const sentMessageArrived = hasNewLatest && pendingSendScroll.current && latestSenderId === user?.uid;
     const shouldScroll = conversationChanged || sentMessageArrived || (hasNewLatest && shouldFollowLatest.current);
     if (shouldScroll && messageListRef.current) {
       const list = messageListRef.current;
@@ -1526,8 +1648,8 @@ export function ChatPage() {
       });
     }
     if (sentMessageArrived) pendingSendScroll.current = false;
-    lastRenderedMessage.current = { conversationId: selected.id, messageId: latest?.id ?? null };
-  }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, user?.uid]);
+    lastRenderedMessage.current = { conversationId: selected.id, messageId: latest };
+  }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, displayedOutbox, user?.uid]);
 
   useEffect(() => {
     if (!user || !selected || !selected.memberIds.includes(user.uid)
@@ -1597,6 +1719,28 @@ export function ChatPage() {
   }, []);
 
   useEffect(() => {
+    if (!conversationId || !selectedId) return;
+    const focusIfRequested = (requestedConversationId?: unknown) => {
+      const targetId = typeof requestedConversationId === "string" && requestedConversationId.trim()
+        ? requestedConversationId.trim()
+        : (typeof window !== "undefined" ? window.__caduxFocusComposerChatId?.trim() ?? "" : "");
+      if (!targetId || targetId !== conversationId || !composerRef.current) return;
+      if (typeof window !== "undefined" && window.__caduxFocusComposerChatId === targetId) {
+        delete window.__caduxFocusComposerChatId;
+      }
+      composerRef.current.focus({ preventScroll: true });
+      composerFocusedRef.current = true;
+    };
+    focusIfRequested();
+    const onFocusComposer = (event: Event) => {
+      const custom = event as CustomEvent;
+      focusIfRequested(custom.detail);
+    };
+    window.addEventListener("cadux:focus-composer", onFocusComposer);
+    return () => window.removeEventListener("cadux:focus-composer", onFocusComposer);
+  }, [conversationId, selectedId]);
+
+  useEffect(() => {
     if (detailsWasOpen.current && !detailsDrawerOpen && !inlineDetailsViewport) detailsButtonRef.current?.focus();
     detailsWasOpen.current = detailsDrawerOpen;
   }, [detailsDrawerOpen, inlineDetailsViewport]);
@@ -1608,13 +1752,13 @@ export function ChatPage() {
   }, [actionToast]);
 
   useEffect(() => {
-    if (!selected || !selected.lastMessageAt) return;
+    if (!selectedId || selectedDisappearingSeconds === 0) return;
     const interval = window.setInterval(() => {
       const now = Date.now();
       setMessages((current) => current.filter((message) => message.neverExpires || (message.expiresAt?.toMillis() ?? 0) > now));
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [selected]);
+  }, [selectedId, selectedDisappearingSeconds]);
 
   function syncComposerHeight(field: HTMLTextAreaElement | null) {
     if (!field) return;
@@ -1695,14 +1839,45 @@ export function ChatPage() {
     };
   }
 
+  function dispatchOutboxSend(item: OutboxMessage, isRetry: boolean, disappearingSeconds?: number) {
+    pendingSendScroll.current = true;
+    enqueueOutboxSend({
+      item,
+      isRetry,
+      disappearingAfterSeconds: disappearingSeconds,
+      sendFn: sendMessage,
+      formatError: (caught) => errorText(caught, "Message could not be sent."),
+      onSuccess: () => {
+        setMessageError("");
+      },
+      onFailure: (reason) => {
+        pendingSendScroll.current = false;
+        setMessageError(reason);
+      },
+    });
+  }
+
+  function retryOutboxMessage(item: OutboxMessage) {
+    if (item.status === "sending") return;
+    setMessageError("");
+    const retried: OutboxMessage = { ...item, status: "sending", errorMessage: undefined };
+    const disappearingSeconds = selected?.id === item.conversationId ? selected.disappearingAfterSeconds : undefined;
+    dispatchOutboxSend(retried, true, disappearingSeconds);
+  }
+
+  function dismissOutboxMessage(messageId: string) {
+    setMessageError("");
+    if (user?.uid) removeOutboxMessage(user.uid, messageId);
+  }
+
   function send(event?: FormEvent<HTMLFormElement>, forceKeepFocus = false) {
     event?.preventDefault();
     if (!user || !conversationId || !draft.trim()) return;
-    const submittedDraft = draft;
-    const submittedText = submittedDraft.trim();
+    const submittedText = draft.trim();
     const submittedReply = replyTarget;
     const targetConversationId = conversationId;
     const targetUserId = user.uid;
+    const targetDisappearing = selected?.disappearingAfterSeconds;
     const unreadLastMessageId = selected?.lastMessageId
       && messages.some((message) => message.id === selected.lastMessageId)
       && memberStates[selected.id]?.lastReadMessageId !== selected.lastMessageId
@@ -1720,7 +1895,18 @@ export function ChatPage() {
       || document.activeElement === composerRef.current;
     preserveFocusOnSendRef.current = false;
 
-    // Clear optimistically before queuing async send so continuous typing and focus stay uninterrupted.
+    const messageId = createClientMessageId();
+    const queuedItem: OutboxMessage = {
+      messageId,
+      conversationId: targetConversationId,
+      senderId: targetUserId,
+      text: submittedText,
+      replyTo: submittedReply,
+      createdAtMs: Date.now(),
+      status: "sending",
+    };
+
+    // Clear composer immediately without discarding delivery tracking; outbox preserves failures/retries.
     setMessageError("");
     setDraft("");
     setReplyTarget(null);
@@ -1732,23 +1918,12 @@ export function ChatPage() {
       }
     }
 
-    sendQueueRef.current = sendQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          if (unreadLastMessageId) {
-            try { await markReadOnce(targetConversationId, targetUserId, unreadLastMessageId); }
-            catch (caught) { if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught); }
-          }
-          pendingSendScroll.current = true;
-          await sendMessage(targetConversationId, targetUserId, submittedText, submittedReply);
-        } catch (caught) {
-          pendingSendScroll.current = false;
-          setDraft((current) => current ? current : submittedDraft);
-          if (submittedReply) setReplyTarget((current) => current ?? submittedReply);
-          setMessageError(errorText(caught, "Message could not be sent."));
-        }
+    if (unreadLastMessageId) {
+      void markReadOnce(targetConversationId, targetUserId, unreadLastMessageId).catch((caught) => {
+        if (import.meta.env.DEV) console.error("[cadux] could not mark messages read before sending", caught);
       });
+    }
+    dispatchOutboxSend(queuedItem, false, targetDisappearing);
   }
 
   function insertEmoji(emoji: string) {
@@ -1989,7 +2164,20 @@ export function ChatPage() {
                 if (list.scrollHeight - list.scrollTop - list.clientHeight > 96) shouldFollowLatest.current = false;
               }}>
                 {messageLoading && <CaduxLoader label="Loading messages" />}
-                {!messageLoading && !displayedMessages.length && (
+                {!messageLoading && archivedOnlyMessages.length > 0 && visibleMessages.length > 0 && (
+                  <div className="chat-archive-banner" role="region" aria-label="Archived Google Drive history">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => setShowArchivedHistory((prev) => !prev)}
+                    >
+                      {showArchivedHistory
+                        ? "Hide archived Google Drive messages"
+                        : `Load ${archivedOnlyMessages.length} archived ${archivedOnlyMessages.length === 1 ? "message" : "messages"} from Google Drive`}
+                    </button>
+                  </div>
+                )}
+                {!messageLoading && !displayedMessages.length && !displayedOutbox.length && (
                   <div className="chat-empty">
                     <span className="empty-chat-icon"><Icon name="message" /></span>
                     <h2>{threadSearch.trim() ? "No matching messages." : "Start your conversation."}</h2>
@@ -2008,7 +2196,9 @@ export function ChatPage() {
                   const senderId = message.senderId;
                   const own = senderId === user?.uid;
                   const seen = own ? isMessageSeenByPeer(message) : false;
-                  const senderName = senderId === "deleted-account" ? "Deleted Account" : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? peerNames[0] ?? "Cadux member");
+                  const senderName = senderId === "deleted-account"
+                    ? "Deleted Account"
+                    : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? archivedSenderNames[senderId] ?? peerNames[0] ?? "Cadux member");
                   return (
                     <div key={message.id} className="message-group-item">
                       {showDay && <div className="thread-day"><span>{day.label}</span></div>}
@@ -2030,6 +2220,41 @@ export function ChatPage() {
                     </div>
                   );
                 })}
+                {displayedOutbox.map((item) => (
+                  <div key={`outbox-${item.messageId}`} className="message-group-item">
+                    <article id={`msg-${item.messageId}`} className={`message-row is-own is-outbox${item.status === "failed" ? " is-failed" : ""}`}>
+                      <div className="message-row-body">
+                        <div className="message-meta">
+                          <strong>You</strong>
+                          <time>{item.status === "failed" ? "Failed" : item.status === "confirmed" ? "Sent" : "Sending…"}</time>
+                          {item.status !== "failed" && (
+                            <MessageStatusLines seen={false} pending={item.status === "sending"} />
+                          )}
+                        </div>
+                        <div className="message-bubble-wrap">
+                          <div className={`message-bubble${item.replyTo ? " has-reply" : ""}${item.status === "failed" ? " is-failed" : " is-sending"}`}>
+                            {item.replyTo && (
+                              <div className="message-reply-quote is-unavailable">
+                                <strong>{item.replyTo.senderName || "Member"}</strong>
+                                <span>{item.replyTo.textPreview}</span>
+                              </div>
+                            )}
+                            <span className="message-bubble-text">{item.text}</span>
+                          </div>
+                        </div>
+                        {item.status === "failed" && (
+                          <div className="message-outbox-failed" role="status">
+                            <span>{item.errorMessage || "Not delivered."}</span>
+                            <div className="message-outbox-actions">
+                              <button type="button" className="btn btn--primary btn--sm" onClick={() => retryOutboxMessage(item)}>Retry</button>
+                              <button type="button" className="btn btn--ghost btn--sm" onClick={() => dismissOutboxMessage(item.messageId)}>Remove</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  </div>
+                ))}
               </div>
               {messageError && <p className="inline-error chat-inline-feedback" role="alert">{messageError}</p>}
               {durationError && <p className="inline-error chat-inline-feedback" role="alert">{durationError}</p>}
@@ -2504,6 +2729,7 @@ export function SettingsPage() {
   const [deletionComplete, setDeletionComplete] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState(() => loadNotificationPreferences(user?.uid ?? ""));
   const [notifPermission, setNotifPermission] = useState<"granted" | "denied" | "prompt" | "unsupported">("prompt");
+  const [callPermissionStatus, setCallPermissionStatus] = useState<AndroidIncomingCallPermissionStatus | null>(null);
   const [notifSaved, setNotifSaved] = useState(false);
   const [notifError, setNotifError] = useState("");
   const usernameNormalized = normalizeUsername(username);
@@ -2514,7 +2740,25 @@ export function SettingsPage() {
     void getSystemNotificationPermissionStatus().then((status) => {
       if (!cancelled) setNotifPermission(status);
     }).catch(() => undefined);
-    if (!user) return () => { cancelled = true; };
+    const refreshNativeCallStatus = () => {
+      if (!isAndroidNative()) return;
+      void getAndroidIncomingCallPermissionStatus().then((status) => {
+        if (!cancelled && status) {
+          setCallPermissionStatus(status);
+          setNotifPermission(status.notificationsGranted ? "granted" : "denied");
+        }
+      }).catch(() => undefined);
+    };
+    refreshNativeCallStatus();
+    if (typeof window !== "undefined" && isAndroidNative()) {
+      window.addEventListener("cadux:app-resume", refreshNativeCallStatus);
+    }
+    if (!user) {
+      return () => {
+        cancelled = true;
+        if (typeof window !== "undefined") window.removeEventListener("cadux:app-resume", refreshNativeCallStatus);
+      };
+    }
     setNotifPrefs(loadNotificationPreferences(user.uid));
     void getUserProfile(user.uid).then((value) => {
       if (cancelled || !value) return;
@@ -2531,7 +2775,10 @@ export function SettingsPage() {
       setNotifPrefs(merged);
       saveLocalNotificationPreferences(user.uid, merged);
     }).catch(() => undefined);
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (typeof window !== "undefined") window.removeEventListener("cadux:app-resume", refreshNativeCallStatus);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -2576,14 +2823,15 @@ export function SettingsPage() {
 
   async function enableSystemNotifications() {
     setNotifError("");
+    if (isAndroidNative() && notifPermission === "denied") {
+      await openAndroidNotificationSettings();
+      return;
+    }
     const result = await requestSystemNotificationPermission();
     setNotifPermission(result);
     if (result === "granted" && user) {
       await updateNotificationPref({ notificationsEnabled: true });
-      const token = await obtainWebPushTokenIfConfigured();
-      if (token) {
-        await saveNotificationToken(user.uid, token, "web").catch(() => undefined);
-      }
+      await registerCurrentDevicePushToken(user.uid).catch(() => undefined);
     }
   }
 
@@ -2700,15 +2948,55 @@ export function SettingsPage() {
             {notifPermission === "granted"
               ? "Device notifications enabled"
               : notifPermission === "denied"
-                ? "Notifications blocked in browser settings"
+                ? (isAndroidNative() ? "Notifications blocked in Android settings" : "Notifications blocked in browser settings")
                 : notifPermission === "unsupported"
                   ? "Browser notifications unavailable"
                   : "Allow device notifications"}
           </button>
+          {isAndroidNative() && callPermissionStatus?.needsFullScreenPermission && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void openAndroidFullScreenIntentSettings()}
+            >
+              Allow full-screen calls
+            </button>
+          )}
+          {isAndroidNative() && callPermissionStatus?.callChannelAlertable === false && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void openAndroidNotificationSettings()}
+            >
+              Fix Incoming Calls channel
+            </button>
+          )}
         </div>
+        {isAndroidNative() && callPermissionStatus && (
+          <p className={callPermissionStatus.canUseFullScreenIntent ? "small-note" : "inline-notice"} role="status">
+            {callPermissionStatus.canUseFullScreenIntent
+              ? "Full-screen incoming calls on the lock screen are enabled. Note: explicitly choosing Force Stop in Android Settings blocks background alerts until you open Cadux again."
+              : "Full-screen incoming call access is disabled on this Android device. Cadux will still show high-priority heads-up call notifications with Accept, Message, and Decline buttons, or you can enable full-screen access in Android Settings."}
+          </p>
+        )}
+        {isAndroidNative() && callPermissionStatus?.callChannelAlertable === false && (
+          <p className="inline-notice" role="status">
+            The Incoming Calls notification channel importance was lowered below Urgent in Android Settings, which suppresses heads-up and full-screen call alerts.
+          </p>
+        )}
+        {isAndroidNative() && callPermissionStatus && (callPermissionStatus.ringerMode === "silent" || callPermissionStatus.ringerMode === "vibrate" || callPermissionStatus.ringVolumeZero) && (
+          <p className="small-note" role="status">
+            {callPermissionStatus.ringerMode === "silent"
+              ? "Your phone ringer is currently set to Silent, so incoming call audio and vibration are muted."
+              : callPermissionStatus.ringerMode === "vibrate"
+                ? "Your phone ringer is currently set to Vibrate, so incoming calls will vibrate without ringtone audio."
+                : "Your Android Ring volume is currently turned down to 0, so incoming call ringtones will be silent."}
+          </p>
+        )}
         {notifSaved && <p className="success-message" role="status">Notification settings saved.</p>}
         {notifError && <p className="form-error" role="alert">{notifError}</p>}
       </section>
+      <StorageBackupSection />
       <section className="settings-card"><h2>Help and support</h2><p>Find help or review safety and reporting information.</p><Link className="btn btn--ghost" to="/support/help">Open Help</Link></section>
       {isAndroidNative() && <AndroidUpdatesSettingsCard />}
       <section className="settings-card settings-danger"><h2>Account deletion</h2><p>Delete your Cadux account and personal profile. Historical messages will remain for other participants with your identity removed.</p><p className="small-note">You will need to reauthenticate with Google. This operation is permanent.</p>{!accountDeletionEnabled && <p className="inline-notice" role="status">Account deletion is disabled in this build. Deploy and verify the trusted deletion service before enabling it.</p>}{deletionComplete && <p className="success-message" role="status">Account deletion completed.</p>}{deletionError && <p className="form-error" role="alert">{deletionError}</p>}<button className="btn btn--danger" type="button" onClick={() => void deleteAccount()} disabled={!accountDeletionEnabled || deletionBusy}>{deletionBusy ? "Reauthenticating and deleting…" : "Delete Cadux account"}</button></section>

@@ -224,6 +224,10 @@ describe("Chat swipe-to-reply, composer focus, and autocorrect", () => {
         senderId: "user-a",
         textPreview: "Yes! Let's meet at noon.",
       }),
+      expect.objectContaining({
+        messageId: expect.any(String),
+        isRetry: false,
+      }),
     );
 
     // Gracefully indicates deleted original message without leaking old deleted text

@@ -8,7 +8,10 @@ const firestoreMocks = vi.hoisted(() => ({
     firestoreMocks.queryPlan = { constraints };
     return { constraints };
   }),
-  onSnapshot: vi.fn((_query: unknown, next: (snapshot: { docs: typeof firestoreMocks.docs }) => void) => {
+  onSnapshot: vi.fn((_query: unknown, optionsOrNext: unknown, nextOrError?: unknown) => {
+    const next = typeof optionsOrNext === "function"
+      ? (optionsOrNext as (snapshot: { docs: typeof firestoreMocks.docs }) => void)
+      : (nextOrError as (snapshot: { docs: typeof firestoreMocks.docs }) => void);
     next({ docs: firestoreMocks.docs });
     return vi.fn();
   }),
@@ -17,6 +20,7 @@ const firestoreMocks = vi.hoisted(() => ({
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, path: string) => ({ path }),
   where: (...args: unknown[]) => ({ kind: "where", args }),
+  orderBy: (...args: unknown[]) => ({ kind: "orderBy", args }),
   limit: (count: number) => ({ kind: "limit", count }),
   query: firestoreMocks.query,
   onSnapshot: firestoreMocks.onSnapshot,
@@ -36,12 +40,17 @@ beforeEach(() => {
 });
 
 describe("Firestore chat query index requirements", () => {
-  it("loads and sorts member conversations without requiring a composite index", () => {
+  it("loads member conversations and protects sidebar previews from unconfirmed pending writes", () => {
     const old = { toMillis: () => 100 };
     const recent = { toMillis: () => 300 };
     firestoreMocks.docs = [
-      { id: "older", data: () => ({ updatedAt: old }) },
-      { id: "newer", data: () => ({ updatedAt: recent }) },
+      { id: "older", data: () => ({ updatedAt: old, lastMessageText: "Older confirmed", lastMessageId: "m1", lastMessageSenderId: "u1", lastMessageAt: old }) },
+      { id: "newer", data: () => ({ updatedAt: recent, lastMessageText: "Confirmed latest", lastMessageId: "m2", lastMessageSenderId: "u2", lastMessageAt: recent }) },
+      {
+        id: "unconfirmed",
+        metadata: { hasPendingWrites: true },
+        data: () => ({ updatedAt: recent, lastMessageText: "Offline phantom preview", lastMessageId: "m3", lastMessageSenderId: "u1", lastMessageAt: recent }),
+      } as unknown as { id: string; data: () => Record<string, unknown> },
     ];
     const onValue = vi.fn();
 
@@ -51,15 +60,24 @@ describe("Firestore chat query index requirements", () => {
       { kind: "where", args: ["memberIds", "array-contains", "member-uid"] },
       { kind: "limit", count: 50 },
     ]);
-    expect(onValue.mock.calls[0][0].map((conversation: { id: string }) => conversation.id)).toEqual(["newer", "older"]);
+    const list = onValue.mock.calls[0][0] as Array<{ id: string; lastMessageText: string; pendingSync?: boolean }>;
+    expect(list.filter((c) => !c.pendingSync).map((c) => c.id)).toEqual(["newer", "older"]);
+    expect(list.find((c) => c.id === "unconfirmed")?.lastMessageText).toBe("");
   });
 
-  it("loads permanent message history without a filter-and-order composite index", () => {
-    subscribeMessages("dm_test", 0, vi.fn(), vi.fn());
+  it("orders permanent message history by createdAt descending so threads over 100 messages never drop new sends", () => {
+    firestoreMocks.docs = [
+      { id: "msg-b", data: () => ({ text: "Second", neverExpires: true, createdAt: { toMillis: () => 200 } }) },
+      { id: "msg-a", data: () => ({ text: "First", neverExpires: true, createdAt: { toMillis: () => 100 } }) },
+    ];
+    const onValue = vi.fn();
+    subscribeMessages("dm_test", 0, onValue, vi.fn());
 
     expect(firestoreMocks.queryPlan?.constraints).toEqual([
       { kind: "where", args: ["neverExpires", "==", true] },
+      { kind: "orderBy", args: ["createdAt", "desc"] },
       { kind: "limit", count: 100 },
     ]);
+    expect((onValue.mock.calls[0][0] as Array<{ id: string }>).map((m) => m.id)).toEqual(["msg-a", "msg-b"]);
   });
 });

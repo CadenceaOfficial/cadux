@@ -80,6 +80,7 @@ export interface Conversation {
   lastMessageSenderId: string;
   lastMessageAt: Timestamp | null;
   disappearingAfterSeconds: number;
+  pendingSync?: boolean;
 }
 
 export interface ConversationMemberState {
@@ -124,6 +125,20 @@ export interface ChatMessage {
   createdAt: Timestamp;
   neverExpires: boolean;
   expiresAt: Timestamp | null;
+  pendingSync?: boolean;
+}
+
+export function createClientMessageId(): string {
+  const timePart = Date.now().toString(36).padStart(9, "0");
+  let randomPart = "";
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    randomPart = Array.from(bytes, (value) => value.toString(36).padStart(2, "0")).join("").slice(0, 12);
+  } else {
+    randomPart = Math.random().toString(36).slice(2, 14).padEnd(12, "0");
+  }
+  return `m_${timePart}_${randomPart}`;
 }
 
 export interface UserNote {

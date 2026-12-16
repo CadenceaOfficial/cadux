@@ -16,6 +16,17 @@ import {
 import { doc, getDoc } from "firebase/firestore";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION } from "../domain/policies";
 import { getCaduxAccountDeletionStatus } from "../firebase/account-deletion";
+import {
+  addAndroidFcmTokenListener,
+  isAndroidNative,
+  requestAndroidNotificationPermission,
+} from "../native/android";
+import {
+  persistDevicePushToken,
+  registerCurrentDevicePushToken,
+  syncNativeCredentialsForUser,
+  unregisterCurrentDevicePushToken,
+} from "../notifications/messageNotifications";
 
 export type AccountStatus = "loading" | "signed-out" | "needs-onboarding" | "needs-username" | "active" | "deletion-pending" | "error";
 
@@ -237,14 +248,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user, accountStatus, loadAccount]);
 
+  useEffect(() => {
+    if (!user || accountStatus !== "active") return undefined;
+    let active = true;
+    let tokenListener: { remove: () => Promise<void> } | null = null;
+    const uid = user.uid;
+
+    const syncPushSession = () => {
+      void syncNativeCredentialsForUser(user);
+      void registerCurrentDevicePushToken(uid).catch(() => undefined);
+    };
+
+    syncPushSession();
+    if (isAndroidNative()) {
+      void requestAndroidNotificationPermission();
+      void addAndroidFcmTokenListener(({ token, previousToken }) => {
+        if (!active || !token) return;
+        void persistDevicePushToken(uid, token, "android", previousToken).catch(() => undefined);
+      }).then((handle) => {
+        if (!active) void handle?.remove().catch(() => undefined);
+        else tokenListener = handle;
+      });
+    }
+
+    const onResume = () => {
+      if (active) {
+        void syncNativeCredentialsForUser(user);
+      }
+    };
+    window.addEventListener("cadux:app-resume", onResume);
+
+    return () => {
+      active = false;
+      window.removeEventListener("cadux:app-resume", onResume);
+      void tokenListener?.remove().catch(() => undefined);
+    };
+  }, [user, user?.uid, user?.refreshToken, accountStatus]);
+
   const signIn = useCallback(async () => {
     await signInWithGoogle();
   }, []);
 
   const signOut = useCallback(async () => {
     activeAbort.current?.abort();
+    const uidToClean = currentUid.current ?? user?.uid ?? null;
+    await unregisterCurrentDevicePushToken(uidToClean).catch(() => undefined);
     await signOutCadux();
-  }, []);
+  }, [user?.uid]);
 
   const refreshAccount = useCallback(async (): Promise<AccountStatus> => {
     if (user) return loadAccount(user);

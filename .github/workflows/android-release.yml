@@ -137,6 +137,7 @@ jobs:
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
           VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
+          VITE_PUSH_WORKER_URL: ${{ vars.VITE_PUSH_WORKER_URL }}
           VITE_ACCOUNT_DELETION_ENABLED: ${{ vars.VITE_ACCOUNT_DELETION_ENABLED || 'false' }}
 
       - name: Build and verify signed release APK

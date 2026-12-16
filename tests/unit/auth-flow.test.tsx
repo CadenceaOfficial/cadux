@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   firestoreError: null as Error | null,
   completeOnboarding: vi.fn(async () => undefined),
   checkUsernameAvailability: vi.fn(async (): Promise<"available" | "taken"> => "available"),
+  saveNotificationToken: vi.fn(async () => undefined),
+  removeNotificationToken: vi.fn(async () => undefined),
+  signOutCadux: vi.fn(async () => undefined),
 }));
 
 vi.mock("../../src/firebase/client", () => ({
@@ -44,6 +47,7 @@ vi.mock("../../src/firebase/auth", () => ({
     return mocks.currentUser;
   },
   signOutCadux: async () => {
+    await mocks.signOutCadux();
     mocks.currentUser = null;
     mocks.authCallback?.(null);
   },
@@ -88,7 +92,8 @@ vi.mock("../../src/firebase/firestore", () => ({
   subscribeUserProfile: () => () => undefined,
   saveTheme: async () => undefined,
   saveNotificationSettings: async () => undefined,
-  saveNotificationToken: async () => undefined,
+  saveNotificationToken: mocks.saveNotificationToken,
+  removeNotificationToken: mocks.removeNotificationToken,
   saveConversationMuteState: async () => undefined,
   sendMessage: async () => undefined,
   collectGroupNoteConnections: () => [],
@@ -109,6 +114,7 @@ vi.mock("../../src/calls/callSignaling", () => ({
   rejectCallRecord: async () => undefined,
   cancelCallRecord: async () => undefined,
   endCallRecord: async () => undefined,
+  getCallRecord: async () => null,
   updateCallRestartOffer: async () => undefined,
   updateCallRestartAnswer: async () => undefined,
   publishCallIceCandidate: async () => undefined,
@@ -144,6 +150,9 @@ beforeEach(() => {
   mocks.completeOnboarding.mockImplementation(async () => { mocks.onboarded = true; });
   mocks.checkUsernameAvailability.mockClear();
   mocks.checkUsernameAvailability.mockImplementation(async () => "available");
+  mocks.saveNotificationToken.mockClear();
+  mocks.removeNotificationToken.mockClear();
+  mocks.signOutCadux.mockClear();
 });
 
 describe("Cadux authentication and onboarding flow", () => {
@@ -263,5 +272,39 @@ describe("Cadux authentication and onboarding flow", () => {
     expect(await screen.findByText("Username available.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save username" }));
     expect(await screen.findByRole("heading", { name: "Your messages live here." })).toBeInTheDocument();
+  });
+
+  it("removes remembered push tokens before signing out so notifications never leak after logout or rotation", async () => {
+    const { persistDevicePushToken, unregisterCurrentDevicePushToken } = await import("../../src/notifications/messageNotifications");
+    const callOrder: string[] = [];
+    mocks.removeNotificationToken.mockImplementation(async () => {
+      callOrder.push("removeNotificationToken");
+    });
+    mocks.signOutCadux.mockImplementation(async () => {
+      callOrder.push("signOutCadux");
+    });
+
+    await persistDevicePushToken("existing-user", "tok-old-1", "android");
+    await persistDevicePushToken("existing-user", "tok-new-2", "android");
+    expect(mocks.saveNotificationToken).toHaveBeenNthCalledWith(1, "existing-user", "tok-old-1", "android");
+    expect(mocks.saveNotificationToken).toHaveBeenNthCalledWith(2, "existing-user", "tok-new-2", "android");
+    expect(mocks.removeNotificationToken).toHaveBeenCalledWith("existing-user", "tok-old-1");
+
+    mocks.removeNotificationToken.mockClear();
+    mocks.currentUser = { uid: "existing-user", displayName: "Member", email: "member@example.test" } as User;
+    mocks.onboarded = true;
+    renderApp("/app/chat");
+    await screen.findByRole("heading", { name: "Your messages live here." });
+
+    const menuTrigger = screen.getByRole("button", { name: /Open account menu/i });
+    await userEvent.setup().click(menuTrigger);
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: /Sign out/i }));
+
+    await waitFor(() => expect(mocks.signOutCadux).toHaveBeenCalledTimes(1));
+    expect(mocks.removeNotificationToken).toHaveBeenCalledWith("existing-user", "tok-new-2");
+    expect(callOrder.indexOf("removeNotificationToken")).toBeGreaterThan(-1);
+    expect(callOrder.indexOf("removeNotificationToken")).toBeLessThan(callOrder.indexOf("signOutCadux"));
+
+    await unregisterCurrentDevicePushToken("existing-user");
   });
 });

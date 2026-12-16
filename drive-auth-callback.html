@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Connect Google Drive — Cadux</title>
+    <base href="%BASE_URL%" />
+    <meta name="color-scheme" content="dark light" />
+    <link rel="icon" href="%BASE_URL%assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="%BASE_URL%css/style.css" />
+    <script src="%BASE_URL%js/head.js"></script>
+  </head>
+  <body class="app-router-body">
+    <main class="auth-page">
+      <section class="auth-card" aria-live="polite">
+        <p class="eyebrow">Google Drive Backup</p>
+        <h1 id="drive-cb-title">Completing connection…</h1>
+        <p class="auth-lede" id="drive-cb-status">Returning permission status securely to your Cadux window.</p>
+      </section>
+    </main>
+    <script type="module" src="/src/drive-auth-callback.ts"></script>
+  </body>
+</html>

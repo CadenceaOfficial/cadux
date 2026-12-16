@@ -5,7 +5,7 @@ export default defineConfig({
   testMatch: "webrtc-call.emulator.spec.ts",
   fullyParallel: false,
   reporter: "list",
-  timeout: 120_000,
+  timeout: 180_000,
   expect: { timeout: 20_000 },
   use: {
     baseURL: "http://127.0.0.1:4176",

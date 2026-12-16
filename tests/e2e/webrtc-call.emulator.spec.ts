@@ -128,13 +128,17 @@ test("two authenticated peers exchange real WebRTC voice & video media, reject/m
     await expect.poll(async () => (await readInboundRtpStats(callerPage, "audio"))?.bytesReceived ?? 0).toBeGreaterThan(0);
     await expect.poll(async () => (await readInboundRtpStats(calleePage, "audio"))?.bytesReceived ?? 0).toBeGreaterThan(0);
 
-    // Controls: mute/unmute & speaker toggle (web voice calls start with speaker unmuted)
+    // Controls: mute/unmute & honest Web audio output (remote audio unmuted, never fake-muted)
     await callerPage.getByRole("button", { name: "Mute microphone" }).click();
     await expect(callerPage.getByRole("button", { name: "Unmute microphone" })).toHaveAttribute("aria-pressed", "true");
-    await calleePage.getByRole("button", { name: "Turn speaker off" }).click();
-    await expect(calleePage.getByRole("button", { name: "Turn speaker on" })).toHaveAttribute("aria-pressed", "false");
-    await calleePage.getByRole("button", { name: "Turn speaker on" }).click();
-    await expect(calleePage.getByRole("button", { name: "Turn speaker off" })).toHaveAttribute("aria-pressed", "true");
+    await expect(calleePage.getByTestId("call-peer-mic-muted")).toBeVisible();
+    await expect(calleePage.getByTestId("call-remote-audio")).toHaveJSProperty("muted", false);
+    const defaultOutputBtn = calleePage.getByRole("button", { name: "Audio output: System default" });
+    if (await defaultOutputBtn.isVisible().catch(() => false)) {
+      await expect(defaultOutputBtn).toBeDisabled();
+    } else {
+      await expect(calleePage.getByRole("button", { name: "Choose audio output" })).toBeVisible();
+    }
 
     await callerPage.getByRole("button", { name: "End call" }).click();
     await expect(callerPage.getByRole("dialog")).toHaveCount(0);
@@ -145,7 +149,7 @@ test("two authenticated peers exchange real WebRTC voice & video media, reject/m
     // 2. Rejected call
     await callerPage.getByRole("button", { name: "Voice call" }).click();
     await expect(calleePage.getByRole("alertdialog", { name: "Incoming call" })).toBeVisible();
-    await calleePage.getByRole("button", { name: "Reject call" }).click();
+    await calleePage.getByRole("button", { name: "Decline call" }).click();
     await expect(callerPage.getByTestId("call-status-text")).toContainText("declined");
     await callerPage.getByRole("button", { name: "Close" }).click();
 
@@ -181,11 +185,12 @@ test("two authenticated peers exchange real WebRTC voice & video media, reject/m
     await expect.poll(async () => (await readInboundRtpStats(callerPage, "video"))?.framesDecoded ?? 0).toBeGreaterThan(0);
     await expect.poll(async () => (await readInboundRtpStats(calleePage, "video"))?.framesDecoded ?? 0).toBeGreaterThan(0);
 
-    // Toggle camera off/on cleanly without disconnecting call
+    // Toggle camera off/on cleanly without disconnecting call & sync camera state to peer
     await callerPage.getByRole("button", { name: "Turn camera off" }).click();
-    await expect(callerPage.getByText("Camera off")).toBeVisible();
+    await expect(callerPage.getByTestId("call-local-off-placeholder")).toBeVisible();
+    await expect(calleePage.getByTestId("call-remote-placeholder")).toBeVisible();
     await callerPage.getByRole("button", { name: "Turn camera on" }).click();
-    await expect(callerPage.getByText("Camera off")).toHaveCount(0);
+    await expect(callerPage.getByTestId("call-local-off-placeholder")).toHaveCount(0);
 
     await callerPage.getByRole("button", { name: "End call" }).click();
     await expect(callerPage.getByRole("dialog")).toHaveCount(0);

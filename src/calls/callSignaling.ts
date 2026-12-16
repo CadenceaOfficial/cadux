@@ -1,8 +1,11 @@
 import {
   collection,
   doc,
+  getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -63,13 +66,13 @@ export async function acceptCallRecord(callId: string, answer: CallSdpPayload): 
   });
 }
 
-export async function rejectCallRecord(callId: string): Promise<void> {
+export async function rejectCallRecord(callId: string, endReason = "rejected"): Promise<void> {
   const db = requireFirestore();
   await updateDoc(doc(db, "calls", callId), {
     status: "rejected",
     endedAt: serverTimestamp(),
     durationSec: 0,
-    endReason: "rejected",
+    endReason: (endReason.trim() || "rejected").slice(0, 48),
     updatedAt: serverTimestamp(),
   });
 }
@@ -139,6 +142,21 @@ export async function publishCallIceCandidate(
   });
 }
 
+export async function getCallRecord(callId: string): Promise<CallRecord | null> {
+  const safeId = callId.trim();
+  if (!safeId) return null;
+  const ref = doc(requireFirestore(), "calls", safeId);
+  try {
+    const serverSnap = await getDocFromServer(ref);
+    if (!serverSnap.exists()) return null;
+    return { id: serverSnap.id, ...(serverSnap.data() as Omit<CallRecord, "id">) };
+  } catch {
+    const cachedSnap = await getDoc(ref);
+    if (!cachedSnap.exists()) return null;
+    return { id: cachedSnap.id, ...(cachedSnap.data() as Omit<CallRecord, "id">) };
+  }
+}
+
 export function subscribeUserCalls(
   userId: string,
   onValue: (calls: CallRecord[]) => void,
@@ -148,6 +166,7 @@ export function subscribeUserCalls(
   const callsQuery = query(
     collection(db, "calls"),
     where("participantIds", "array-contains", userId),
+    orderBy("createdAt", "desc"),
     limit(50),
   );
   return subscribeWithReconnect(
@@ -201,7 +220,11 @@ export function subscribeRemoteIceCandidates(
   onError: (error: Error) => void,
 ): Unsubscribe {
   const db = requireFirestore();
-  const candidatesQuery = query(collection(db, "calls", callId, remoteSide), limit(100));
+  const candidatesQuery = query(
+    collection(db, "calls", callId, remoteSide),
+    orderBy("createdAt", "desc"),
+    limit(100),
+  );
   return subscribeWithReconnect(
     (onReconnectError) =>
       onSnapshot(
@@ -214,7 +237,14 @@ export function subscribeRemoteIceCandidates(
               id: change.doc.id,
               ...(change.doc.data() as Omit<CallIceCandidateRecord, "id">),
             }));
-          if (records.length > 0) onCandidates(records);
+          if (records.length > 0) {
+            records.sort((left, right) => {
+              const leftMs = left.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+              const rightMs = right.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+              return leftMs - rightMs || left.id.localeCompare(right.id);
+            });
+            onCandidates(records);
+          }
         },
         onReconnectError,
       ),

@@ -3,7 +3,7 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore, type DocumentReference } from "firebase-admin/firestore";
 import { initializeApp } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
-import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 
 initializeApp();
@@ -13,6 +13,11 @@ const SYSTEM_NOTICE = "This account has been deleted.";
 const DELETED_SENDER_ID = "deleted-account";
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_@]{1,18}[a-z0-9]$/;
 const DEFAULT_STUN_URLS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"];
+const CALL_RING_TTL_MS = 45_000;
+
+function safeCollapseKey(prefix: string, id: string): string {
+  return `${prefix}_${id}`.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64);
+}
 
 interface OutboundFcmMessage {
   token: string;
@@ -336,34 +341,43 @@ export const sendCaduxPushNotificationsOnMessage = onDocumentCreated({
     const body = isGroup && showPreview ? `${senderName}: ${rawPreview}` : rawPreview;
 
     tokensSnap.docs.forEach((tokenDoc) => {
-      const tokenValue = tokenDoc.data()?.token;
+      const tokenData = tokenDoc.data() ?? {};
+      const tokenValue = tokenData.token;
       if (typeof tokenValue !== "string" || !tokenValue) return;
-      messagesToSend.push({
-        token: tokenValue,
-        tokenRef: tokenDoc.ref,
-        notification: { title, body },
-        data: {
-          conversationId,
-          messageId,
-          senderId,
-          senderName,
-          conversationTitle: title,
-          previewText: rawPreview,
-          isGroup: isGroup ? "true" : "false",
-        },
-        android: {
-          priority: "high",
-          notification: {
-            channelId: "cadux_messages",
-            tag: `cadux-${conversationId}`,
+      const platform = tokenData.platform === "android" ? "android" : "web";
+      const dataPayload = {
+        type: "message",
+        conversationId,
+        messageId,
+        senderId,
+        senderName,
+        conversationTitle: title,
+        previewText: rawPreview,
+        isGroup: isGroup ? "true" : "false",
+      };
+      if (platform === "android") {
+        messagesToSend.push({
+          token: tokenValue,
+          tokenRef: tokenDoc.ref,
+          data: dataPayload,
+          android: {
+            priority: "high",
+            ttl: 60_000,
           },
-        },
-        webpush: {
-          fcmOptions: {
-            link: `/app/chat/${encodeURIComponent(conversationId)}`,
+        });
+      } else {
+        messagesToSend.push({
+          token: tokenValue,
+          tokenRef: tokenDoc.ref,
+          notification: { title, body },
+          data: dataPayload,
+          webpush: {
+            fcmOptions: {
+              link: `/app/chat/${encodeURIComponent(conversationId)}`,
+            },
           },
-        },
-      });
+        });
+      }
     });
   }));
 
@@ -382,61 +396,157 @@ export const sendCaduxPushNotificationsOnCall = onDocumentCreated({
   const calleeId = typeof callData.calleeId === "string" ? callData.calleeId : "";
   const conversationId = typeof callData.conversationId === "string" ? callData.conversationId : "";
   const callType = callData.callType === "video" ? "video" : "audio";
-  if (!callerId || !calleeId || !conversationId) return;
+  if (!callerId || !calleeId || callerId === calleeId || !conversationId) return;
+
+  const createdAtRaw = callData.createdAt as { toMillis?: () => number } | undefined;
+  const createdAtMs = typeof createdAtRaw?.toMillis === "function" ? createdAtRaw.toMillis() : Date.now();
+  const expiresAtMs = createdAtMs + CALL_RING_TTL_MS;
+  if (Date.now() >= expiresAtMs) return;
 
   const db = getFirestore();
   const { callId } = event.params;
-  const [callerProfileSnap, settingsSnap, memberStateSnap, tokensSnap] = await Promise.all([
+  const [callerProfileSnap, settingsSnap, memberStateSnap, calleeTokensSnap, callerTokensSnap] = await Promise.all([
     db.collection("profiles").doc(callerId).get(),
     db.collection("user_settings").doc(calleeId).get(),
     db.collection("conversations").doc(conversationId).collection("memberState").doc(calleeId).get(),
-    db.collection("users").doc(calleeId).collection("notificationTokens").limit(10).get(),
+    db.collection("users").doc(calleeId).collection("notificationTokens").limit(20).get(),
+    db.collection("users").doc(callerId).collection("notificationTokens").limit(20).get(),
   ]);
-  if (tokensSnap.empty) return;
+  if (calleeTokensSnap.empty) return;
   const settings = settingsSnap.data() ?? {};
   const memberState = memberStateSnap.data() ?? {};
   if (settings.notificationsEnabled === false || memberState.muted === true) return;
 
+  const callerTokenSet = new Set<string>();
+  callerTokensSnap.docs.forEach((docSnap) => {
+    const val = docSnap.data()?.token;
+    if (typeof val === "string" && val) callerTokenSet.add(val);
+  });
+
   const caller = callerProfileSnap.data() ?? {};
-  const callerName = typeof caller.username === "string" && caller.username
-    ? `@${caller.username}`
-    : (typeof caller.displayName === "string" && caller.displayName ? caller.displayName : "Cadux");
+  const callerName = typeof caller.displayName === "string" && caller.displayName.trim()
+    ? caller.displayName.trim()
+    : (typeof caller.username === "string" && caller.username ? `@${caller.username}` : "Cadux member");
+  const callerAvatarEmoji = typeof caller.profileAvatar === "string" && caller.profileAvatar
+    ? caller.profileAvatar
+    : "🙂";
+  const rawAvatarUrl = typeof caller.googlePhotoUrl === "string" ? caller.googlePhotoUrl.trim() : "";
+  const callerAvatarUrl = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//i.test(rawAvatarUrl) ? rawAvatarUrl : "";
   const callLabel = callType === "video" ? "Incoming video call" : "Incoming voice call";
 
+  const seenTokens = new Set<string>();
   const outbound: OutboundFcmMessage[] = [];
-  tokensSnap.docs.forEach((tokenDoc) => {
-    const tokenValue = tokenDoc.data()?.token;
+  calleeTokensSnap.docs.forEach((tokenDoc) => {
+    const tokenData = tokenDoc.data() ?? {};
+    const tokenValue = tokenData.token;
     if (typeof tokenValue !== "string" || !tokenValue) return;
+    if (callerTokenSet.has(tokenValue) || seenTokens.has(tokenValue)) return;
+    seenTokens.add(tokenValue);
+
+    const platform = tokenData.platform === "android" ? "android" : "web";
+    const dataPayload = {
+      type: "incoming_call",
+      callId,
+      conversationId,
+      callerId,
+      calleeId,
+      callerName,
+      callerAvatarEmoji,
+      callerAvatarUrl,
+      callType,
+      createdAtMs: String(createdAtMs),
+      expiresAtMs: String(expiresAtMs),
+    };
+    if (platform === "android") {
+      // Data-only high-priority push wakes CaduxFirebaseMessagingService even when backgrounded
+      // or swiped from recents so IncomingCallActivity & system RingtoneManager run natively.
+      outbound.push({
+        token: tokenValue,
+        tokenRef: tokenDoc.ref,
+        data: dataPayload,
+        android: {
+          priority: "high",
+          collapseKey: safeCollapseKey("incoming_call", callId),
+          ttl: 40_000,
+        },
+      });
+    } else {
+      outbound.push({
+        token: tokenValue,
+        tokenRef: tokenDoc.ref,
+        notification: { title: callerName, body: callLabel },
+        data: dataPayload,
+        webpush: {
+          headers: { TTL: "40" },
+          fcmOptions: {
+            link: `/app/chat/${encodeURIComponent(conversationId)}?callId=${encodeURIComponent(callId)}`,
+          },
+        },
+      });
+    }
+  });
+
+  await dispatchFcmWithTokenCleanup(outbound, "incoming-call-notification");
+});
+
+export const sendCaduxPushOnCallStatusChange = onDocumentUpdated({
+  document: "calls/{callId}",
+  region: REGION,
+}, async (event) => {
+  const beforeData = event.data?.before.data() as Record<string, unknown> | undefined;
+  const afterData = event.data?.after.data() as Record<string, unknown> | undefined;
+  if (!beforeData || !afterData) return;
+  const prevStatus = typeof beforeData.status === "string" ? beforeData.status : "";
+  const nextStatus = typeof afterData.status === "string" ? afterData.status : "";
+  if (prevStatus !== "ringing" || nextStatus === "ringing" || !nextStatus) return;
+
+  const callerId = typeof afterData.callerId === "string" ? afterData.callerId : "";
+  const calleeId = typeof afterData.calleeId === "string" ? afterData.calleeId : "";
+  if (!calleeId) return;
+  const db = getFirestore();
+  const [calleeTokensSnap, callerTokensSnap] = await Promise.all([
+    db.collection("users").doc(calleeId).collection("notificationTokens").limit(20).get(),
+    callerId
+      ? db.collection("users").doc(callerId).collection("notificationTokens").limit(20).get()
+      : Promise.resolve(null),
+  ]);
+  if (calleeTokensSnap.empty) return;
+
+  const callerTokenSet = new Set<string>();
+  callerTokensSnap?.docs.forEach((docSnap) => {
+    const val = docSnap.data()?.token;
+    if (typeof val === "string" && val) callerTokenSet.add(val);
+  });
+
+  const { callId } = event.params;
+  const seenTokens = new Set<string>();
+  const outbound: OutboundFcmMessage[] = [];
+  calleeTokensSnap.docs.forEach((tokenDoc) => {
+    const tokenData = tokenDoc.data() ?? {};
+    const tokenValue = tokenData.token;
+    if (typeof tokenValue !== "string" || !tokenValue) return;
+    if (tokenData.platform !== "android") return;
+    if (callerTokenSet.has(tokenValue) || seenTokens.has(tokenValue)) return;
+    seenTokens.add(tokenValue);
+
     outbound.push({
       token: tokenValue,
       tokenRef: tokenDoc.ref,
-      notification: { title: callerName, body: callLabel },
       data: {
-        type: "incoming_call",
+        type: "call_state",
         callId,
-        conversationId,
-        callerId,
-        callerName,
-        callType,
+        calleeId,
+        status: nextStatus,
       },
       android: {
         priority: "high",
-        ttl: 40_000,
-        notification: {
-          channelId: "cadux_calls",
-          tag: `cadux-call-${callId}`,
-        },
-      },
-      webpush: {
-        headers: { TTL: "40" },
-        fcmOptions: {
-          link: `/app/chat/${encodeURIComponent(conversationId)}?callId=${encodeURIComponent(callId)}`,
-        },
+        collapseKey: safeCollapseKey("call_state", callId),
+        ttl: 30_000,
       },
     });
   });
 
-  await dispatchFcmWithTokenCleanup(outbound, "incoming-call-notification");
+  await dispatchFcmWithTokenCleanup(outbound, "call-state-update");
 });
 
 async function finalizeDeletion(uid: string, jobRef: DocumentReference): Promise<void> {

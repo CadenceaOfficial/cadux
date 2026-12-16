@@ -3,13 +3,18 @@ package com.cadenceaofficial.cadux;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Dialog;
+import android.app.KeyguardManager;
+import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.util.Rational;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -56,7 +61,11 @@ public class MainActivity extends BridgeActivity {
 
     private boolean isLightTheme = false;
     private String pendingOpenChatId = null;
+    private boolean pendingOpenChatFocusComposer = false;
     private String pendingOpenCallPayloadJson = null;
+    private String pendingActiveCallActionJson = null;
+    private volatile boolean videoPipEligible = false;
+    private volatile boolean activityForeground = false;
     private PermissionRequest pendingWebRtcPermissionRequest = null;
     private ActivityResultLauncher<String[]> webRtcPermissionLauncher;
 
@@ -67,6 +76,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CaduxUpdaterPlugin.class);
         registerPlugin(CaduxNotificationsPlugin.class);
         registerPlugin(CaduxCallsPlugin.class);
+        registerPlugin(CaduxDrivePlugin.class);
         webRtcPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestMultiplePermissions(),
             ignored -> resolvePendingWebRtcPermissionRequest()
@@ -83,6 +93,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        activityForeground = true;
+        CaduxCallsPlugin.setActivityForeground(true);
+        CaduxCallsPlugin.notifyBackgroundCallLifecycleIfLoaded(false, isInPictureInPictureModeCompat(), true);
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().onResume();
             bridge.getWebView().post(() -> {
@@ -93,6 +106,75 @@ public class MainActivity extends BridgeActivity {
                     );
                 }
             });
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations() && !isInPictureInPictureModeCompat()) {
+            activityForeground = false;
+            CaduxCallsPlugin.setActivityForeground(false);
+            CaduxCallsPlugin.notifyBackgroundCallLifecycleIfLoaded(true, false, false);
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (videoPipEligible && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureModeCompat()) {
+            enterVideoPipMode();
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        CaduxCallsPlugin.notifyPipModeChangedIfLoaded(isInPictureInPictureMode);
+    }
+
+    boolean isInPictureInPictureModeCompat() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+    }
+
+    boolean isActivityForegroundCompat() {
+        return activityForeground;
+    }
+
+    void setVideoPipEligibleState(boolean eligible) {
+        this.videoPipEligible = eligible;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasPipSupport()) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    setPictureInPictureParams(
+                        new PictureInPictureParams.Builder()
+                            .setAspectRatio(new Rational(9, 16))
+                            .setAutoEnterEnabled(eligible)
+                            .build()
+                    );
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
+
+    boolean hasPipSupport() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    boolean enterVideoPipMode() {
+        if (!videoPipEligible || !hasPipSupport() || isFinishing() || isDestroyed()) {
+            return false;
+        }
+        try {
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational(9, 16))
+                .build();
+            return enterPictureInPictureMode(params);
+        } catch (Exception ignored) {
+            return false;
         }
     }
 
@@ -109,26 +191,103 @@ public class MainActivity extends BridgeActivity {
         String host = data.getHost();
         if ("open-chat".equals(host)) {
             String conversationId = data.getLastPathSegment();
+            boolean focusComposer = "1".equals(data.getQueryParameter("focusComposer"));
             if (conversationId != null && !conversationId.isEmpty()) {
                 pendingOpenChatId = conversationId;
-                dispatchOpenChatToWebView(conversationId);
+                pendingOpenChatFocusComposer = focusComposer;
+                dispatchOpenChatToWebView(conversationId, focusComposer);
             }
             return;
         }
         if ("open-call".equals(host)) {
             String callId = data.getLastPathSegment();
             if (callId != null && !callId.isEmpty()) {
+                String action = data.getQueryParameter("action");
+                String safeAction = action != null && !action.isEmpty() ? action : "view";
+                String conversationId = data.getQueryParameter("conversationId");
+                String safeConvId = conversationId != null ? conversationId : "";
+                boolean fromIncomingUi = intent.getBooleanExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, false);
+                String handoffToken = intent.getStringExtra(CaduxCallCoordinator.EXTRA_HANDOFF_TOKEN);
+                String internalSecret = intent.getStringExtra(CaduxCallCoordinator.EXTRA_INTERNAL_INTENT_SECRET);
+
+                boolean handoffValid = false;
+                boolean internalSecretValid = false;
+                boolean claimAcquired = false;
+                boolean isActionIntent = "accept".equals(safeAction) || "message".equals(safeAction) || "reject".equals(safeAction);
+                if ("focus".equals(safeAction)) {
+                    internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
+                } else if (isActionIntent) {
+                    if (fromIncomingUi) {
+                        handoffValid = CaduxCallCoordinator.consumeIncomingUiHandoff(this, callId, safeAction, handoffToken);
+                    } else {
+                        internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
+                        if (internalSecretValid) {
+                            claimAcquired = CaduxCallCoordinator.tryClaimCallAction(this, callId, safeAction);
+                        }
+                    }
+                }
+
+                CaduxCallCoordinator.MainCallDispatchDecision decision = CaduxCallCoordinator.resolveMainCallDispatch(
+                    callId,
+                    safeAction,
+                    fromIncomingUi,
+                    handoffValid,
+                    internalSecretValid,
+                    claimAcquired
+                );
+                if (!decision.shouldDispatch) {
+                    return;
+                }
+                if ("focus".equals(decision.action)) {
+                    try {
+                        JSONObject focusPayload = new JSONObject();
+                        focusPayload.put("callId", callId);
+                        focusPayload.put("action", "focus");
+                        focusPayload.put("conversationId", safeConvId);
+                        if (CaduxCallsPlugin.isPluginLoaded()) {
+                            CaduxCallsPlugin.notifyActiveCallActionIfLoaded(callId, "focus", safeConvId);
+                        } else {
+                            pendingActiveCallActionJson = focusPayload.toString();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    return;
+                }
+                if (decision.shouldDismissIncomingUi) {
+                    CaduxCallCoordinator.dismissIncomingCallUi(this, callId);
+                }
+                if (decision.shouldRejectInBackground) {
+                    CaduxCallCoordinator.rejectCallInBackground(this, callId);
+                }
+                if (!fromIncomingUi && ("accept".equals(decision.action) || "message".equals(decision.action))) {
+                    requestDismissKeyguardIfLocked();
+                }
+                if ("message".equals(decision.action) && !safeConvId.isEmpty()) {
+                    synchronized (this) {
+                        pendingOpenChatId = safeConvId;
+                        pendingOpenChatFocusComposer = true;
+                    }
+                    dispatchOpenChatToWebView(safeConvId, true);
+                }
                 try {
                     JSONObject payload = new JSONObject();
                     payload.put("callId", callId);
-                    String action = data.getQueryParameter("action");
-                    String conversationId = data.getQueryParameter("conversationId");
-                    payload.put("action", action != null && !action.isEmpty() ? action : "view");
-                    payload.put("conversationId", conversationId != null ? conversationId : "");
-                    pendingOpenCallPayloadJson = payload.toString();
-                    dispatchOpenCallToWebView(pendingOpenCallPayloadJson);
+                    payload.put("action", decision.action);
+                    payload.put("conversationId", safeConvId);
+                    String serialized = payload.toString();
+                    synchronized (this) {
+                        pendingOpenCallPayloadJson = serialized;
+                    }
+                    dispatchOpenCallToWebView(serialized);
                 } catch (Exception ignored) {
                 }
+            }
+            return;
+        }
+        if ("drive-auth-complete".equals(host) || "drive-auth-cancel".equals(host)) {
+            PluginHandle driveHandle = bridge.getPlugin("CaduxDrive");
+            if (driveHandle != null && driveHandle.getInstance() instanceof CaduxDrivePlugin drivePlugin) {
+                drivePlugin.handleAuthDeepLink(data);
             }
             return;
         }
@@ -138,16 +297,49 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void dispatchOpenChatToWebView(String conversationId) {
+    synchronized JSONObject consumePendingCallActionPayload() {
+        String raw = pendingOpenCallPayloadJson;
+        pendingOpenCallPayloadJson = null;
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject obj = new JSONObject(raw);
+            if ("message".equals(obj.optString("action", ""))) {
+                String convId = obj.optString("conversationId", "");
+                if (convId.equals(pendingOpenChatId)) {
+                    pendingOpenChatId = null;
+                    pendingOpenChatFocusComposer = false;
+                }
+            }
+            return obj;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void requestDismissKeyguardIfLocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                KeyguardManager km = getSystemService(KeyguardManager.class);
+                if (km != null && km.isKeyguardLocked()) {
+                    km.requestDismissKeyguard(this, null);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void dispatchOpenChatToWebView(String conversationId, boolean focusComposer) {
         if (bridge == null || bridge.getWebView() == null || conversationId == null || conversationId.isEmpty()) return;
         String safeId = org.json.JSONObject.quote(conversationId);
         WebView webView = bridge.getWebView();
         webView.post(() -> {
             if (bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) return;
-            bridge.getWebView().evaluateJavascript(
-                "window.__caduxPendingChatId=" + safeId + ";window.dispatchEvent(new CustomEvent('cadux:open-chat',{detail:" + safeId + "}));",
-                null
-            );
+            String script = "window.__caduxPendingChatId=" + safeId + ";"
+                + (focusComposer ? "window.__caduxFocusComposerChatId=" + safeId + ";" : "")
+                + "window.dispatchEvent(new CustomEvent('cadux:open-chat',{detail:{conversationId:" + safeId + ",focusComposer:" + focusComposer + "}}));";
+            bridge.getWebView().evaluateJavascript(script, null);
         });
     }
 
@@ -457,13 +649,30 @@ public class MainActivity extends BridgeActivity {
             ) {
                 if (pendingOpenChatId != null) {
                     String chatId = pendingOpenChatId;
+                    boolean focusComposer = pendingOpenChatFocusComposer;
                     pendingOpenChatId = null;
-                    dispatchOpenChatToWebView(chatId);
+                    pendingOpenChatFocusComposer = false;
+                    dispatchOpenChatToWebView(chatId, focusComposer);
                 }
-                if (pendingOpenCallPayloadJson != null) {
-                    String payloadJson = pendingOpenCallPayloadJson;
-                    pendingOpenCallPayloadJson = null;
-                    dispatchOpenCallToWebView(payloadJson);
+                String pendingCallPayload;
+                synchronized (MainActivity.this) {
+                    pendingCallPayload = pendingOpenCallPayloadJson;
+                }
+                if (pendingCallPayload != null) {
+                    dispatchOpenCallToWebView(pendingCallPayload);
+                }
+                if (pendingActiveCallActionJson != null) {
+                    String activeJson = pendingActiveCallActionJson;
+                    pendingActiveCallActionJson = null;
+                    try {
+                        JSONObject obj = new JSONObject(activeJson);
+                        CaduxCallsPlugin.notifyActiveCallActionIfLoaded(
+                            obj.optString("callId", ""),
+                            obj.optString("action", "focus"),
+                            obj.optString("conversationId", "")
+                        );
+                    } catch (Exception ignored) {
+                    }
                 }
             }
         }

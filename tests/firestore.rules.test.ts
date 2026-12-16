@@ -567,6 +567,31 @@ describe("Firestore authorization rules", () => {
     expect(liveResult).toBe("denied:permission-denied");
   });
 
+  it("allows conversation members to list permanent messages ordered by createdAt descending", async () => {
+    await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b")]);
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "conversations", "ordered-perm-test"), directConversation(["member-a", "member-b"], "member-a"));
+      await setDoc(doc(db, "conversations", "ordered-perm-test", "messages", "m-01"), {
+        senderId: "member-a",
+        text: "First message",
+        createdAt: Timestamp.fromMillis(1000),
+        neverExpires: true,
+        expiresAt: null,
+      });
+    });
+
+    const dbA = eligibleDb("member-a");
+    const orderedPermQuery = query(
+      collection(dbA, "conversations", "ordered-perm-test", "messages"),
+      where("neverExpires", "==", true),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    );
+    const snap = await assertSucceeds(getDocs(orderedPermQuery));
+    expect(snap.docs.map((item) => item.id)).toEqual(["m-01"]);
+  });
+
   it("blocks conversation creation when the target is pending deletion even if its profile is active", async () => {
     await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-d")]);
     await environment.withSecurityRulesDisabled(async (context) => {

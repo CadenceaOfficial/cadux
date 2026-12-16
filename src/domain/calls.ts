@@ -2,7 +2,7 @@ import type { CallHistoryStatus, CallRecord, CallStatus, CallType } from "./mode
 
 export const CALL_RING_TIMEOUT_MS = 42_000;
 export const CALL_CONNECT_TIMEOUT_MS = 22_000;
-export const CALL_RECONNECT_GRACE_MS = 6_000;
+export const CALL_RECONNECT_GRACE_MS = 15_000;
 
 export const DEFAULT_STUN_SERVERS = [
   "stun:stun.l.google.com:19302",

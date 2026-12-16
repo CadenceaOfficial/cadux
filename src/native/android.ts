@@ -63,13 +63,24 @@ interface CaduxNotificationsPlugin {
     projectId: string;
     uid: string;
     refreshToken: string;
+    emulatorFirestoreOrigin?: string;
+    emulatorAuthOrigin?: string;
+    idToken?: string;
+    pushWorkerUrl?: string;
   }): Promise<void>;
+  registerFcmToken(): Promise<{ available: boolean; token?: string; previousToken?: string; reason?: string }>;
+  getCachedFcmToken(): Promise<{ token: string }>;
+  openNotificationSettings(): Promise<void>;
   syncNotificationPreferences(options: {
     notificationsEnabled: boolean;
     showMessagePreview: boolean;
     mutedConversationIds: string[];
   }): Promise<void>;
   clearBackgroundCredentials(): Promise<void>;
+  addListener(
+    eventName: "fcmTokenRefreshed",
+    listenerFunc: (data: { token: string; previousToken?: string }) => void,
+  ): Promise<PluginListenerHandle>;
 }
 
 export interface AndroidCallMediaPermissions {
@@ -81,19 +92,129 @@ export interface AndroidCallMediaPermissions {
 export interface AndroidCallIntentPayload {
   callId: string;
   conversationId?: string;
-  action?: "view" | "accept" | "reject";
+  action?: "view" | "accept" | "reject" | "message";
+}
+
+export interface AndroidIncomingCallPermissionStatus {
+  notificationsGranted: boolean;
+  canUseFullScreenIntent: boolean;
+  needsFullScreenPermission: boolean;
+  callChannelAlertable?: boolean;
+  ringerMode?: "normal" | "vibrate" | "silent";
+  ringVolumeZero?: boolean;
+}
+
+export type AndroidAudioRouteKind = "earpiece" | "speaker" | "bluetooth" | "wired" | "system";
+
+export interface AndroidAudioRouteOption {
+  id: string;
+  kind: AndroidAudioRouteKind;
+  label: string;
+}
+
+export interface AndroidAudioRouteState {
+  active: boolean;
+  selectedRoute: AndroidAudioRouteKind;
+  speaker: boolean;
+  availableRoutes: AndroidAudioRouteOption[];
+  bluetoothPermissionGranted?: boolean;
+}
+
+export interface AndroidActiveCallActionPayload {
+  callId: string;
+  conversationId?: string;
+  action: "toggleMute" | "end" | "focus";
+}
+
+export interface AndroidBackgroundCallLifecyclePayload {
+  backgrounded: boolean;
+  inPip: boolean;
+  cameraAllowed: boolean;
+}
+
+export interface AndroidCallServiceOutcome {
+  running: boolean;
+  detail?: string;
 }
 
 interface CaduxCallsPlugin {
   ensureMediaPermissions(options: { video: boolean }): Promise<AndroidCallMediaPermissions>;
-  setAudioRoute(options: { speaker: boolean; active: boolean }): Promise<{ speaker: boolean }>;
+  requestBluetoothPermission(): Promise<{ granted: boolean }>;
+  getAudioRouteState(): Promise<AndroidAudioRouteState>;
+  setAudioRoute(options: {
+    speaker?: boolean;
+    route?: AndroidAudioRouteKind | "auto";
+    callType?: "audio" | "video";
+    active: boolean;
+  }): Promise<AndroidAudioRouteState>;
   showIncomingCallNotification(options: {
     callId: string;
     conversationId: string;
     callerName: string;
+    callerAvatarEmoji?: string;
+    callerAvatarUrl?: string;
     callType: "audio" | "video";
+    expiresAtMs?: number;
   }): Promise<void>;
   clearCallNotification(options: { callId: string }): Promise<void>;
+  consumePendingCallAction(): Promise<{ pending: AndroidCallIntentPayload | null }>;
+  getIncomingCallPermissionStatus(): Promise<AndroidIncomingCallPermissionStatus>;
+  openFullScreenIntentSettings(): Promise<void>;
+  startOrUpdateActiveCallService(options: {
+    callId: string;
+    conversationId?: string;
+    peerName: string;
+    callType: "audio" | "video";
+    connected: boolean;
+    connectedAtMs?: number;
+    micMuted: boolean;
+    cameraEnabled: boolean;
+    statusLabel?: string;
+  }): Promise<AndroidCallServiceOutcome>;
+  stopActiveCallService(options?: { callId?: string }): Promise<{ stopped: boolean }>;
+  setVideoPipEligible(options: { eligible: boolean }): Promise<{ supported: boolean; eligible: boolean }>;
+  enterPictureInPicture(): Promise<{ supported: boolean; entered: boolean }>;
+  addListener(eventName: "callAction", listenerFunc: (data: AndroidCallIntentPayload) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: "audioRouteChanged", listenerFunc: (data: AndroidAudioRouteState) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: "activeCallAction", listenerFunc: (data: AndroidActiveCallActionPayload) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: "pipModeChanged", listenerFunc: (data: { inPip: boolean }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: "backgroundLifecycle", listenerFunc: (data: AndroidBackgroundCallLifecyclePayload) => void): Promise<PluginListenerHandle>;
+}
+
+export interface AndroidDriveStatusResult {
+  connected: boolean;
+  accessToken?: string;
+  expiresAtMs?: number;
+  accountEmail?: string;
+  accountName?: string;
+  needsReauth?: boolean;
+}
+
+interface CaduxDrivePlugin {
+  connectGoogleDrive(options: {
+    clientId: string;
+    scope: string;
+    theme: ThemeName;
+    caduxUid: string;
+  }): Promise<AndroidDriveStatusResult>;
+  getGoogleDriveStatus(options: {
+    clientId?: string;
+    caduxUid: string;
+  }): Promise<AndroidDriveStatusResult>;
+  disconnectGoogleDrive(options: { caduxUid: string }): Promise<void>;
+  syncBackupSchedule(options: {
+    enabled: boolean;
+    nextRunAtMs: number | null;
+    frequency: string;
+    hour: number;
+    minute: number;
+    weekday: number;
+    dayOfMonth: number;
+    month: number;
+    timezone: string;
+    autoArchiveEnabled: boolean;
+    caduxUid: string;
+  }): Promise<void>;
 }
 
 const CaduxAuth = registerPlugin<CaduxAuthPlugin>("CaduxAuth");
@@ -101,11 +222,13 @@ const CaduxNative = registerPlugin<CaduxNativePlugin>("CaduxNative");
 const CaduxUpdater = registerPlugin<CaduxUpdaterPlugin>("CaduxUpdater");
 const CaduxNotifications = registerPlugin<CaduxNotificationsPlugin>("CaduxNotifications");
 const CaduxCalls = registerPlugin<CaduxCallsPlugin>("CaduxCalls");
+const CaduxDrive = registerPlugin<CaduxDrivePlugin>("CaduxDrive");
 
 declare global {
   interface Window {
     __caduxHandleBack?: () => boolean;
     __caduxPendingChatId?: string;
+    __caduxFocusComposerChatId?: string;
     __caduxPendingCallIntent?: AndroidCallIntentPayload;
   }
 }
@@ -266,9 +389,56 @@ export async function syncAndroidBackgroundCredentials(options: {
   projectId: string;
   uid: string;
   refreshToken: string;
+  emulatorFirestoreOrigin?: string;
+  emulatorAuthOrigin?: string;
+  idToken?: string;
+  pushWorkerUrl?: string;
 }): Promise<void> {
   if (!isAndroidNative()) return;
   await CaduxNotifications.syncBackgroundCredentials(options).catch(() => undefined);
+}
+
+export async function registerAndroidFcmToken(): Promise<{ available: boolean; token?: string; previousToken?: string; reason?: string }> {
+  if (!isAndroidNative() || typeof CaduxNotifications.registerFcmToken !== "function") {
+    return { available: false, reason: "not-android" };
+  }
+  try {
+    return await CaduxNotifications.registerFcmToken();
+  } catch (error) {
+    return {
+      available: false,
+      reason: error instanceof Error ? error.message : "fcm-registration-failed",
+    };
+  }
+}
+
+export async function getCachedAndroidFcmToken(): Promise<string | null> {
+  if (!isAndroidNative() || typeof CaduxNotifications.getCachedFcmToken !== "function") {
+    return null;
+  }
+  try {
+    const result = await CaduxNotifications.getCachedFcmToken();
+    const token = result?.token?.trim() ?? "";
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function openAndroidNotificationSettings(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxNotifications.openNotificationSettings !== "function") return;
+  await CaduxNotifications.openNotificationSettings().catch(() => undefined);
+}
+
+export async function addAndroidFcmTokenListener(
+  listener: (payload: { token: string; previousToken?: string }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxNotifications.addListener !== "function") return null;
+  try {
+    return await CaduxNotifications.addListener("fcmTokenRefreshed", listener);
+  } catch {
+    return null;
+  }
 }
 
 export async function syncAndroidNotificationPreferences(options: {
@@ -292,16 +462,60 @@ export async function ensureAndroidCallMediaPermissions(video: boolean): Promise
   return CaduxCalls.ensureMediaPermissions({ video });
 }
 
-export async function setAndroidCallAudioRoute(speaker: boolean, active = true): Promise<void> {
-  if (!isAndroidNative()) return;
-  await CaduxCalls.setAudioRoute({ speaker, active }).catch(() => undefined);
+export async function setAndroidCallAudioRoute(
+  options: boolean | { speaker?: boolean; route?: AndroidAudioRouteKind | "auto"; callType?: "audio" | "video"; active: boolean },
+  activeLegacy = true,
+): Promise<AndroidAudioRouteState | null> {
+  if (!isAndroidNative()) return null;
+  const payload = typeof options === "boolean"
+    ? { speaker: options, active: activeLegacy }
+    : options;
+  try {
+    const result = await CaduxCalls.setAudioRoute(payload);
+    return result && typeof result === "object" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAndroidCallAudioRouteState(): Promise<AndroidAudioRouteState | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.getAudioRouteState !== "function") return null;
+  try {
+    return await CaduxCalls.getAudioRouteState();
+  } catch {
+    return null;
+  }
+}
+
+export async function requestAndroidCallBluetoothPermission(): Promise<boolean> {
+  if (!isAndroidNative() || typeof CaduxCalls.requestBluetoothPermission !== "function") return true;
+  try {
+    const result = await CaduxCalls.requestBluetoothPermission();
+    return Boolean(result?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function addAndroidAudioRouteListener(
+  listener: (state: AndroidAudioRouteState) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.addListener !== "function") return null;
+  try {
+    return await CaduxCalls.addListener("audioRouteChanged", listener);
+  } catch {
+    return null;
+  }
 }
 
 export async function showAndroidIncomingCallNotification(options: {
   callId: string;
   conversationId: string;
   callerName: string;
+  callerAvatarEmoji?: string;
+  callerAvatarUrl?: string;
   callType: "audio" | "video";
+  expiresAtMs?: number;
 }): Promise<void> {
   if (!isAndroidNative()) return;
   await CaduxCalls.showIncomingCallNotification(options).catch(() => undefined);
@@ -310,4 +524,158 @@ export async function showAndroidIncomingCallNotification(options: {
 export async function clearAndroidIncomingCallNotification(callId: string): Promise<void> {
   if (!isAndroidNative() || !callId) return;
   await CaduxCalls.clearCallNotification({ callId }).catch(() => undefined);
+}
+
+export async function getAndroidIncomingCallPermissionStatus(): Promise<AndroidIncomingCallPermissionStatus | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.getIncomingCallPermissionStatus !== "function") return null;
+  try {
+    return await CaduxCalls.getIncomingCallPermissionStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function openAndroidFullScreenIntentSettings(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.openFullScreenIntentSettings !== "function") return;
+  await CaduxCalls.openFullScreenIntentSettings().catch(() => undefined);
+}
+
+export async function consumePendingAndroidCallAction(): Promise<AndroidCallIntentPayload | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.consumePendingCallAction !== "function") return null;
+  try {
+    const result = await CaduxCalls.consumePendingCallAction();
+    return result?.pending ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function addAndroidCallActionListener(
+  listener: (payload: AndroidCallIntentPayload) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.addListener !== "function") return null;
+  try {
+    return await CaduxCalls.addListener("callAction", listener);
+  } catch {
+    return null;
+  }
+}
+
+export async function startOrUpdateAndroidCallService(options: {
+  callId: string;
+  conversationId?: string;
+  peerName: string;
+  callType: "audio" | "video";
+  connected: boolean;
+  connectedAtMs?: number;
+  micMuted: boolean;
+  cameraEnabled: boolean;
+  statusLabel?: string;
+}): Promise<AndroidCallServiceOutcome | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.startOrUpdateActiveCallService !== "function") return null;
+  try {
+    return await CaduxCalls.startOrUpdateActiveCallService(options);
+  } catch {
+    return { running: false, detail: "plugin-error" };
+  }
+}
+
+export async function stopAndroidCallService(callId?: string): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.stopActiveCallService !== "function") return;
+  await CaduxCalls.stopActiveCallService({ callId: callId ?? "" }).catch(() => undefined);
+}
+
+export async function setAndroidVideoPipEligible(eligible: boolean): Promise<{ supported: boolean; eligible: boolean } | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.setVideoPipEligible !== "function") return null;
+  try {
+    return await CaduxCalls.setVideoPipEligible({ eligible });
+  } catch {
+    return { supported: false, eligible: false };
+  }
+}
+
+export async function enterAndroidCallPictureInPicture(): Promise<{ supported: boolean; entered: boolean } | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.enterPictureInPicture !== "function") return null;
+  try {
+    return await CaduxCalls.enterPictureInPicture();
+  } catch {
+    return { supported: false, entered: false };
+  }
+}
+
+export async function addAndroidActiveCallActionListener(
+  listener: (payload: AndroidActiveCallActionPayload) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.addListener !== "function") return null;
+  try {
+    return await CaduxCalls.addListener("activeCallAction", listener);
+  } catch {
+    return null;
+  }
+}
+
+export async function addAndroidPipModeListener(
+  listener: (payload: { inPip: boolean }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.addListener !== "function") return null;
+  try {
+    return await CaduxCalls.addListener("pipModeChanged", listener);
+  } catch {
+    return null;
+  }
+}
+
+export async function addAndroidBackgroundCallLifecycleListener(
+  listener: (payload: AndroidBackgroundCallLifecyclePayload) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.addListener !== "function") return null;
+  try {
+    return await CaduxCalls.addListener("backgroundLifecycle", listener);
+  } catch {
+    return null;
+  }
+}
+
+export async function connectAndroidGoogleDrive(options: {
+  clientId: string;
+  scope: string;
+  theme: ThemeName;
+  caduxUid: string;
+}): Promise<AndroidDriveStatusResult | null> {
+  if (!isAndroidNative() || typeof CaduxDrive.connectGoogleDrive !== "function") return null;
+  return CaduxDrive.connectGoogleDrive(options);
+}
+
+export async function getAndroidGoogleDriveStatus(options: {
+  clientId?: string;
+  caduxUid: string;
+}): Promise<AndroidDriveStatusResult | null> {
+  if (!isAndroidNative() || typeof CaduxDrive.getGoogleDriveStatus !== "function") return null;
+  try {
+    return await CaduxDrive.getGoogleDriveStatus(options);
+  } catch {
+    return null;
+  }
+}
+
+export async function disconnectAndroidGoogleDrive(options: { caduxUid: string }): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxDrive.disconnectGoogleDrive !== "function") return;
+  await CaduxDrive.disconnectGoogleDrive(options).catch(() => undefined);
+}
+
+export async function syncAndroidBackupSchedule(options: {
+  enabled: boolean;
+  nextRunAtMs: number | null;
+  frequency: string;
+  hour: number;
+  minute: number;
+  weekday: number;
+  dayOfMonth: number;
+  month: number;
+  timezone: string;
+  autoArchiveEnabled: boolean;
+  caduxUid: string;
+}): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxDrive.syncBackupSchedule !== "function") return;
+  await CaduxDrive.syncBackupSchedule(options).catch(() => undefined);
 }

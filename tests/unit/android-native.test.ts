@@ -28,11 +28,56 @@ const mocks = vi.hoisted(() => ({
   pluginMarkLastNotifiedMessage: vi.fn(async () => undefined),
   pluginClearConversationNotification: vi.fn(async () => undefined),
   pluginSyncBackgroundCredentials: vi.fn(async () => undefined),
+  pluginRegisterFcmToken: vi.fn(async () => ({ available: false, reason: "google-services-missing" as string | undefined, token: undefined as string | undefined, previousToken: undefined as string | undefined })),
+  pluginGetCachedFcmToken: vi.fn(async () => ({ token: "" })),
+  pluginOpenNotificationSettings: vi.fn(async () => undefined),
+  pluginNotifAddListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
   pluginClearBackgroundCredentials: vi.fn(async () => undefined),
   pluginEnsureMediaPermissions: vi.fn(async () => ({ audioGranted: true, videoGranted: true, granted: true })),
-  pluginSetAudioRoute: vi.fn(async ({ speaker }: { speaker: boolean }) => ({ speaker })),
+  pluginRequestBluetoothPermission: vi.fn(async () => ({ granted: true })),
+  pluginGetAudioRouteState: vi.fn(async () => ({
+    active: true,
+    selectedRoute: "speaker" as const,
+    speaker: true,
+    availableRoutes: [
+      { id: "bluetooth", kind: "bluetooth" as const, label: "Pixel Buds" },
+      { id: "speaker", kind: "speaker" as const, label: "Speaker" },
+      { id: "earpiece", kind: "earpiece" as const, label: "Earpiece" },
+    ],
+    bluetoothPermissionGranted: true,
+  })),
+  pluginSetAudioRoute: vi.fn(async (opts: { route?: string; speaker?: boolean }) => ({
+    active: true,
+    selectedRoute: opts.route === "bluetooth" ? ("bluetooth" as const) : opts.speaker ? ("speaker" as const) : ("earpiece" as const),
+    speaker: opts.route === "speaker" || Boolean(opts.speaker),
+    availableRoutes: [
+      { id: "bluetooth", kind: "bluetooth" as const, label: "Pixel Buds" },
+      { id: "speaker", kind: "speaker" as const, label: "Speaker" },
+      { id: "earpiece", kind: "earpiece" as const, label: "Earpiece" },
+    ],
+    bluetoothPermissionGranted: true,
+  })),
   pluginShowIncomingCallNotification: vi.fn(async () => undefined),
   pluginClearCallNotification: vi.fn(async () => undefined),
+  pluginConsumePendingCallAction: vi.fn(async () => ({ pending: null as { callId: string; conversationId?: string; action?: string } | null })),
+  pluginGetIncomingCallPermissionStatus: vi.fn(async (): Promise<{
+    notificationsGranted: boolean;
+    canUseFullScreenIntent: boolean;
+    needsFullScreenPermission: boolean;
+    callChannelAlertable?: boolean;
+    ringerMode?: "normal" | "vibrate" | "silent";
+    ringVolumeZero?: boolean;
+  }> => ({
+    notificationsGranted: true,
+    canUseFullScreenIntent: false,
+    needsFullScreenPermission: true,
+  })),
+  pluginOpenFullScreenIntentSettings: vi.fn(async () => undefined),
+  pluginStartOrUpdateActiveCallService: vi.fn(async () => ({ running: true, detail: "microphone" })),
+  pluginStopActiveCallService: vi.fn(async () => ({ stopped: true })),
+  pluginSetVideoPipEligible: vi.fn(async ({ eligible }: { eligible: boolean }) => ({ supported: true, eligible })),
+  pluginEnterPictureInPicture: vi.fn(async () => ({ supported: true, entered: true })),
+  pluginCallAddListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
   signInWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
   signInWithCredential: vi.fn(async () => ({ user: { uid: "android-uid" } as User })),
   reauthenticateWithPopup: vi.fn(async () => ({ user: { uid: "web-uid" } as User })),
@@ -64,15 +109,29 @@ vi.mock("@capacitor/core", () => ({
         markLastNotifiedMessage: mocks.pluginMarkLastNotifiedMessage,
         clearConversationNotification: mocks.pluginClearConversationNotification,
         syncBackgroundCredentials: mocks.pluginSyncBackgroundCredentials,
+        registerFcmToken: mocks.pluginRegisterFcmToken,
+        getCachedFcmToken: mocks.pluginGetCachedFcmToken,
+        openNotificationSettings: mocks.pluginOpenNotificationSettings,
         clearBackgroundCredentials: mocks.pluginClearBackgroundCredentials,
+        addListener: mocks.pluginNotifAddListener,
       };
     }
     if (name === "CaduxCalls") {
       return {
         ensureMediaPermissions: mocks.pluginEnsureMediaPermissions,
+        requestBluetoothPermission: mocks.pluginRequestBluetoothPermission,
+        getAudioRouteState: mocks.pluginGetAudioRouteState,
         setAudioRoute: mocks.pluginSetAudioRoute,
         showIncomingCallNotification: mocks.pluginShowIncomingCallNotification,
         clearCallNotification: mocks.pluginClearCallNotification,
+        consumePendingCallAction: mocks.pluginConsumePendingCallAction,
+        getIncomingCallPermissionStatus: mocks.pluginGetIncomingCallPermissionStatus,
+        openFullScreenIntentSettings: mocks.pluginOpenFullScreenIntentSettings,
+        startOrUpdateActiveCallService: mocks.pluginStartOrUpdateActiveCallService,
+        stopActiveCallService: mocks.pluginStopActiveCallService,
+        setVideoPipEligible: mocks.pluginSetVideoPipEligible,
+        enterPictureInPicture: mocks.pluginEnterPictureInPicture,
+        addListener: mocks.pluginCallAddListener,
       };
     }
     return {};
@@ -112,17 +171,37 @@ vi.mock("firebase/auth", () => {
 
 import { reauthenticateWithGoogle, signInWithGoogle } from "../../src/firebase/auth";
 import {
+  addAndroidActiveCallActionListener,
+  addAndroidAudioRouteListener,
+  addAndroidBackgroundCallLifecycleListener,
+  addAndroidCallActionListener,
+  addAndroidFcmTokenListener,
+  addAndroidPipModeListener,
   checkAndroidUpdate,
   clearAndroidBackgroundCredentials,
   clearAndroidConversationNotification,
+  consumePendingAndroidCallAction,
   downloadAndInstallAndroidUpdate,
   ensureAndroidCallMediaPermissions,
+  enterAndroidCallPictureInPicture,
   getAndroidAppInfo,
+  getAndroidCallAudioRouteState,
+  getAndroidIncomingCallPermissionStatus,
+  getCachedAndroidFcmToken,
   isAndroidNative,
   markAndroidLastNotifiedMessage,
+  openAndroidFullScreenIntentSettings,
+  openAndroidNotificationSettings,
   registerAndroidBackHandler,
+  registerAndroidFcmToken,
+  requestAndroidCallBluetoothPermission,
   requestAndroidNotificationPermission,
+  setAndroidCallAudioRoute,
+  setAndroidVideoPipEligible,
+  showAndroidIncomingCallNotification,
   showAndroidMessageNotification,
+  startOrUpdateAndroidCallService,
+  stopAndroidCallService,
   syncAndroidBackgroundCredentials,
 } from "../../src/native/android";
 
@@ -134,6 +213,10 @@ describe("Android native bridge", () => {
     mocks.signInWithPopup.mockClear();
     mocks.signInWithCredential.mockClear();
     mocks.pluginSignIn.mockClear();
+    mocks.pluginRequestBluetoothPermission.mockClear();
+    mocks.pluginGetAudioRouteState.mockClear();
+    mocks.pluginSetAudioRoute.mockClear();
+    mocks.pluginCallAddListener.mockClear();
     document.body.innerHTML = "";
     delete window.__caduxHandleBack;
   });
@@ -310,5 +393,183 @@ describe("Android native bridge", () => {
     expect(emulatorUser.uid).toBe("web-uid");
     expect(mocks.signInWithPopup).toHaveBeenCalledTimes(1);
     expect(mocks.pluginSignIn).not.toHaveBeenCalled();
+  });
+
+  it("bridges Android full-screen call notifications, permissions settings, action listeners, and safe FCM token check", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    expect(await registerAndroidFcmToken()).toEqual({
+      available: false,
+      reason: "google-services-missing",
+    });
+
+    await showAndroidIncomingCallNotification({
+      callId: "call-fs-1",
+      conversationId: "conv-fs-1",
+      callerName: "@alice",
+      callerAvatarEmoji: "🦊",
+      callerAvatarUrl: "https://lh3.googleusercontent.com/a/test",
+      callType: "video",
+      expiresAtMs: 999999999,
+    });
+    expect(mocks.pluginShowIncomingCallNotification).toHaveBeenCalledWith(expect.objectContaining({
+      callId: "call-fs-1",
+      callerAvatarEmoji: "🦊",
+      callType: "video",
+    }));
+
+    expect(await getAndroidIncomingCallPermissionStatus()).toEqual({
+      notificationsGranted: true,
+      canUseFullScreenIntent: false,
+      needsFullScreenPermission: true,
+    });
+
+    mocks.pluginGetIncomingCallPermissionStatus.mockResolvedValueOnce({
+      notificationsGranted: true,
+      canUseFullScreenIntent: true,
+      needsFullScreenPermission: false,
+      callChannelAlertable: false,
+      ringerMode: "vibrate",
+      ringVolumeZero: false,
+    });
+    expect(await getAndroidIncomingCallPermissionStatus()).toEqual({
+      notificationsGranted: true,
+      canUseFullScreenIntent: true,
+      needsFullScreenPermission: false,
+      callChannelAlertable: false,
+      ringerMode: "vibrate",
+      ringVolumeZero: false,
+    });
+
+    await openAndroidFullScreenIntentSettings();
+    expect(mocks.pluginOpenFullScreenIntentSettings).toHaveBeenCalledTimes(1);
+
+    const listener = vi.fn();
+    const handle = await addAndroidCallActionListener(listener);
+    expect(handle).not.toBeNull();
+    expect(mocks.pluginCallAddListener).toHaveBeenCalledWith("callAction", listener);
+  });
+
+  it("bridges Android call audio routing, Bluetooth permission, and hotplug listeners with safe web fallbacks", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    expect(await getAndroidCallAudioRouteState()).toBeNull();
+    expect(await setAndroidCallAudioRoute({ route: "bluetooth", callType: "audio", active: true })).toBeNull();
+    expect(await requestAndroidCallBluetoothPermission()).toBe(true);
+    expect(await addAndroidAudioRouteListener(vi.fn())).toBeNull();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    const state = await getAndroidCallAudioRouteState();
+    expect(state?.selectedRoute).toBe("speaker");
+    expect(state?.availableRoutes.map((route) => route.kind)).toEqual(["bluetooth", "speaker", "earpiece"]);
+
+    const updated = await setAndroidCallAudioRoute({ route: "bluetooth", callType: "audio", active: true });
+    expect(mocks.pluginSetAudioRoute).toHaveBeenCalledWith({ route: "bluetooth", callType: "audio", active: true });
+    expect(updated?.selectedRoute).toBe("bluetooth");
+
+    expect(await requestAndroidCallBluetoothPermission()).toBe(true);
+    expect(mocks.pluginRequestBluetoothPermission).toHaveBeenCalledTimes(1);
+
+    const routeListener = vi.fn();
+    const routeHandle = await addAndroidAudioRouteListener(routeListener);
+    expect(routeHandle).not.toBeNull();
+    expect(mocks.pluginCallAddListener).toHaveBeenCalledWith("audioRouteChanged", routeListener);
+  });
+
+  it("bridges Android foreground active call service, PiP controls, and background lifecycle listeners", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    expect(await startOrUpdateAndroidCallService({
+      callId: "call-fgs-1",
+      peerName: "Bob",
+      callType: "audio",
+      connected: true,
+      micMuted: false,
+      cameraEnabled: false,
+    })).toBeNull();
+    expect(await setAndroidVideoPipEligible(true)).toBeNull();
+    expect(await enterAndroidCallPictureInPicture()).toBeNull();
+    expect(await addAndroidActiveCallActionListener(vi.fn())).toBeNull();
+    expect(await addAndroidPipModeListener(vi.fn())).toBeNull();
+    expect(await addAndroidBackgroundCallLifecycleListener(vi.fn())).toBeNull();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+
+    const started = await startOrUpdateAndroidCallService({
+      callId: "call-fgs-1",
+      conversationId: "dm_1",
+      peerName: "Bob",
+      callType: "video",
+      connected: true,
+      connectedAtMs: 123456,
+      micMuted: true,
+      cameraEnabled: true,
+      statusLabel: "Connected",
+    });
+    expect(started).toEqual({ running: true, detail: "microphone" });
+    expect(mocks.pluginStartOrUpdateActiveCallService).toHaveBeenCalledWith(expect.objectContaining({
+      callId: "call-fgs-1",
+      micMuted: true,
+      cameraEnabled: true,
+    }));
+
+    expect(await setAndroidVideoPipEligible(true)).toEqual({ supported: true, eligible: true });
+    expect(await enterAndroidCallPictureInPicture()).toEqual({ supported: true, entered: true });
+    await stopAndroidCallService("call-fgs-1");
+    expect(mocks.pluginStopActiveCallService).toHaveBeenCalledWith({ callId: "call-fgs-1" });
+
+    const actionFn = vi.fn();
+    const pipFn = vi.fn();
+    const bgFn = vi.fn();
+    await addAndroidActiveCallActionListener(actionFn);
+    await addAndroidPipModeListener(pipFn);
+    await addAndroidBackgroundCallLifecycleListener(bgFn);
+    expect(mocks.pluginCallAddListener).toHaveBeenCalledWith("activeCallAction", actionFn);
+    expect(mocks.pluginCallAddListener).toHaveBeenCalledWith("pipModeChanged", pipFn);
+    expect(mocks.pluginCallAddListener).toHaveBeenCalledWith("backgroundLifecycle", bgFn);
+  });
+
+  it("bridges cached FCM token lookup, refresh listeners, notification settings, and pending cold-start call action", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    expect(await getCachedAndroidFcmToken()).toBeNull();
+    expect(await addAndroidFcmTokenListener(vi.fn())).toBeNull();
+    expect(await consumePendingAndroidCallAction()).toBeNull();
+    await openAndroidNotificationSettings();
+    expect(mocks.pluginOpenNotificationSettings).not.toHaveBeenCalled();
+
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue("android");
+    mocks.pluginGetCachedFcmToken.mockResolvedValueOnce({ token: "cached-fcm-token-123" });
+    mocks.pluginRegisterFcmToken.mockResolvedValueOnce({
+      available: true,
+      token: "new-fcm-token-456",
+      previousToken: "cached-fcm-token-123",
+      reason: undefined,
+    });
+    mocks.pluginConsumePendingCallAction.mockResolvedValueOnce({
+      pending: { callId: "call-cold-9", action: "accept", conversationId: "dm-9" },
+    });
+
+    expect(await getCachedAndroidFcmToken()).toBe("cached-fcm-token-123");
+    expect(await registerAndroidFcmToken()).toEqual({
+      available: true,
+      token: "new-fcm-token-456",
+      previousToken: "cached-fcm-token-123",
+      reason: undefined,
+    });
+    const refreshListener = vi.fn();
+    await addAndroidFcmTokenListener(refreshListener);
+    expect(mocks.pluginNotifAddListener).toHaveBeenCalledWith("fcmTokenRefreshed", refreshListener);
+
+    await openAndroidNotificationSettings();
+    expect(mocks.pluginOpenNotificationSettings).toHaveBeenCalledTimes(1);
+
+    expect(await consumePendingAndroidCallAction()).toEqual({
+      callId: "call-cold-9",
+      action: "accept",
+      conversationId: "dm-9",
+    });
   });
 });

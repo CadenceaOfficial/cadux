@@ -1,7 +1,16 @@
+import type { User } from "firebase/auth";
 import type { Conversation } from "../domain/models";
-import type { ConversationViewState } from "../firebase/firestore";
-import { app, emulatorRequested } from "../firebase/client";
-import { isAndroidNative, requestAndroidNotificationPermission } from "../native/android";
+import { removeNotificationToken, saveNotificationToken, type ConversationViewState } from "../firebase/firestore";
+import { resolvePushWorkerBaseUrl } from "../calls/pushNotifier";
+import { app, emulatorRequested, firebaseWebConfig } from "../firebase/client";
+import {
+  clearAndroidBackgroundCredentials,
+  getCachedAndroidFcmToken,
+  isAndroidNative,
+  registerAndroidFcmToken,
+  requestAndroidNotificationPermission,
+  syncAndroidBackgroundCredentials,
+} from "../native/android";
 
 export interface NotificationPreferences {
   notificationsEnabled: boolean;
@@ -230,5 +239,150 @@ export async function obtainWebPushTokenIfConfigured(): Promise<string | null> {
     return token || null;
   } catch {
     return null;
+  }
+}
+
+const PUSH_TOKEN_UNREGISTER_TIMEOUT_MS = 2000;
+
+function pushTokenStorageKey(uid: string, platform: "android" | "web"): string {
+  return `cadux-push-token-${platform}-${uid}`;
+}
+
+export function loadRememberedPushToken(uid: string, platform: "android" | "web"): string | null {
+  if (!uid) return null;
+  try {
+    const token = localStorage.getItem(pushTokenStorageKey(uid, platform))?.trim() ?? "";
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberPushToken(uid: string, token: string, platform: "android" | "web"): void {
+  if (!uid || !token) return;
+  try {
+    localStorage.setItem(pushTokenStorageKey(uid, platform), token);
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
+export function forgetRememberedPushToken(uid: string, platform: "android" | "web"): void {
+  if (!uid) return;
+  try {
+    localStorage.removeItem(pushTokenStorageKey(uid, platform));
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
+export async function syncNativeCredentialsForUser(user: User): Promise<void> {
+  if (!isAndroidNative() || !user?.uid) return;
+  const pushWorkerUrl = resolvePushWorkerBaseUrl();
+  if (firebaseWebConfig?.apiKey && firebaseWebConfig?.projectId && user.refreshToken) {
+    await syncAndroidBackgroundCredentials({
+      apiKey: firebaseWebConfig.apiKey,
+      projectId: firebaseWebConfig.projectId,
+      uid: user.uid,
+      refreshToken: user.refreshToken,
+      ...(pushWorkerUrl ? { pushWorkerUrl } : {}),
+    });
+    return;
+  }
+  if (emulatorRequested) {
+    const rawHost = import.meta.env.VITE_FIREBASE_EMULATOR_HOST?.trim() ?? "";
+    const safeHost = rawHost && !/[\s/?#@]/.test(rawHost) ? rawHost : "127.0.0.1";
+    const configuredProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() ?? "";
+    const projectId = configuredProjectId.startsWith("demo-") ? configuredProjectId : "demo-cadux-22a5d";
+    try {
+      const idToken = await user.getIdToken();
+      await syncAndroidBackgroundCredentials({
+        apiKey: "demo-api-key",
+        projectId,
+        uid: user.uid,
+        refreshToken: user.refreshToken ?? "",
+        emulatorFirestoreOrigin: `http://${safeHost}:8080`,
+        emulatorAuthOrigin: `http://${safeHost}:9099`,
+        idToken,
+      });
+    } catch {
+      // Non-fatal background sync error.
+    }
+  }
+}
+
+export async function persistDevicePushToken(
+  uid: string,
+  token: string,
+  platform: "android" | "web",
+  previousToken?: string | null,
+): Promise<void> {
+  const cleanToken = token.trim();
+  if (!uid || !cleanToken) return;
+  const previousRemembered = loadRememberedPushToken(uid, platform);
+  await saveNotificationToken(uid, cleanToken, platform);
+  rememberPushToken(uid, cleanToken, platform);
+
+  const staleCandidates = new Set<string>();
+  const cleanPrevious = previousToken?.trim() ?? "";
+  if (cleanPrevious && cleanPrevious !== cleanToken) staleCandidates.add(cleanPrevious);
+  if (previousRemembered && previousRemembered !== cleanToken) staleCandidates.add(previousRemembered);
+
+  await Promise.all(
+    Array.from(staleCandidates).map((stale) => removeNotificationToken(uid, stale).catch(() => undefined)),
+  );
+}
+
+export async function registerCurrentDevicePushToken(uid: string): Promise<string | null> {
+  if (!uid) return null;
+  if (isAndroidNative()) {
+    const result = await registerAndroidFcmToken();
+    if (result.available && result.token) {
+      await persistDevicePushToken(uid, result.token, "android", result.previousToken).catch(() => undefined);
+      return result.token;
+    }
+    return null;
+  }
+  const webToken = await obtainWebPushTokenIfConfigured();
+  if (webToken) {
+    await persistDevicePushToken(uid, webToken, "web").catch(() => undefined);
+    return webToken;
+  }
+  return null;
+}
+
+export async function unregisterCurrentDevicePushToken(uid: string | null | undefined): Promise<void> {
+  if (!uid) {
+    if (isAndroidNative()) {
+      await clearAndroidBackgroundCredentials();
+    }
+    return;
+  }
+
+  const tokens = new Set<string>();
+  const rememberedAndroid = loadRememberedPushToken(uid, "android");
+  const rememberedWeb = loadRememberedPushToken(uid, "web");
+  if (rememberedAndroid) tokens.add(rememberedAndroid);
+  if (rememberedWeb) tokens.add(rememberedWeb);
+
+  if (isAndroidNative()) {
+    const cachedAndroid = await getCachedAndroidFcmToken();
+    if (cachedAndroid) tokens.add(cachedAndroid);
+  }
+
+  if (tokens.size > 0) {
+    const cleanupPromise = Promise.all(
+      Array.from(tokens).map((token) => removeNotificationToken(uid, token).catch(() => undefined)),
+    );
+    await Promise.race([
+      cleanupPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, PUSH_TOKEN_UNREGISTER_TIMEOUT_MS)),
+    ]);
+  }
+
+  forgetRememberedPushToken(uid, "android");
+  forgetRememberedPushToken(uid, "web");
+  if (isAndroidNative()) {
+    await clearAndroidBackgroundCredentials();
   }
 }

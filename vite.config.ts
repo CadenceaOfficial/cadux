@@ -83,6 +83,7 @@ export default defineConfig(({ mode }) => {
           marketing: path.resolve(process.cwd(), "index.html"),
           router: path.resolve(process.cwd(), "site-router.html"),
           authBridge: path.resolve(process.cwd(), "auth-bridge.html"),
+          driveAuthCallback: path.resolve(process.cwd(), "drive-auth-callback.html"),
         },
       },
     },

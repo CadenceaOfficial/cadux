@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cadux-push-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "cadux-22a5d",
+    "ALLOWED_ORIGINS": "https://cadenceaofficial.github.io,https://cadux-22a5d.web.app,https://cadux-22a5d.firebaseapp.com,http://localhost,https://localhost,http://127.0.0.1,capacitor://localhost"
+  }
+}

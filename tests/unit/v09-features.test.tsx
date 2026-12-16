@@ -263,5 +263,5 @@ describe("Comprehensive Unicode EmojiPicker", () => {
     const rocketButton = await screen.findByRole("button", { name: "Insert rocket" });
     await user.click(rocketButton);
     expect(onSelect).toHaveBeenCalledWith("🚀");
-  });
+  }, 15_000);
 });

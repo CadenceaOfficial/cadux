@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { AuthProvider, useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { getUserSettings } from "../firebase/firestore";
 import { ROUTES } from "../routes";
@@ -178,5 +178,5 @@ function MessagingRoutes() {
 }
 
 export default function MessagingApp() {
-  return <AuthProvider><MessagingRoutes /></AuthProvider>;
+  return <MessagingRoutes />;
 }

@@ -179,14 +179,14 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
 
   await composer.fill("Delete for everyone");
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.locator(".message-bubble").filter({ hasText: "Delete for everyone" })).toBeVisible();
-  await page.locator(".message-bubble").filter({ hasText: "Delete for everyone" }).click({ button: "right" });
+  await expect(page.locator(".message-row:not(.is-outbox) .message-bubble").filter({ hasText: "Delete for everyone" })).toBeVisible();
+  await page.locator(".message-row:not(.is-outbox) .message-bubble").filter({ hasText: "Delete for everyone" }).click({ button: "right" });
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("menuitem", { name: "Delete for everyone" }).click();
   await expect(page.locator(".message-bubble").filter({ hasText: "Delete for everyone" })).toHaveCount(0);
   await composer.fill("Unread message for the other account");
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" })).toBeVisible();
+  await expect(page.locator(".message-row:not(.is-outbox) .message-bubble").filter({ hasText: "Unread message for the other account" })).toBeVisible();
 
   // Verify the direct route is rebuilt from Firestore after a hard reload,
   // including the sidebar entry, participant header, history, and composer.

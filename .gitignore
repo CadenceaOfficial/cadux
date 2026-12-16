@@ -12,6 +12,10 @@ _render/
 _site/
 dist/
 functions/lib/
+crypto-mls/target/
+crypto-signal/target/
+cloudflare-worker/.wrangler/
+cloudflare-worker/node_modules/
 node_modules/
 .venv/
 *.log
@@ -20,6 +24,12 @@ firestore-debug.log
 .firebase/
 .env
 .env.*
+cloudflare-worker/.env
+cloudflare-worker/.env.*
+cloudflare-worker/.dev.vars
+cloudflare-worker/.dev.vars.*
+*firebase-adminsdk*.json
+*service-account*.json
 !.env.example
 !.env.test.example
 playwright-report/
@@ -36,6 +46,8 @@ desktop.ini
 *.jks
 *.keystore
 keystore.properties
+google-services.json
+android/app/google-services.json
 android/app/src/main/assets/public/
 android/app/src/main/assets/capacitor.config.json
 android/app/src/main/res/xml/config.xml

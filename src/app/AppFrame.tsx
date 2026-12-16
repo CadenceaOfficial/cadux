@@ -2,33 +2,32 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
-import { CallProvider } from "../context/CallContext";
 import { Icon } from "../components/Icon";
 import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { AvatarBadge } from "../components/AvatarBadge";
-import { CallOverlay } from "../components/CallOverlay";
 import { useMediaMatches } from "../hooks/useMediaMatches";
 import {
   getUserProfile,
   getUserSettings,
-  saveNotificationToken,
   subscribeConversations,
   subscribeUserProfile,
 } from "../firebase/firestore";
-import { firebaseWebConfig, requireFirestore } from "../firebase/client";
+import { requireFirestore } from "../firebase/client";
 import type { Conversation, UserProfile } from "../domain/models";
 import { ROUTES } from "../routes";
 import {
-  clearAndroidBackgroundCredentials,
   clearAndroidConversationNotification,
   isAndroidNative,
   markAndroidLastNotifiedMessage,
-  requestAndroidNotificationPermission,
   showAndroidMessageNotification,
-  syncAndroidBackgroundCredentials,
+  syncAndroidBackupSchedule,
   syncAndroidNotificationPreferences,
 } from "../native/android";
+import { loadBackupScheduleConfig, loadLocalBackupStatus, saveBackupScheduleConfig } from "../backup/archiveStore";
+import { computeNextBackupMs, detectDeviceTimezone } from "../backup/backupScheduler";
+import { runChatBackup } from "../backup/backupEngine";
+import { getValidDriveAccessToken } from "../backup/googleDriveAuth";
 import {
   evaluateConversationNotification,
   formatNotificationPreview,
@@ -36,10 +35,11 @@ import {
   listLocallyMutedConversations,
   loadNotifiedMessageMap,
   loadNotificationPreferences,
-  obtainWebPushTokenIfConfigured,
   persistNotifiedMessageMap,
+  registerCurrentDevicePushToken,
   saveLocalConversationMute,
   saveLocalNotificationPreferences,
+  unregisterCurrentDevicePushToken,
   type NotificationPreferences,
 } from "../notifications/messageNotifications";
 import caduxLogo from "../../assets/cadux-logo.png";
@@ -117,17 +117,38 @@ export function AppFrame({ children }: { children: ReactNode }) {
   activeConversationRef.current = activeConversationId;
 
   useEffect(() => {
-    if (!isAndroidNative()) return;
-    const openChat = (rawId?: string | null) => {
-      const targetId = typeof rawId === "string" && rawId.trim() ? rawId.trim() : window.__caduxPendingChatId?.trim();
+    if (typeof window === "undefined") return;
+    const openChat = (rawDetail?: unknown) => {
+      let rawId: string | null = null;
+      let focusComposer = false;
+      if (typeof rawDetail === "string") {
+        rawId = rawDetail;
+      } else if (rawDetail && typeof rawDetail === "object") {
+        const record = rawDetail as { conversationId?: unknown; focusComposer?: unknown };
+        if (typeof record.conversationId === "string") rawId = record.conversationId;
+        focusComposer = record.focusComposer === true;
+      }
+      const targetId = rawId?.trim() || window.__caduxPendingChatId?.trim() || "";
       if (!targetId) return;
+      const shouldFocus = focusComposer || window.__caduxFocusComposerChatId === targetId;
       delete window.__caduxPendingChatId;
+      if (shouldFocus) {
+        window.__caduxFocusComposerChatId = targetId;
+      }
       navigateRef.current(`${ROUTES.chat}/${targetId}`);
+      if (shouldFocus) {
+        window.dispatchEvent(new CustomEvent("cadux:focus-composer", { detail: targetId }));
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent("cadux:focus-composer", { detail: targetId }));
+        });
+      }
     };
-    openChat();
+    if (isAndroidNative()) {
+      openChat();
+    }
     const onOpenChat = (event: Event) => {
-      const detail = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : null;
-      openChat(detail);
+      const custom = event as CustomEvent;
+      openChat(custom.detail);
     };
     window.addEventListener("cadux:open-chat", onOpenChat);
     return () => window.removeEventListener("cadux:open-chat", onOpenChat);
@@ -146,18 +167,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", clearVisibleNotification);
     return () => document.removeEventListener("visibilitychange", clearVisibleNotification);
   }, [activeConversationId]);
-
-  useEffect(() => {
-    if (!isAndroidNative() || !user?.uid || !user.refreshToken) return;
-    if (firebaseWebConfig?.apiKey && firebaseWebConfig?.projectId) {
-      void syncAndroidBackgroundCredentials({
-        apiKey: firebaseWebConfig.apiKey,
-        projectId: firebaseWebConfig.projectId,
-        uid: user.uid,
-        refreshToken: user.refreshToken,
-      });
-    }
-  }, [user?.uid, user?.refreshToken]);
 
   useEffect(() => {
     if (!user || accountStatus !== "active") {
@@ -182,7 +191,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
 
     syncNativePrefs();
 
-    const loadRemotePrefsAndToken = async () => {
+    const loadRemotePrefs = async () => {
       try {
         const remote = await getUserSettings(user.uid);
         if (!active || !remote) return;
@@ -196,26 +205,62 @@ export function AppFrame({ children }: { children: ReactNode }) {
       } catch {
         // Keep local preferences when offline or mocked.
       }
-      try {
-        const token = await obtainWebPushTokenIfConfigured();
-        if (active && token) {
-          await saveNotificationToken(user.uid, token, "web");
-        }
-      } catch {
-        // Web push registration is optional and never blocks foreground notifications.
-      }
     };
 
-    void loadRemotePrefsAndToken();
-    if (isAndroidNative()) {
-      void requestAndroidNotificationPermission();
-    }
+    void loadRemotePrefs();
 
     const onPrefsChanged = () => {
       prefs = loadNotificationPreferences(user.uid);
       syncNativePrefs();
     };
     window.addEventListener("cadux:notif-prefs-changed", onPrefsChanged);
+
+    let backupInFlight = false;
+    const syncAndCheckScheduledBackup = async () => {
+      if (!active || backupInFlight) return;
+      const currentTz = detectDeviceTimezone();
+      const schedule = loadBackupScheduleConfig(user.uid);
+      const effectiveSchedule = schedule.timezone !== currentTz
+        ? { ...schedule, timezone: currentTz }
+        : schedule;
+      if (schedule.timezone !== currentTz) {
+        saveBackupScheduleConfig(user.uid, effectiveSchedule);
+      }
+      const nextDueMs = computeNextBackupMs(effectiveSchedule);
+      if (isAndroidNative()) {
+        void syncAndroidBackupSchedule({
+          ...effectiveSchedule,
+          nextRunAtMs: nextDueMs,
+          caduxUid: user.uid,
+        });
+      }
+      if (!effectiveSchedule.enabled) return;
+
+      const localStatus = loadLocalBackupStatus(user.uid);
+      const lastSuccessMs = localStatus.lastSuccessfulBackupMs ?? 0;
+      const dueWindowMs = computeNextBackupMs(effectiveSchedule, Math.max(0, lastSuccessMs || Date.now() - 86_400_000));
+      if (!dueWindowMs || Date.now() < dueWindowMs) return;
+
+      const token = await getValidDriveAccessToken(user.uid);
+      if (!token || !active) return;
+
+      backupInFlight = true;
+      try {
+        await runChatBackup({
+          uid: user.uid,
+          incrementalOnly: true,
+          autoArchiveEnabled: effectiveSchedule.autoArchiveEnabled,
+        });
+      } catch {
+        // Retry on next scheduled window or manual run; failure recorded in backup status.
+      } finally {
+        backupInFlight = false;
+      }
+    };
+    void syncAndCheckScheduledBackup();
+    const backupTimer = window.setInterval(() => {
+      void syncAndCheckScheduledBackup();
+    }, 60_000);
 
     const resolveSenderProfile = async (senderId: string): Promise<UserProfile | null> => {
       if (senderProfileCache.has(senderId)) return senderProfileCache.get(senderId) ?? null;
@@ -406,6 +451,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       window.removeEventListener("cadux:notif-prefs-changed", onPrefsChanged);
+      window.clearInterval(backupTimer);
       unsubscribe();
     };
   }, [user?.uid, accountStatus]);
@@ -465,15 +511,18 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, [menuOpen]);
 
   async function switchAccount() {
-    switchingFromUid.current = user?.uid ?? null;
+    const previousUid = user?.uid ?? null;
+    switchingFromUid.current = previousUid;
     setSwitching(true);
     setMenuError("");
     setProfile(null);
     setMenuOpen(false);
     try {
+      await unregisterCurrentDevicePushToken(previousUid).catch(() => undefined);
       await signIn();
     } catch {
       if (user) {
+        void registerCurrentDevicePushToken(user.uid).catch(() => undefined);
         try { setProfile(await getUserProfile(user.uid)); } catch { /* Keep private data cleared on recovery errors. */ }
       }
       setMenuError("Account switching was cancelled or failed. Your current account is still signed in.");
@@ -489,9 +538,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setProfile(null);
     try {
       await signOut();
-      if (isAndroidNative()) {
-        void clearAndroidBackgroundCredentials();
-      }
       setMenuOpen(false);
     } catch {
       setMenuError("Cadux could not end this session. Try again or reload the page.");
@@ -555,8 +601,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
   return (
     <AppShellContext.Provider value={shellValue}>
       <AccountMenuTriggerContext.Provider value={renderAccountMenu}>
-        <CallProvider>
-          <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
+        <div className={`cadux-app${isConversationRoute ? " cadux-app--conversation" : ""}`}>
           <aside className="app-rail" aria-label="Application navigation">
             <Link
               className="app-rail-brand"
@@ -665,8 +710,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
             )}
           </div>
         </div>
-        <CallOverlay />
-        </CallProvider>
       </AccountMenuTriggerContext.Provider>
     </AppShellContext.Provider>
   );

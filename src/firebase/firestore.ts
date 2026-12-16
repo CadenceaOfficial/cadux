@@ -5,31 +5,43 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
   type DocumentReference,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { TERMS_POLICY_HASH, TERMS_POLICY_VERSION, sha256Text, TERMS_POLICY_CONTENT } from "../domain/policies";
-import type { ChatMessage, Conversation, ConversationMemberState, ConversationReadReceipt, MessageReplyMetadata, UserNote, UserProfile, UserSettings } from "../domain/models";
+import { createClientMessageId, type ChatMessage, type Conversation, type ConversationMemberState, type ConversationReadReceipt, type MessageReplyMetadata, type UserNote, type UserProfile, type UserSettings } from "../domain/models";
 import type { ThemeName } from "../domain/models";
 import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { DEFAULT_NOTE_COLOR, isNoteColorId, normalizeNoteText, noteValidationError, type NoteColorId } from "../domain/notes";
 import { normalizeUsername, PROFILE_AVATARS, type ProfileAvatar, usernameValidationError } from "../domain/usernames";
 import { requireFirestore } from "./client";
 import {
+  isOfflineBrowser,
+  recordConnectionDiagnostic,
   runWithConnectionRecovery,
   subscribeWithReconnect,
+  withConnectionTimeout,
 } from "./connection";
+
+export { createClientMessageId };
 
 export interface OnboardingInput {
   user: User;
@@ -463,10 +475,37 @@ export function subscribeConversations(
     where("memberIds", "array-contains", userId),
     limit(50),
   );
-  return subscribeWithReconnect((onReconnectError) => onSnapshot(conversationsQuery, (snapshot) => {
-    // Use only the automatic memberIds array index. A composite index for
-    // updatedAt may not have been deployed to the production Firebase project.
-    const items = snapshot.docs.map((item) => ({ id: item.id, ...item.data() as Conversation }));
+  const confirmedPreviews = new Map<string, Pick<Conversation, "lastMessageText" | "lastMessageId" | "lastMessageSenderId" | "lastMessageAt" | "updatedAt">>();
+  return subscribeWithReconnect((onReconnectError) => onSnapshot(conversationsQuery, { includeMetadataChanges: true }, (snapshot) => {
+    // Use only the automatic memberIds array index. Hold sidebar previews to
+    // server-confirmed snapshots so uncommitted local cache writes cannot fake
+    // message delivery when offline or before Firestore confirms the batch.
+    const items = snapshot.docs.map((item) => {
+      const data = item.data() as Conversation;
+      const pendingSync = Boolean(item.metadata?.hasPendingWrites);
+      if (!pendingSync) {
+        confirmedPreviews.set(item.id, {
+          lastMessageText: data.lastMessageText,
+          lastMessageId: data.lastMessageId,
+          lastMessageSenderId: data.lastMessageSenderId,
+          lastMessageAt: data.lastMessageAt,
+          updatedAt: data.updatedAt,
+        });
+        return { id: item.id, ...data, pendingSync: false };
+      }
+      const confirmed = confirmedPreviews.get(item.id);
+      return {
+        id: item.id,
+        ...data,
+        ...(confirmed ?? {
+          lastMessageText: "",
+          lastMessageId: null,
+          lastMessageSenderId: "",
+          lastMessageAt: null,
+        }),
+        pendingSync: true,
+      };
+    });
     items.sort((left, right) => {
       const updatedDifference = (right.updatedAt?.toMillis?.() ?? 0) - (left.updatedAt?.toMillis?.() ?? 0);
       return updatedDifference || left.id.localeCompare(right.id);
@@ -487,18 +526,43 @@ export function subscribeMessages(
   }
   const db = requireFirestore();
   const base = collection(db, "conversations", conversationId, "messages");
-  // Keep this to a single-field filter so message history also works when a
-  // composite index release has not been deployed. Sort after receiving the
-  // bounded snapshot.
-  const permanentQuery = query(base, where("neverExpires", "==", true), limit(100));
+  // Query newest 100 permanent messages by createdAt descending so threads past
+  // 100 messages never drop newly sent documents due to random Auto-ID ordering.
+  const permanentQuery = query(
+    base,
+    where("neverExpires", "==", true),
+    orderBy("createdAt", "desc"),
+    limit(100),
+  );
 
   return subscribeWithReconnect((onReconnectError) => {
     const messages = new Map<string, ChatMessage>();
-    return onSnapshot(permanentQuery, (snapshot) => {
+    let lastLoggedSize = -1;
+    return onSnapshot(permanentQuery, { includeMetadataChanges: true }, (snapshot) => {
       for (const [id, message] of messages) if (message.neverExpires) messages.delete(id);
-      snapshot.docs.forEach((item) => messages.set(item.id, { id: item.id, ...item.data({ serverTimestamps: "estimate" }) as Omit<ChatMessage, "id"> }));
+      snapshot.docs.forEach((item) => {
+        const pendingSync = Boolean(item.metadata?.hasPendingWrites);
+        messages.set(item.id, {
+          id: item.id,
+          ...item.data({ serverTimestamps: "estimate" }) as Omit<ChatMessage, "id">,
+          pendingSync,
+        });
+      });
+      if (snapshot.docs.length !== lastLoggedSize) {
+        lastLoggedSize = snapshot.docs.length;
+        recordConnectionDiagnostic({
+          stage: "firestore-sync",
+          status: "ok",
+          attempt: 1,
+          durationMs: 0,
+          code: "messages-sync",
+          message: `conv=${conversationId} count=${snapshot.docs.length} pending=${snapshot.metadata?.hasPendingWrites ? 1 : 0}`,
+        });
+      }
+      const messageTimeOrder = (message: ChatMessage): number =>
+        message.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
       onValue(Array.from(messages.values()).sort((left, right) =>
-        (left.createdAt?.toMillis?.() ?? 0) - (right.createdAt?.toMillis?.() ?? 0)));
+        (messageTimeOrder(left) - messageTimeOrder(right)) || left.id.localeCompare(right.id)));
     }, onReconnectError);
   }, onError, "subscribeMessages");
 }
@@ -706,25 +770,87 @@ export async function hideMessageForMe(conversationId: string, userId: string, m
   });
 }
 
+export interface SendMessageOptions {
+  messageId?: string;
+  disappearingAfterSeconds?: number;
+  isRetry?: boolean;
+}
+
+export interface SendMessageResult {
+  messageId: string;
+  deduplicated: boolean;
+}
+
+const MESSAGE_SEND_TIMEOUT_MS = 12_000;
+
+async function readMessageExistsFromServer(messageRef: DocumentReference): Promise<boolean> {
+  try {
+    const existing = await withConnectionTimeout(getDocFromServer(messageRef), 4500, "message-dedupe");
+    return existing.exists();
+  } catch {
+    return false;
+  }
+}
+
 export async function sendMessage(
   conversationId: string,
   userId: string,
   text: string,
   replyTo?: MessageReplyMetadata | null,
-): Promise<void> {
+  options?: SendMessageOptions,
+): Promise<SendMessageResult> {
   const content = text.trim();
   if (!content || content.length > 4000) throw new Error("Messages must contain 1 to 4,000 characters.");
+  if (!conversationId || conversationId.includes("/")) throw new Error("Conversation not found.");
+  const messageId = options?.messageId?.trim() || createClientMessageId();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(messageId)) {
+    throw new Error("A valid message identifier is required.");
+  }
+  if (isOfflineBrowser()) {
+    recordConnectionDiagnostic({
+      stage: "firestore-sync",
+      status: "error",
+      attempt: options?.isRetry ? 2 : 1,
+      durationMs: 0,
+      code: "offline",
+      message: `send-blocked-offline conv=${conversationId} msg=${messageId}`,
+    });
+    throw new Error("You appear to be offline. Reconnect and tap Retry to send this message.");
+  }
+
+  const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
   const db = requireFirestore();
   const conversationRef = doc(db, "conversations", conversationId);
-  const conversation = await runWithConnectionRecovery(() => getDoc(conversationRef), {
-    stage: "firestore-sync",
-    maxAttempts: 2,
-    timeoutMs: 7000,
-  });
-  if (!conversation.exists()) throw new Error("Conversation not found.");
-  const durationSeconds = Number(conversation.data().disappearingAfterSeconds ?? 0);
+  const messageRef = doc(db, "conversations", conversationId, "messages", messageId);
+
+  if (options?.isRetry && await readMessageExistsFromServer(messageRef)) {
+    recordConnectionDiagnostic({
+      stage: "firestore-sync",
+      status: "ok",
+      attempt: 2,
+      durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs),
+      code: "message-deduped",
+      message: `conv=${conversationId} msg=${messageId}`,
+    });
+    return { messageId, deduplicated: true };
+  }
+
+  let durationSeconds: number;
+  if (typeof options?.disappearingAfterSeconds === "number") {
+    durationSeconds = options.disappearingAfterSeconds;
+  } else {
+    const conversation = await runWithConnectionRecovery(
+      () => getDocFromServer(conversationRef),
+      {
+        stage: "firestore-sync",
+        maxAttempts: 2,
+        timeoutMs: 7000,
+      },
+    );
+    if (!conversation.exists()) throw new Error("Conversation not found.");
+    durationSeconds = Number(conversation.data().disappearingAfterSeconds ?? 0);
+  }
   const neverExpires = durationSeconds === 0;
-  const messageRef = doc(collection(db, "conversations", conversationId, "messages"));
   const messagePayload: Record<string, unknown> = {
     senderId: userId,
     text: content,
@@ -743,16 +869,53 @@ export async function sendMessage(
       textPreview: cleanPreview,
     };
   }
+
   const batch = writeBatch(db);
   batch.set(messageRef, messagePayload);
   batch.update(conversationRef, {
     lastMessageText: neverExpires ? content.slice(0, 4000) : "Disappearing message",
-    lastMessageId: messageRef.id,
+    lastMessageId: messageId,
     lastMessageSenderId: userId,
     lastMessageAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  await batch.commit();
+
+  try {
+    await withConnectionTimeout(batch.commit(), MESSAGE_SEND_TIMEOUT_MS, "message-send");
+    recordConnectionDiagnostic({
+      stage: "firestore-sync",
+      status: "ok",
+      attempt: options?.isRetry ? 2 : 1,
+      durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs),
+      code: "message-confirmed",
+      message: `conv=${conversationId} msg=${messageId}`,
+    });
+    return { messageId, deduplicated: false };
+  } catch (caught) {
+    if (!isOfflineBrowser() && await readMessageExistsFromServer(messageRef)) {
+      recordConnectionDiagnostic({
+        stage: "firestore-sync",
+        status: "ok",
+        attempt: options?.isRetry ? 2 : 1,
+        durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs),
+        code: "message-confirmed-recovery",
+        message: `conv=${conversationId} msg=${messageId}`,
+      });
+      return { messageId, deduplicated: true };
+    }
+    const errCode = typeof caught === "object" && caught !== null && "code" in caught
+      ? String(caught.code)
+      : caught instanceof Error ? caught.name : "send-error";
+    recordConnectionDiagnostic({
+      stage: "firestore-sync",
+      status: "error",
+      attempt: options?.isRetry ? 2 : 1,
+      durationMs: Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs),
+      code: errCode,
+      message: `send-failed conv=${conversationId} msg=${messageId}`,
+    });
+    throw caught;
+  }
 }
 
 export async function deleteMessage(conversationId: string, messageId: string): Promise<void> {
@@ -779,6 +942,103 @@ export async function deleteMessage(conversationId: string, messageId: string): 
       });
     }
   });
+}
+
+export async function listUserConversationsSnapshot(
+  userId: string,
+): Promise<Array<Conversation & { id: string }>> {
+  if (!userId || userId.includes("/")) return [];
+  const db = requireFirestore();
+  const q = query(
+    collection(db, "conversations"),
+    where("memberIds", "array-contains", userId),
+    limit(50),
+  );
+  const snapshot = await getDocs(q);
+  const items = snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Conversation) }));
+  items.sort((left, right) => {
+    const updatedDifference = (right.updatedAt?.toMillis?.() ?? 0) - (left.updatedAt?.toMillis?.() ?? 0);
+    return updatedDifference || left.id.localeCompare(right.id);
+  });
+  return items;
+}
+
+export async function fetchConversationMessagesHistory(
+  conversationId: string,
+  maxMessages = 2500,
+): Promise<ChatMessage[]> {
+  if (!conversationId || conversationId.includes("/")) return [];
+  const db = requireFirestore();
+  const base = collection(db, "conversations", conversationId, "messages");
+  const collected = new Map<string, ChatMessage>();
+  let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+
+  while (collected.size < maxMessages) {
+    const pageQuery: Query<DocumentData> = cursor
+      ? query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), startAfter(cursor), limit(100))
+      : query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), limit(100));
+    const snapshot: QuerySnapshot<DocumentData> = await getDocs(pageQuery);
+    if (snapshot.empty) break;
+    for (const item of snapshot.docs) {
+      collected.set(item.id, {
+        id: item.id,
+        ...(item.data() as Omit<ChatMessage, "id">),
+        pendingSync: Boolean(item.metadata?.hasPendingWrites),
+      });
+    }
+    if (snapshot.docs.length < 100) break;
+    cursor = snapshot.docs[snapshot.docs.length - 1] ?? null;
+    if (!cursor) break;
+  }
+
+  return Array.from(collected.values()).sort((left, right) => {
+    const leftMs = left.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+    const rightMs = right.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+    return leftMs - rightMs || left.id.localeCompare(right.id);
+  });
+}
+
+export async function pruneArchivedOwnMessagesFromConversation(options: {
+  conversationId: string;
+  userId: string;
+  lastMessageId: string | null;
+  candidateOwnMessageIds: string[];
+  retainLatestCount?: number;
+}): Promise<{ deletedCount: number; errors: string[] }> {
+  const { conversationId, userId, lastMessageId, candidateOwnMessageIds, retainLatestCount = 100 } = options;
+  if (!conversationId || !userId || candidateOwnMessageIds.length === 0) {
+    return { deletedCount: 0, errors: [] };
+  }
+  const db = requireFirestore();
+  // Always re-read the live latest 100 message IDs so race-condition new messages
+  // or latest preview references are never deleted during archiving.
+  const latestSnap = await getDocs(query(
+    collection(db, "conversations", conversationId, "messages"),
+    where("neverExpires", "==", true),
+    orderBy("createdAt", "desc"),
+    limit(Math.max(1, Math.min(100, retainLatestCount))),
+  ));
+  const protectedIds = new Set<string>(latestSnap.docs.map((item) => item.id));
+  if (lastMessageId) protectedIds.add(lastMessageId);
+
+  const safeIds = candidateOwnMessageIds.filter((id) => id && !protectedIds.has(id));
+  let deletedCount = 0;
+  const errors: string[] = [];
+
+  for (let offset = 0; offset < safeIds.length; offset += 400) {
+    const slice = safeIds.slice(offset, offset + 400);
+    const batch = writeBatch(db);
+    for (const msgId of slice) {
+      batch.delete(doc(db, "conversations", conversationId, "messages", msgId));
+    }
+    try {
+      await batch.commit();
+      deletedCount += slice.length;
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Failed to archive older Firebase message batch.");
+    }
+  }
+  return { deletedCount, errors };
 }
 
 export async function updateDisappearingDuration(conversationId: string, seconds: number): Promise<void> {

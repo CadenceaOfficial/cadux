@@ -1,12 +1,25 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ROUTES } from "./routes";
 import { LegalPage, NotFoundPage, PublicPage, SupportPage } from "./pages/PublicPages";
 import { CaduxLoader } from "./components/CaduxLoader";
 import { AndroidUpdateBanner } from "./components/AndroidUpdateBanner";
+import { CallOverlay } from "./components/CallOverlay";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { CallProvider } from "./context/CallContext";
 import { isAndroidNative } from "./native/android";
 
 const MessagingApp = lazy(() => import("./app/MessagingApp"));
+
+function CaduxCallSurface() {
+  const { user, accountStatus } = useAuth();
+  const location = useLocation();
+  if (!user || accountStatus !== "active") {
+    return null;
+  }
+  const isAppRoute = location.pathname === ROUTES.app || location.pathname.startsWith(`${ROUTES.app}/`);
+  return <CallOverlay publicRoute={!isAppRoute} />;
+}
 
 function AppRouter() {
   return (
@@ -47,9 +60,12 @@ function AppRouter() {
 
 export default function App() {
   return (
-    <>
-      <AppRouter />
-      <AndroidUpdateBanner />
-    </>
+    <AuthProvider>
+      <CallProvider>
+        <AppRouter />
+        <CaduxCallSurface />
+        <AndroidUpdateBanner />
+      </CallProvider>
+    </AuthProvider>
   );
 }
