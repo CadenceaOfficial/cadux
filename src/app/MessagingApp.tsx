@@ -130,18 +130,19 @@ function RootRedirect() {
 
 function ThemePreferenceSync() {
   const { user, accountStatus } = useAuth();
-  const { setTheme, resetToSystemTheme } = useTheme();
+  const { getThemeChangeVersion, setAccountTheme, resetToSystemTheme } = useTheme();
 
   useEffect(() => {
     let cancelled = false;
     if (!user) return () => { cancelled = true; };
     resetToSystemTheme();
     if (accountStatus !== "active") return () => { cancelled = true; };
+    const requestedThemeChangeVersion = getThemeChangeVersion();
     void getUserSettings(user.uid).then((settings) => {
-      if (!cancelled && settings?.theme) setTheme(settings.theme);
+      if (!cancelled && settings?.theme) setAccountTheme(settings.theme, requestedThemeChangeVersion);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [user?.uid, accountStatus, setTheme, resetToSystemTheme]);
+  }, [user?.uid, accountStatus, getThemeChangeVersion, setAccountTheme, resetToSystemTheme]);
 
   return null;
 }

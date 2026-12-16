@@ -44,6 +44,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     static final String EXTRA_CALLER_AVATAR_URL = "callerAvatarUrl";
     static final String EXTRA_CALL_TYPE = "callType";
     static final String EXTRA_EXPIRES_AT_MS = "expiresAtMs";
+    static final String EXTRA_INITIAL_ACTION = "initialAction";
 
     private static final ExecutorService AVATAR_EXECUTOR = Executors.newSingleThreadExecutor();
     private static WeakReference<IncomingCallActivity> activeInstance = new WeakReference<>(null);
@@ -81,6 +82,21 @@ public class IncomingCallActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_CALL_TYPE, "video".equals(callType) ? "video" : "audio");
         intent.putExtra(EXTRA_EXPIRES_AT_MS, expiresAtMs);
         return intent;
+    }
+
+    public static Intent createMessageLaunchIntent(
+        Context context,
+        String callId,
+        String conversationId,
+        String callerName,
+        String callerAvatarEmoji,
+        String callerAvatarUrl,
+        String callType,
+        long expiresAtMs
+    ) {
+        return createLaunchIntent(
+            context, callId, conversationId, callerName, callerAvatarEmoji, callerAvatarUrl, callType, expiresAtMs
+        ).putExtra(EXTRA_INITIAL_ACTION, "message");
     }
 
     public static void finishIfCallMatches(String targetCallId) {
@@ -210,6 +226,20 @@ public class IncomingCallActivity extends AppCompatActivity {
         renderUi();
         scheduleExpiryTimer();
         CaduxRingtonePlayer.startIncomingRing(this, callId);
+        if ("message".equals(safeExtra(intent, EXTRA_INITIAL_ACTION))) {
+            // A notification's Message action first presents only this restricted screen. The
+            // private conversation is opened only after the normal keyguard authentication flow.
+            mainHandler.post(() -> {
+                if (callId.equals(activeDisplayedCallId) && !isFinishing() && !isDestroyed()) {
+                    onActionSelected(
+                        "message",
+                        findViewById(R.id.incoming_call_btn_accept),
+                        findViewById(R.id.incoming_call_btn_message),
+                        findViewById(R.id.incoming_call_btn_decline)
+                    );
+                }
+            });
+        }
     }
 
     private void renderUi() {
@@ -286,7 +316,10 @@ public class IncomingCallActivity extends AppCompatActivity {
             return;
         }
 
-        dismissKeyguardThenLaunch("accept", handoffToken);
+        // Accepting a call must not dismiss or bypass Keyguard. MainActivity enters its
+        // lock-screen call-only presentation and keeps the rest of the app hidden.
+        CaduxCallCoordinator.launchMainWithCallAction(this, callId, conversationId, "accept", handoffToken);
+        finishCleanly();
     }
 
     private void dismissKeyguardThenLaunch(String action, String handoffToken) {
@@ -302,13 +335,11 @@ public class IncomingCallActivity extends AppCompatActivity {
 
                     @Override
                     public void onDismissError() {
-                        CaduxCallCoordinator.launchMainWithCallAction(IncomingCallActivity.this, callId, conversationId, action, handoffToken);
                         finishCleanly();
                     }
 
                     @Override
                     public void onDismissCancelled() {
-                        CaduxCallCoordinator.launchMainWithCallAction(IncomingCallActivity.this, callId, conversationId, action, handoffToken);
                         finishCleanly();
                     }
                 });

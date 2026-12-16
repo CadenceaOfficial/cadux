@@ -158,6 +158,7 @@ interface CaduxCallsPlugin {
   }): Promise<void>;
   clearCallNotification(options: { callId: string }): Promise<void>;
   consumePendingCallAction(): Promise<{ pending: AndroidCallIntentPayload | null }>;
+  finishCallOnlyScreen(): Promise<void>;
   getIncomingCallPermissionStatus(): Promise<AndroidIncomingCallPermissionStatus>;
   openFullScreenIntentSettings(): Promise<void>;
   startOrUpdateActiveCallService(options: {
@@ -230,6 +231,7 @@ declare global {
     __caduxPendingChatId?: string;
     __caduxFocusComposerChatId?: string;
     __caduxPendingCallIntent?: AndroidCallIntentPayload;
+    __caduxCallLockScreenOnly?: boolean;
   }
 }
 
@@ -548,6 +550,11 @@ export async function consumePendingAndroidCallAction(): Promise<AndroidCallInte
   } catch {
     return null;
   }
+}
+
+export async function finishAndroidCallOnlyScreen(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.finishCallOnlyScreen !== "function") return;
+  await CaduxCalls.finishCallOnlyScreen().catch(() => undefined);
 }
 
 export async function addAndroidCallActionListener(

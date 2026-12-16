@@ -19,6 +19,16 @@ import org.junit.Test;
 public class CaduxCallsPluginTest {
 
     @Test
+    public void fullScreenIntentPromptIsOnePerInstallOrAppVersionAndNeverDuringCalls() {
+        assertTrue(FullScreenIntentPromptPolicy.shouldShow(true, false, false, 13, 0));
+        assertFalse(FullScreenIntentPromptPolicy.shouldShow(true, false, false, 13, 13));
+        assertTrue(FullScreenIntentPromptPolicy.shouldShow(true, false, false, 14, 13));
+        assertFalse(FullScreenIntentPromptPolicy.shouldShow(true, true, false, 13, 0));
+        assertFalse(FullScreenIntentPromptPolicy.shouldShow(false, false, false, 13, 0));
+        assertFalse(FullScreenIntentPromptPolicy.shouldShow(true, false, true, 13, 0));
+    }
+
+    @Test
     public void derivesBoundedCallNotificationIdsDistinctFromMessages() {
         int a = CaduxCallsPlugin.callNotificationIdFor("call-abc-123");
         int b = CaduxCallsPlugin.callNotificationIdFor("");

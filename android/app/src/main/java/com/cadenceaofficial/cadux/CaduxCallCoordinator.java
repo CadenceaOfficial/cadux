@@ -35,6 +35,10 @@ public final class CaduxCallCoordinator {
     static final long DEFAULT_CALL_RING_TTL_MS = 45_000L;
     static final String EXTRA_HANDOFF_TOKEN = "caduxCallHandoffToken";
     static final String EXTRA_INTERNAL_INTENT_SECRET = "caduxInternalCallSecret";
+    static final String ACTION_OPEN_CALL = "com.cadenceaofficial.cadux.ACTION_OPEN_CALL";
+    static final String EXTRA_CALL_ID = "caduxCallId";
+    static final String EXTRA_CONVERSATION_ID = "caduxConversationId";
+    static final String EXTRA_CALL_ACTION = "caduxCallAction";
     private static final String ACTION_CLAIMS_KEY = "claimed_call_ids";
     private static final String ONGOING_MUTE_CLAIMS_KEY = "ongoing_mute_claims";
     private static final String ONGOING_END_CLAIMS_KEY = "ongoing_end_claims";
@@ -447,8 +451,14 @@ public final class CaduxCallCoordinator {
         String action,
         String handoffToken
     ) {
-        Uri uri = buildOpenCallUri(callId, conversationId, action);
-        Intent intent = new Intent(Intent.ACTION_VIEW, uri, context.getApplicationContext(), MainActivity.class);
+        // Keep call identifiers in explicit, package-scoped extras. A custom URI in Intent data
+        // is interpreted as a launch URL by several WebView/Capacitor integrations and can make
+        // the WebView try to load `cadux://open-call/...` as a page on cold start.
+        Intent intent = new Intent(context.getApplicationContext(), MainActivity.class);
+        intent.setAction(ACTION_OPEN_CALL);
+        intent.putExtra(EXTRA_CALL_ID, callId != null ? callId : "");
+        intent.putExtra(EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
+        intent.putExtra(EXTRA_CALL_ACTION, action != null ? action : "view");
         intent.putExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, true);
         if (handoffToken != null && !handoffToken.isEmpty()) {
             intent.putExtra(EXTRA_HANDOFF_TOKEN, handoffToken);

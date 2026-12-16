@@ -1637,7 +1637,17 @@ export function ChatPage() {
     }
     const hasNewLatest = !conversationChanged && Boolean(latest && latest !== previous.messageId);
     const sentMessageArrived = hasNewLatest && pendingSendScroll.current && latestSenderId === user?.uid;
-    const shouldScroll = conversationChanged || sentMessageArrived || (hasNewLatest && shouldFollowLatest.current);
+    // The optimistic outbox item and its Firestore message share an ID. When Firestore
+    // acknowledges the write, the outbox row is replaced in place, so latest's ID does not
+    // change and the old effect missed the final layout (often leaving a gap below the chat).
+    const confirmedSentMessageAtLatest = pendingSendScroll.current
+      && latestSenderId === user?.uid
+      && visibleMessages.at(-1)?.id === latest
+      && !visibleMessages.at(-1)?.pendingSync;
+    const shouldScroll = conversationChanged
+      || sentMessageArrived
+      || confirmedSentMessageAtLatest
+      || (hasNewLatest && shouldFollowLatest.current);
     if (shouldScroll && messageListRef.current) {
       const list = messageListRef.current;
       shouldFollowLatest.current = true;
@@ -1647,7 +1657,7 @@ export function ChatPage() {
         if (messageListRef.current === list) scrollMessageListToLatest(list, messageScrollFrame);
       });
     }
-    if (sentMessageArrived) pendingSendScroll.current = false;
+    if (confirmedSentMessageAtLatest) pendingSendScroll.current = false;
     lastRenderedMessage.current = { conversationId: selected.id, messageId: latest };
   }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, displayedOutbox, user?.uid]);
 

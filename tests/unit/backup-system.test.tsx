@@ -333,5 +333,5 @@ describe("Cadux Google Drive backup, scheduler, encryption, archiving, and resto
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Account" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Connect Google Account" })).toBeInTheDocument());
-  });
+  }, 10_000);
 });

@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - "V[0-9]*"
+      - "v[0-9]*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag matching android/app/build.gradle versionName (e.g., V0.10)"
+        description: "Release tag matching android/app/build.gradle versionName (e.g., v1.2)"
         required: false
         type: string
       notes:
@@ -61,8 +62,8 @@ jobs:
           else
             RELEASE_TAG="${INPUT_TAG:-$VERSION_NAME}"
           fi
-          if [[ ! "$RELEASE_TAG" =~ ^V[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
-            echo "::error::Release tag '$RELEASE_TAG' must match V<major>.<minor> (for example V0.10)."
+          if [[ ! "$RELEASE_TAG" =~ ^[vV][0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::Release tag '$RELEASE_TAG' must match v<major>.<minor> (for example v1.2)."
             exit 1
           fi
           if [[ "$VERSION_NAME" != "$RELEASE_TAG" ]]; then
@@ -86,6 +87,7 @@ jobs:
           test -n "$CADUX_KEYSTORE_PASSWORD"
           test -n "$CADUX_KEY_ALIAS"
           test -n "$CADUX_KEY_PASSWORD"
+          test -n "$CADUX_GOOGLE_SERVICES_JSON_BASE64"
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -96,6 +98,7 @@ jobs:
           CADUX_KEYSTORE_PASSWORD: ${{ secrets.CADUX_KEYSTORE_PASSWORD }}
           CADUX_KEY_ALIAS: ${{ secrets.CADUX_KEY_ALIAS }}
           CADUX_KEY_PASSWORD: ${{ secrets.CADUX_KEY_PASSWORD }}
+          CADUX_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.CADUX_GOOGLE_SERVICES_JSON_BASE64 }}
 
       - name: Ensure Android SDK 36 components are available
         shell: bash
@@ -117,6 +120,8 @@ jobs:
       - name: Build production web assets and sync Android
         run: |
           set -euo pipefail
+          printf '%s' "$CADUX_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 -d > android/app/google-services.json
+          node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("android/app/google-services.json","utf8")); if(c.project_info?.project_id!=="cadux-22a5d" || !c.client?.some(x=>x.client_info?.android_client_info?.package_name==="com.cadenceaofficial.cadux")){process.exit(2)}'
           npm run android:sync
           if grep -rqE "demo-cadux-22a5d|cadux-emulator|127\.0\.0\.1:9099|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
             echo "::error::Production APK bundle unexpectedly retained emulator code or TEST MODE text."
@@ -139,6 +144,7 @@ jobs:
           VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
           VITE_PUSH_WORKER_URL: ${{ vars.VITE_PUSH_WORKER_URL }}
           VITE_ACCOUNT_DELETION_ENABLED: ${{ vars.VITE_ACCOUNT_DELETION_ENABLED || 'false' }}
+          CADUX_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.CADUX_GOOGLE_SERVICES_JSON_BASE64 }}
 
       - name: Build and verify signed release APK
         shell: bash
@@ -194,11 +200,12 @@ jobs:
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --latest
           else
             if [[ -n "$INPUT_NOTES" ]]; then
-              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --notes "$INPUT_NOTES"
+              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --notes "$INPUT_NOTES" --latest
             else
-              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --generate-notes
+              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --generate-notes --latest
             fi
           fi
 

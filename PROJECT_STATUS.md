@@ -1,5 +1,13 @@
 # Project status
 
+## Android incoming-call reliability and permission prompt (2026-12-16)
+
+- Active branch: `codex/android-locked-call-v1.2`. Local changes prepare the Android v1.2 release (`versionCode 13`, `versionName v1.2`); no source commit or push has been made yet.
+- Root causes found: notification actions encoded call IDs in `cadux://` Intent data, which the Capacitor WebView could treat as a navigation URL; the Android sync script then deleted the packaged `index.html`; and `MainActivity.onCreate()` did not process the original notification Intent on a killed-process cold start.
+- Accept/Decline now use native explicit PendingIntents and safe extras. Locked Accept keeps Keyguard active and exposes a masked call-only surface; Message still requires device authentication. MainActivity handles both cold-start and `onNewIntent()` actions after WebView setup.
+- The Android bundle now retains the production app assets and contains a local Cadux recovery page. Android 14+ checks full-screen-intent permission and offers the official settings page once per app version, with a Settings retry path; notification permission is checked separately.
+- Validation and GitHub v1.2 release status: in progress. No Android device or emulator is attached, so physical Keyguard scenarios cannot be claimed as verified. See `TESTING.md` for executed results and release outcome.
+
 **Updated:** 2026-12-13
 **Working branch:** `codex/cadux-brand-mobile-polish`
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.

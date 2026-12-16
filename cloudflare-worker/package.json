@@ -9,6 +9,6 @@
     "deploy:dry-run": "wrangler deploy --dry-run",
     "types": "wrangler types",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --config ../vitest.worker.config.ts"
+    "test": "cd .. && vitest run --config vitest.worker.config.ts"
   }
 }

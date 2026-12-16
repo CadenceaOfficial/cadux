@@ -51,6 +51,7 @@ import {
   consumePendingAndroidCallAction,
   ensureAndroidCallMediaPermissions,
   enterAndroidCallPictureInPicture,
+  finishAndroidCallOnlyScreen,
   getAndroidCallAudioRouteState,
   isAndroidNative,
   requestAndroidCallBluetoothPermission,
@@ -1625,9 +1626,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
     cleanupMediaAndSignaling(current.callId);
     setActiveCallSynced(null);
 
-    if (!current.callId) return;
+    const finishCallOnlyScreen = () => {
+      if (typeof window !== "undefined" && window.__caduxCallLockScreenOnly) {
+        void finishAndroidCallOnlyScreen();
+      }
+    };
+    if (!current.callId) {
+      finishCallOnlyScreen();
+      return;
+    }
     if (current.role === "caller" && (current.uiState === "calling" || current.uiState === "ringing")) {
       if (activeStart && activeStart.callId === current.callId && !activeStart.recordCommitted) {
+        finishCallOnlyScreen();
         return;
       }
       await cancelCallRecord(current.callId, "cancelled", "cancelled")
@@ -1635,9 +1645,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
           void notifyCallStatusPush(user, current.callId);
         })
         .catch(() => undefined);
+      finishCallOnlyScreen();
       return;
     }
     if (current.role === "callee" && acceptInFlightCallIdRef.current === current.callId) {
+      finishCallOnlyScreen();
       return;
     }
     if (current.uiState === "connecting" || current.uiState === "connected" || current.uiState === "reconnecting") {
@@ -1647,11 +1659,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => undefined);
     }
+    finishCallOnlyScreen();
   }, [cleanupMediaAndSignaling, setActiveCallSynced, user]);
 
   const dismissEndedCall = useCallback(() => {
     cleanupMediaAndSignaling(activeCallRef.current?.callId);
     setActiveCallSynced(null);
+    if (typeof window !== "undefined" && window.__caduxCallLockScreenOnly) {
+      void finishAndroidCallOnlyScreen();
+    }
   }, [cleanupMediaAndSignaling, setActiveCallSynced]);
 
   const toggleMic = useCallback(() => {

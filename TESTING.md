@@ -7,12 +7,17 @@ npm run typecheck
 npm test
 npm run test:rules
 npm run test:e2e:auth
+npm run test:e2e:calls
 npm run test:e2e
 npm run build
 npm run build:pages
 npm run test:e2e:hosting
 npm run test:e2e:pages
 npm run test:all
+npm --prefix cloudflare-worker run typecheck
+npm --prefix cloudflare-worker test
+npm run android:sync
+cd android && ./gradlew testDebugUnitTest assembleRelease --no-daemon
 npm audit --audit-level=moderate
 ```
 
@@ -21,6 +26,7 @@ npm audit --audit-level=moderate
 ## Coverage
 
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection, saved theme restoration.
+- Android JVM unit: incoming-call handoff/claim policy, ringtone policy, notification IDs, avatar URL validation, and full-screen-intent permission prompt version/grant/call suppression policy.
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection/restoration, username normalization/reserved names/suggestions, login/onboarding/legacy username routing, and pending-deletion recovery state.
 - Firestore Rules emulator: atomic onboarding/username reservation, case-insensitive collision, reserved-identity rejection, username transaction changes, under-18 rejection, immutable consent, profile/avatar ownership, conversation and message access, message update/delete boundaries, preview spoofing, expiry-query denial (kept fail-closed), group member profiles, deleted-user blocking, preserved anonymized history for peers, and member-state ownership for read markers, nicknames, and hidden messages.
 - Auth Emulator Playwright: two independent Google-provider accounts, onboarding and case-insensitive username resolution, self/nonexistent username errors, deterministic one-to-one creation, both participants sending and receiving messages, repeat access without duplicate conversations, refresh persistence, per-user unread/read state, nickname privacy and persistence, message grouping, clipboard, personal hiding persistence, sender-only global deletion, right-click/long-press actions, full-screen details at phone size, light/dark switching, logout/account switching, and account-menu access to Profile/Settings/Help/Switch/Sign out. Regression checks cover the right-aligned plus/tooltip, close-and-reopen draft retention, post-send bottom scrolling, mobile composer bounds, and the drawer icon. Responsive checks cover 320px through 1920px plus 667×375 landscape and preserve the desktop rail.
@@ -51,6 +57,16 @@ npm audit --audit-level=moderate
 - Standard builds also emit the existing large messaging chunk and React Router module-directive warnings; existing marketing scripts remain non-module scripts. These warnings did not fail builds.
 
 ## Verification record
+
+### Android incoming-call v1.2 verification (2026-12-16)
+
+- `npm run test:all`: passed. TypeScript check; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; two-account Functions Emulator deletion integration; two-account Auth Emulator browser journey; Firebase Hosting browser / 6 tests; GitHub Pages `/cadux/` browser / 6 tests; standard production build and Pages build.
+- `npm --prefix cloudflare-worker run typecheck && npm --prefix cloudflare-worker test`: passed; TypeScript clean and 1 test file / 2 tests.
+- `npm run test:e2e:calls`: passed; synthetic authenticated peers completed WebRTC voice/video, reject/missed-call, permission-denial, and call-history checks. Emulator warned that TURN lookup timed out because no TURN broker is configured; the peer-call test still passed.
+- `npm run android:sync`: passed and copied `index.html` plus `call-recovery.html` into the native bundle. `./gradlew testDebugUnitTest assembleRelease --no-daemon --console=plain`: passed; 19 Android JVM tests passed and the v1.2 release variant assembled. The local APK is unsigned; the release workflow signs with and checks the existing certificate.
+- APK manifest inspection confirmed application ID `com.cadenceaofficial.cadux`, version code `13`, version name `v1.2`; packaged assets contain the app entry and recovery page.
+- No Android handset or emulator was attached. Lock-screen Accept/Decline, notification permission UI, Android process-kill recovery, and device-specific Keyguard behavior were not physically verified. Automated browser/Functions tests and JVM tests do not substitute for those checks.
+- Release tag and signed GitHub Release status: pending the authorized push/tag workflow. See `PROJECT_STATUS.md` for the final published asset and workflow result.
 
 ### Username availability production fix (2026-12-07)
 
