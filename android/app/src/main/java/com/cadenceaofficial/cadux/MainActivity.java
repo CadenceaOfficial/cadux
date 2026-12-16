@@ -14,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.util.Log;
 import android.util.Rational;
 import android.view.Gravity;
 import android.view.View;
@@ -21,12 +22,15 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
@@ -68,6 +72,9 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean activityForeground = false;
     private PermissionRequest pendingWebRtcPermissionRequest = null;
     private ActivityResultLauncher<String[]> webRtcPermissionLauncher;
+    private FrameLayout webRecoveryOverlay;
+    private TextView webRecoveryDetails;
+    private boolean webRendererGone;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -613,14 +620,12 @@ public class MainActivity extends BridgeActivity {
             Uri url = request.getUrl();
             if (isCapacitorAssetOrigin(url) && request.isForMainFrame()) {
                 String path = url.getPath();
-                if (path == null || path.isEmpty() || "/".equals(path) || "/index.html".equals(path)) {
-                    Uri routerUri = url.buildUpon().path("/site-router.html").build();
-                    return super.shouldInterceptRequest(view, new RewrittenWebResourceRequest(request, routerUri));
-                }
-                String lastSegment = url.getLastPathSegment();
-                if (lastSegment == null || !lastSegment.contains(".")) {
-                    Uri routerUri = url.buildUpon().path("/site-router.html").build();
-                    return super.shouldInterceptRequest(view, new RewrittenWebResourceRequest(request, routerUri));
+                if (path != null && !path.isEmpty() && !"/".equals(path) && !"/index.html".equals(path)) {
+                    String lastSegment = url.getLastPathSegment();
+                    if (lastSegment == null || !lastSegment.contains(".")) {
+                        Uri appIndexUri = url.buildUpon().path("/index.html").build();
+                        return super.shouldInterceptRequest(view, new RewrittenWebResourceRequest(request, appIndexUri));
+                    }
                 }
             }
             return super.shouldInterceptRequest(view, request);
@@ -639,6 +644,9 @@ public class MainActivity extends BridgeActivity {
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
+            if (bridge != null && view == bridge.getWebView() && url != null && isAppOrigin(Uri.parse(url))) {
+                hideWebViewRecovery();
+            }
             if (
                 bridge != null
                 && !isFinishing()
@@ -675,6 +683,198 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             }
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            boolean mainFrame = request != null && request.isForMainFrame();
+            int errorCode = error == null ? 0 : error.getErrorCode();
+            String description = error == null ? "Unknown WebView load error" : String.valueOf(error.getDescription());
+            String failingUrl = request == null ? "" : request.getUrl().toString();
+            logWebViewFailure("load", errorCode, description, failingUrl, mainFrame);
+            if (mainFrame && bridge != null && view == bridge.getWebView()) {
+                showWebViewRecovery(errorCode, description, failingUrl, true);
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            super.onReceivedError(view, errorCode, description, failingUrl);
+            logWebViewFailure("load", errorCode, description, failingUrl, true);
+            if (bridge != null && view == bridge.getWebView()) {
+                showWebViewRecovery(errorCode, description, failingUrl, true);
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+            super.onReceivedHttpError(view, request, response);
+            boolean mainFrame = request != null && request.isForMainFrame();
+            int statusCode = response == null ? 0 : response.getStatusCode();
+            String description = response == null ? "HTTP response error" : response.getReasonPhrase();
+            String failingUrl = request == null ? "" : request.getUrl().toString();
+            logWebViewFailure("HTTP", statusCode, description, failingUrl, mainFrame);
+            if (mainFrame && bridge != null && view == bridge.getWebView()) {
+                showWebViewRecovery(statusCode, "HTTP " + statusCode + " " + description, failingUrl, true);
+            }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            boolean handledByPlugins = super.onRenderProcessGone(view, detail);
+            if (bridge == null || view != bridge.getWebView()) return handledByPlugins;
+            boolean crashed = detail != null && detail.didCrash();
+            int priority = detail == null ? -1 : detail.rendererPriorityAtExit();
+            String description = "WebView renderer " + (crashed ? "crashed" : "was terminated by the system")
+                + " (priority at exit: " + priority + ").";
+            Log.e("CaduxWebView", description + " url=" + view.getUrl());
+            showWebViewRecovery(0, description, view.getUrl(), true);
+            webRendererGone = true;
+            return true;
+        }
+    }
+
+    private void logWebViewFailure(String kind, int code, String description, String url, boolean mainFrame) {
+        String details = kind + " failure code=" + code
+            + " description=" + String.valueOf(description)
+            + " mainFrame=" + mainFrame
+            + " url=" + String.valueOf(url);
+        if (isDebuggableApp() || mainFrame) {
+            Log.e("CaduxWebView", details);
+        }
+    }
+
+    private void showWebViewRecovery(int code, String description, String url, boolean mainFrame) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            ViewGroup content = findViewById(android.R.id.content);
+            if (content == null) return;
+            if (webRecoveryOverlay == null) {
+                webRecoveryOverlay = new FrameLayout(this);
+                webRecoveryOverlay.setBackgroundColor(isLightTheme ? LIGHT_BG : DARK_BG);
+                ScrollView recoveryScroll = new ScrollView(this);
+                recoveryScroll.setFillViewport(true);
+                LinearLayout panel = new LinearLayout(this);
+                panel.setOrientation(LinearLayout.VERTICAL);
+                panel.setGravity(Gravity.CENTER_HORIZONTAL);
+                int horizontalPadding = Math.round(24 * getResources().getDisplayMetrics().density);
+                int verticalPadding = Math.round(28 * getResources().getDisplayMetrics().density);
+                panel.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding);
+
+                TextView title = new TextView(this);
+                title.setText("Cadux could not open");
+                title.setTextColor(isLightTheme ? LIGHT_TEXT : DARK_TEXT);
+                title.setTextSize(24);
+                title.setGravity(Gravity.CENTER);
+                panel.addView(title, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
+
+                TextView message = new TextView(this);
+                message.setText("Your installed app is still available. Retry the packaged app or view the load diagnostics below.");
+                message.setTextColor(isLightTheme ? LIGHT_TEXT : DARK_TEXT);
+                message.setTextSize(15);
+                message.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                messageParams.topMargin = Math.round(12 * getResources().getDisplayMetrics().density);
+                panel.addView(message, messageParams);
+
+                Button retry = new Button(this);
+                retry.setText("Retry loading");
+                retry.setOnClickListener(v -> retryWebView());
+                LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                buttonParams.topMargin = Math.round(24 * getResources().getDisplayMetrics().density);
+                panel.addView(retry, buttonParams);
+
+                Button recover = new Button(this);
+                recover.setText("Reload packaged CADUX");
+                recover.setOnClickListener(v -> recoverPackagedWebApp());
+                panel.addView(recover, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
+
+                Button toggleDetails = new Button(this);
+                toggleDetails.setText("Show error details");
+                panel.addView(toggleDetails, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
+
+                ScrollView detailsScroll = new ScrollView(this);
+                webRecoveryDetails = new TextView(this);
+                webRecoveryDetails.setTextColor(isLightTheme ? LIGHT_TEXT : DARK_TEXT);
+                webRecoveryDetails.setTextSize(12);
+                webRecoveryDetails.setTextIsSelectable(true);
+                int detailsPadding = Math.round(12 * getResources().getDisplayMetrics().density);
+                webRecoveryDetails.setPadding(detailsPadding, detailsPadding, detailsPadding, detailsPadding);
+                detailsScroll.addView(webRecoveryDetails);
+                detailsScroll.setVisibility(View.GONE);
+                toggleDetails.setOnClickListener(v -> {
+                    boolean show = detailsScroll.getVisibility() != View.VISIBLE;
+                    detailsScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+                    toggleDetails.setText(show ? "Hide error details" : "Show error details");
+                });
+                LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(140 * getResources().getDisplayMetrics().density)
+                );
+                panel.addView(detailsScroll, detailsParams);
+
+                recoveryScroll.addView(panel);
+                FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                );
+                webRecoveryOverlay.addView(recoveryScroll, panelParams);
+                content.addView(webRecoveryOverlay, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+            }
+            String safeUrl = url == null ? "(unavailable)" : url;
+            webRecoveryDetails.setText(
+                "Error code: " + code
+                    + "\nDescription: " + String.valueOf(description)
+                    + "\nFailing URL: " + safeUrl
+                    + "\nMain document: " + (mainFrame ? "yes" : "no")
+            );
+            webRecoveryOverlay.setVisibility(View.VISIBLE);
+            webRecoveryOverlay.bringToFront();
+        });
+    }
+
+    private void retryWebView() {
+        if (webRendererGone) {
+            recreate();
+            return;
+        }
+        if (bridge != null) bridge.reload();
+    }
+
+    private void recoverPackagedWebApp() {
+        if (webRendererGone) {
+            recreate();
+            return;
+        }
+        if (bridge != null) {
+            bridge.setServerAssetPath("public");
+        }
+    }
+
+    private void hideWebViewRecovery() {
+        webRendererGone = false;
+        if (webRecoveryOverlay != null) {
+            webRecoveryOverlay.setVisibility(View.GONE);
         }
     }
 

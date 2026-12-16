@@ -585,6 +585,7 @@ describe("Firestore authorization rules", () => {
     const orderedPermQuery = query(
       collection(dbA, "conversations", "ordered-perm-test", "messages"),
       where("neverExpires", "==", true),
+      where("expiresAt", "==", null),
       orderBy("createdAt", "desc"),
       limit(100),
     );

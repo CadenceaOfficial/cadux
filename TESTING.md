@@ -12,11 +12,16 @@ npm run build
 npm run build:pages
 npm run test:e2e:hosting
 npm run test:e2e:pages
+npm run android:sync
+npm run android:apk:debug
+(cd android && ./gradlew testDebugUnitTest)
 npm run test:all
 npm audit --audit-level=moderate
 ```
 
 `npm run test:all` runs type checking, unit tests, Firestore Rules emulator tests, Auth Emulator sign-in/onboarding checks, Firebase Hosting route/header browser checks, and GitHub Pages `/cadux/` artifact checks.
+
+`npm run android:sync` builds the dedicated Android app shell, synchronizes it into Capacitor's local asset directory, and verifies that `index.html`, all local HTML/CSS asset references, and the packaged Capacitor config are valid. It also guards against using the promotional homepage or a development server URL as the Android entry. The 20-launch cold/warm lifecycle and notification-entry smoke run requires a connected Android device or configured emulator.
 
 ## Coverage
 
@@ -28,6 +33,13 @@ npm audit --audit-level=moderate
 - Firebase Hosting Playwright: public/legal/support route rendering, `/app` auth guard when config is absent, reachable mobile public navigation with both app entry links, shared brand token values in both themes, supplied logo rendering, theme persistence, configured headers, and marketing/public/login fit at 320×568, 375×812, 430×932, 768×1024, 1024×1366, 1366×768, 1440×900, and 1920×1080.
 - Hosting emulator: route rewrites and configured CSP, HSTS, frame, content-type, and referrer headers are exercised against the built artifact; it does not contact production Firebase.
 - GitHub Pages Playwright: builds at `/cadux/` and checks Open Web App, Sign In, the Download web entry, mobile-menu navigation, dynamic app route fallback through `404.html`, and successful favicon, Apple touch, and PWA icon asset requests. Production-origin OAuth remains untested; emulator Google OAuth is covered by the Auth Emulator browser test.
+
+### Message preview/chat consistency (2026-12-16)
+
+- Root cause: the production message listener queried permanent messages with `neverExpires == true` and `orderBy(createdAt desc)`, which requires a composite index absent from production. The read-only index listing showed the available READY message index includes `neverExpires`, `expiresAt`, and `createdAt`. The conversation preview and message are committed atomically, so the sidebar could show a confirmed preview while the independent chat query failed.
+- The permanent-message query now also filters `expiresAt == null`, matching the already-deployed composite index. The chat additionally watches the actual Firestore document named by the conversation's `lastMessageId` and merges that document with query results; it never renders preview text as a message. Missing/unreadable latest-document references are surfaced as an inline error, and diagnostics include the conversation/message IDs but not message text.
+- Regression coverage reproduces a conversation preview pointing at a valid message outside the bounded 100-message query, verifies the message appears from its Firestore document, and exercises bidirectional rapid sends, a 4,000-character message, navigation away immediately after send, sender-offline retry, recipient-offline reconnect, client reloads, and exactly-once persistence.
+- `npm run test:e2e:messages`: passed with two authenticated emulator accounts. `npm test -- --maxWorkers=1`: passed (14 files / 75 tests). `npm run build` and `npm run typecheck`: passed. A parallel `npm test` run hit two unrelated 5-second timeouts in `backup-system.test.tsx`; the serial suite passed. No Firestore deployment, APK publication, release tag, or merge was performed.
 
 ## Current follow-up verification (2026-12-13)
 

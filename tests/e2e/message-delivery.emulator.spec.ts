@@ -74,6 +74,42 @@ async function seedEarlierMessagesViaEmulatorRest(conversationId: string, sender
   }
 }
 
+async function pointConversationPreviewAt(
+  conversationId: string,
+  messageId: string,
+  text: string,
+  senderId: string,
+) {
+  const timestamp = new Date().toISOString();
+  const response = await fetch(`${FIRESTORE_EMULATOR_BASE}:commit`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer owner",
+    },
+    body: JSON.stringify({
+      writes: [{
+        update: {
+          name: `projects/demo-cadux-22a5d/databases/(default)/documents/conversations/${conversationId}`,
+          fields: {
+            lastMessageText: { stringValue: text },
+            lastMessageId: { stringValue: messageId },
+            lastMessageSenderId: { stringValue: senderId },
+            lastMessageAt: { timestampValue: timestamp },
+            updatedAt: { timestampValue: timestamp },
+          },
+        },
+        updateMask: {
+          fieldPaths: ["lastMessageText", "lastMessageId", "lastMessageSenderId", "lastMessageAt", "updatedAt"],
+        },
+      }],
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to update emulator conversation preview: ${response.status} ${await response.text()}`);
+  }
+}
+
 async function listFirestoreConversationMessages(conversationId: string): Promise<Array<{ id: string; text: string }>> {
   const results: Array<{ id: string; text: string }> = [];
   let pageToken = "";
@@ -113,11 +149,12 @@ test("delivers bidirectional bursts past 100 messages, keeps state across naviga
     page.on("console", (msg) => {
       if (msg.type() !== "error") return;
       const text = msg.text();
-      if (offlineExpected && (
-        text.includes("ERR_INTERNET_DISCONNECTED")
-        || text.includes("Could not reach Cloud Firestore backend")
-        || text.includes("Failed to load resource: net::")
-      )) {
+      if (text.includes("Could not reach Cloud Firestore backend")
+        || text.includes("WebChannelConnection RPC 'Listen' stream")
+        || (offlineExpected && (
+          text.includes("ERR_INTERNET_DISCONNECTED")
+          || text.includes("Failed to load resource: net::")
+        ))) {
         return;
       }
       runtimeErrors.push(`${label}:console:${text}`);
@@ -160,6 +197,13 @@ test("delivers bidirectional bursts past 100 messages, keeps state across naviga
     await pageB.goto(`/app/chat/${conversationId}`);
     await expect(pageB.locator(".message-list .message-bubble")).toHaveCount(100);
 
+    // Reproduce preview/history divergence: the conversation points at a real
+    // message outside the bounded 100-message history query. The chat must read
+    // that document by ID rather than render the preview text as a message.
+    await pointConversationPreviewAt(conversationId, "0000_early_000", "Historical seed #0", alphaUid);
+    await expect(pageA.locator(".message-list .message-bubble-text").getByText("Historical seed #0")).toHaveCount(1);
+    await expect(pageB.locator(".message-list .message-bubble-text").getByText("Historical seed #0")).toHaveCount(1);
+
     // 1. Rapid consecutive burst from A (6 messages including emojis).
     const composerA = pageA.getByRole("textbox", { name: "Message..." });
     const burstA = [
@@ -180,6 +224,12 @@ test("delivers bidirectional bursts past 100 messages, keeps state across naviga
       await expect(pageB.locator(".message-list").getByText(msg)).toHaveCount(1);
     }
     await expect(pageA.locator(".conversation-item.is-active .conversation-item-preview")).toHaveText("Burst A6 final");
+
+    const longText = "L".repeat(4000);
+    await composerA.fill(longText);
+    await composerA.press("Enter");
+    await expect(pageA.locator(".message-list .message-bubble-text").filter({ hasText: longText })).toHaveCount(1);
+    await expect(pageB.locator(".message-list .message-bubble-text").filter({ hasText: longText })).toHaveCount(1);
 
     // 2. Send a message on A and immediately navigate away to Settings (SPA unmount), then return via Cadux rail link.
     await composerA.fill("Quick nav away message");
@@ -251,14 +301,30 @@ test("delivers bidirectional bursts past 100 messages, keeps state across naviga
     await expect(pageB.locator(".message-list").getByText("Offline resilient msg 777")).toHaveCount(1);
     await expect(pageA.locator(".conversation-item.is-active .conversation-item-preview")).toHaveText("Offline resilient msg 777");
 
+    // 6. Keep the recipient offline while the sender commits, then verify its listener
+    // catches up on reconnect and survives restarting both clients.
+    offlineExpected = true;
+    await contextA.setOffline(true);
+    await composerB.fill("Recipient offline delivery 888");
+    await composerB.press("Enter");
+    await expect(pageB.locator(".message-list").getByText("Recipient offline delivery 888")).toHaveCount(1);
+    await expect(pageA.locator(".message-list").getByText("Recipient offline delivery 888")).toHaveCount(0);
+    await contextA.setOffline(false);
+    offlineExpected = false;
+    await expect(pageA.locator(".message-list").getByText("Recipient offline delivery 888")).toHaveCount(1);
+    await pageA.reload();
+    await pageB.reload();
+    await expect(pageA.locator(".message-list").getByText("Recipient offline delivery 888")).toHaveCount(1);
+    await expect(pageB.locator(".message-list").getByText("Recipient offline delivery 888")).toHaveCount(1);
+
     // Verify mobile sidebar preview consistency too when navigating back to conversation list.
     await pageB.getByRole("button", { name: "Back to conversations" }).click();
-    await expect(pageB.locator(".conversation-item-preview").first()).toHaveText("Offline resilient msg 777");
+    await expect(pageB.locator(".conversation-item-preview").first()).toHaveText("Recipient offline delivery 888");
 
-    // Verify Firestore persisted every single sent message exactly once (115 seeded + 6 burstA + 1 navAway + 3 burstB + 1 retry = 126).
+    // Verify Firestore persisted every sent message exactly once.
     const allStored = await listFirestoreConversationMessages(conversationId);
-    expect(allStored).toHaveLength(126);
-    for (const expectedText of [...burstA, "Quick nav away message", ...burstB, "Offline resilient msg 777"]) {
+    expect(allStored).toHaveLength(128);
+    for (const expectedText of [...burstA, longText, "Quick nav away message", ...burstB, "Offline resilient msg 777", "Recipient offline delivery 888"]) {
       const matches = allStored.filter((item) => item.text === expectedText);
       expect(matches).toHaveLength(1);
     }

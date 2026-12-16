@@ -27,6 +27,10 @@ npm run dev
 
 The marketing homepage works without Firebase configuration. Messaging routes show setup instructions until Firebase client values are provided.
 
+## Android app
+
+The Android build uses a dedicated Vite target: Capacitor packages the local React app shell as `assets/public/index.html`, not the promotional homepage. `npm run android:sync` builds and synchronizes that shell, then checks the packaged entry point, local asset references, and absence of a development-server URL. `npm run android:apk:debug` builds a debug APK; a connected Android device or emulator is required for launch and lifecycle testing.
+
 For local Firebase development, copy `.env.example` to `.env.local`. It is configured for the local Auth and Firestore emulators (`demo-cadux-22a5d`). Start them in another terminal:
 
 ```sh

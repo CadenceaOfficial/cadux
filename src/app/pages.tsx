@@ -34,6 +34,7 @@ import {
   sendMessage,
   subscribeConnectedNotes,
   subscribeConversations,
+  subscribeMessageById,
   subscribeConversationReadReceipts,
   subscribeMessages,
   subscribeConversationViewStates,
@@ -1268,11 +1269,13 @@ export function ChatPage() {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [profiles, setProfiles] = useState<Record<string, UserProfile>>({});
   const [loading, setLoading] = useState(true);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messageQueryResults, setMessageQueryResults] = useState<ChatMessage[]>([]);
+  const [latestMessage, setLatestMessage] = useState<{ conversationId: string; messageId: string; message: ChatMessage | null } | null>(null);
   const [messageLoading, setMessageLoading] = useState(false);
   const [messagesConversationId, setMessagesConversationId] = useState("");
   const [error, setError] = useState("");
   const [messageError, setMessageError] = useState("");
+  const [latestMessageError, setLatestMessageError] = useState("");
   const [draft, setDraft] = useState("");
   const [detailsDesktopOpen, setDetailsDesktopOpen] = useState(true);
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
@@ -1356,6 +1359,19 @@ export function ChatPage() {
   }, [conversations, memberStates, profiles, user]);
 
   const selected = conversations.find((conversation) => conversation.id === conversationId);
+  const messages = useMemo(() => {
+    const merged = new Map(messageQueryResults.map((message) => [message.id, message]));
+    if (latestMessage?.message
+      && latestMessage.conversationId === conversationId
+      && latestMessage.messageId === selected?.lastMessageId) {
+      merged.set(latestMessage.message.id, latestMessage.message);
+    }
+    return Array.from(merged.values()).sort((left, right) => {
+      const leftMs = left.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+      const rightMs = right.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+      return leftMs - rightMs || left.id.localeCompare(right.id);
+    });
+  }, [messageQueryResults, latestMessage, conversationId, selected?.lastMessageId]);
   const nicknames = selected ? memberStates[selected.id]?.nicknames ?? {} : {};
   const hiddenMessageIds = useMemo(() => new Set(selected ? memberStates[selected.id]?.hiddenMessageIds ?? [] : []), [selected?.id, memberStates]);
   const outboxForConversation = useMemo(() => {
@@ -1605,15 +1621,42 @@ export function ChatPage() {
   }, [user?.uid, conversationId, messagesConversationId, messages]);
 
   useEffect(() => {
-    if (!conversationId || !selectedId) { setMessages([]); setMessagesConversationId(""); return; }
-    setMessages([]); setMessagesConversationId("");
+    if (!conversationId || !selectedId) { setMessageQueryResults([]); setMessagesConversationId(""); return; }
+    setMessageQueryResults([]); setMessagesConversationId("");
     setMessageLoading(true); setMessageError("");
-    return subscribeMessages(conversationId, selectedDisappearingSeconds, (items) => { setMessages(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
+    return subscribeMessages(conversationId, selectedDisappearingSeconds, (items) => { setMessageQueryResults(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
       if (import.meta.env.DEV) console.error("[cadux] message subscription failed", caught);
       setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again."));
       setMessageLoading(false);
     });
   }, [conversationId, selectedId, selectedDisappearingSeconds]);
+
+  useEffect(() => {
+    const latestMessageId = selected?.lastMessageId;
+    if (!conversationId || !selectedId || !latestMessageId
+      || selectedDisappearingSeconds > 0 || selected?.lastMessageText === "Disappearing message") {
+      setLatestMessage(null);
+      setLatestMessageError("");
+      return undefined;
+    }
+    let active = true;
+    setLatestMessage(null);
+    const unsubscribe = subscribeMessageById(conversationId, latestMessageId, (message) => {
+      if (!active) return;
+      setLatestMessage({ conversationId, messageId: latestMessageId, message });
+      setLatestMessageError(!message && selected?.lastMessageText !== "Message deleted"
+        ? "The latest message referenced by this conversation could not be loaded."
+        : "");
+    }, (caught) => {
+      if (!active) return;
+      if (import.meta.env.DEV) console.error("[cadux] latest message verification failed", caught);
+      setLatestMessageError(errorText(caught, "Could not verify the latest message."));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [conversationId, selectedId, selected?.lastMessageId, selected?.lastMessageText, selectedDisappearingSeconds]);
 
   useEffect(() => {
     if (!conversationId || !selectedId) { setReadReceipts({}); return; }
@@ -1755,7 +1798,7 @@ export function ChatPage() {
     if (!selectedId || selectedDisappearingSeconds === 0) return;
     const interval = window.setInterval(() => {
       const now = Date.now();
-      setMessages((current) => current.filter((message) => message.neverExpires || (message.expiresAt?.toMillis() ?? 0) > now));
+      setMessageQueryResults((current) => current.filter((message) => message.neverExpires || (message.expiresAt?.toMillis() ?? 0) > now));
     }, 5000);
     return () => window.clearInterval(interval);
   }, [selectedId, selectedDisappearingSeconds]);
@@ -2257,6 +2300,7 @@ export function ChatPage() {
                 ))}
               </div>
               {messageError && <p className="inline-error chat-inline-feedback" role="alert">{messageError}</p>}
+              {latestMessageError && <p className="inline-error chat-inline-feedback" role="alert">{latestMessageError}</p>}
               {durationError && <p className="inline-error chat-inline-feedback" role="alert">{durationError}</p>}
               {attachNoticeOpen && (
                 <div className="file-sharing-status" role="status">

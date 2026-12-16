@@ -75,6 +75,7 @@ describe("Firestore chat query index requirements", () => {
 
     expect(firestoreMocks.queryPlan?.constraints).toEqual([
       { kind: "where", args: ["neverExpires", "==", true] },
+      { kind: "where", args: ["expiresAt", "==", null] },
       { kind: "orderBy", args: ["createdAt", "desc"] },
       { kind: "limit", count: 100 },
     ]);

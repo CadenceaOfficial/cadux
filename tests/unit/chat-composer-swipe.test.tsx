@@ -117,6 +117,7 @@ vi.mock("../../src/firebase/firestore", () => ({
   saveConversationNickname: async () => undefined,
   saveTheme: async () => undefined,
   sendMessage: chatMocks.sendMessage,
+  subscribeMessageById: () => () => undefined,
   subscribeConnectedNotes: (_u: unknown, _c: unknown, cb: (n: Record<string, never>) => void) => { cb({}); return () => undefined; },
   subscribeConversations: (_uid: string, cb: (items: unknown[]) => void) => {
     cb([{

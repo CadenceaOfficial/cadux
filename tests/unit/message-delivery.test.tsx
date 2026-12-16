@@ -11,6 +11,9 @@ const deliveryMocks = vi.hoisted(() => ({
   sendShouldReject: false,
   sendCalls: [] as Array<{ conversationId: string; userId: string; text: string; options?: { messageId?: string; isRetry?: boolean } }>,
   onMessagesCallback: null as ((msgs: unknown[]) => void) | null,
+  onConversationsCallback: null as ((items: unknown[]) => void) | null,
+  latestMessageCallback: null as ((message: unknown) => void) | null,
+  latestMessageId: null as string | null,
 }));
 
 vi.mock("../../src/firebase/client", () => ({
@@ -95,9 +98,14 @@ vi.mock("../../src/firebase/firestore", () => ({
     }
     return { messageId: options?.messageId ?? "fallback", deduplicated: false };
   }),
+  subscribeMessageById: (_conversationId: string, messageId: string, cb: (message: unknown) => void) => {
+    deliveryMocks.latestMessageId = messageId;
+    deliveryMocks.latestMessageCallback = cb;
+    return () => undefined;
+  },
   subscribeConnectedNotes: (_u: unknown, _c: unknown, cb: (n: Record<string, never>) => void) => { cb({}); return () => undefined; },
   subscribeConversations: (_uid: string, cb: (items: unknown[]) => void) => {
-    cb([{
+    const items = [{
       id: "dm_ab",
       kind: "direct",
       title: "",
@@ -110,7 +118,9 @@ vi.mock("../../src/firebase/firestore", () => ({
       lastMessageSenderId: "",
       lastMessageAt: null,
       disappearingAfterSeconds: 0,
-    }]);
+    }];
+    deliveryMocks.onConversationsCallback = cb;
+    cb(items);
     return () => undefined;
   },
   subscribeConversationReadReceipts: (_id: string, cb: (r: Record<string, never>) => void) => { cb({}); return () => undefined; },
@@ -134,6 +144,9 @@ beforeEach(() => {
   deliveryMocks.sendShouldReject = false;
   deliveryMocks.sendCalls = [];
   deliveryMocks.onMessagesCallback = null;
+  deliveryMocks.onConversationsCallback = null;
+  deliveryMocks.latestMessageCallback = null;
+  deliveryMocks.latestMessageId = null;
 });
 
 function renderChatRoute() {
@@ -147,6 +160,48 @@ function renderChatRoute() {
 }
 
 describe("Message delivery outbox, failed state, and idempotent retry", () => {
+  it("loads the actual latest Firestore message when the bounded conversation query omits its document", async () => {
+    renderChatRoute();
+
+    const text = "Persisted message missing from the history query";
+    await waitFor(() => expect(deliveryMocks.onConversationsCallback).not.toBeNull());
+    deliveryMocks.onConversationsCallback?.([{
+      id: "dm_ab",
+      kind: "direct",
+      title: "",
+      memberIds: ["user-a", "peer-b"],
+      createdBy: "user-a",
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+      lastMessageText: text,
+      lastMessageId: "m_latest",
+      lastMessageSenderId: "peer-b",
+      lastMessageAt: Timestamp.now(),
+      disappearingAfterSeconds: 0,
+    }]);
+
+    await waitFor(() => expect(deliveryMocks.latestMessageId).toBe("m_latest"));
+    expect(document.querySelector(".message-list .message-bubble-text")).toBeNull();
+
+    deliveryMocks.latestMessageCallback?.(null);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+
+    deliveryMocks.latestMessageCallback?.({
+      id: "m_latest",
+      senderId: "peer-b",
+      text,
+      createdAt: Timestamp.now(),
+      neverExpires: true,
+      expiresAt: null,
+      pendingSync: false,
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector(".message-list .message-bubble-text")?.textContent).toBe(text);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("preserves failed messages in chat outbox without corrupting next drafts and reuses the same messageId on retry", async () => {
     const user = userEvent.setup();
     deliveryMocks.sendShouldReject = true;

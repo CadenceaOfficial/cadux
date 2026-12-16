@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
@@ -70,21 +70,49 @@ function copyMarketingAssets(base: string) {
   };
 }
 
+function copyAndroidAssets() {
+  return {
+    name: "cadux-copy-android-runtime-assets",
+    async closeBundle() {
+      const root = process.cwd();
+      const output = path.join(root, "dist");
+      const appShell = path.join(output, "site-router.html");
+      await cp(appShell, path.join(output, "index.html"));
+      await unlink(appShell);
+      await cp(path.join(root, "assets"), path.join(output, "assets"), { recursive: true });
+      await cp(path.join(root, "css"), path.join(output, "css"), { recursive: true });
+      await mkdir(path.join(output, "js"), { recursive: true });
+      await cp(path.join(root, "js", "head.js"), path.join(output, "js", "head.js"));
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const base = env.VITE_BASE_PATH?.trim() || "/";
+  const isAndroidBuild = env.VITE_BUILD_TARGET === "android";
+  const base = isAndroidBuild ? "/" : env.VITE_BASE_PATH?.trim() || "/";
+  const buildInput: Record<string, string> = isAndroidBuild
+    ? {
+        index: path.resolve(process.cwd(), "site-router.html"),
+        authBridge: path.resolve(process.cwd(), "auth-bridge.html"),
+        driveAuthCallback: path.resolve(process.cwd(), "drive-auth-callback.html"),
+      }
+    : {
+        marketing: path.resolve(process.cwd(), "index.html"),
+        router: path.resolve(process.cwd(), "site-router.html"),
+        authBridge: path.resolve(process.cwd(), "auth-bridge.html"),
+        driveAuthCallback: path.resolve(process.cwd(), "drive-auth-callback.html"),
+      };
   return {
     base: base.endsWith("/") ? base : `${base}/`,
     publicDir: false,
-    plugins: [routeFallback(), copyMarketingAssets(base.endsWith("/") ? base : `${base}/`)],
+    plugins: [
+      routeFallback(),
+      isAndroidBuild ? copyAndroidAssets() : copyMarketingAssets(base.endsWith("/") ? base : `${base}/`),
+    ],
     build: {
       rollupOptions: {
-        input: {
-          marketing: path.resolve(process.cwd(), "index.html"),
-          router: path.resolve(process.cwd(), "site-router.html"),
-          authBridge: path.resolve(process.cwd(), "auth-bridge.html"),
-          driveAuthCallback: path.resolve(process.cwd(), "drive-auth-callback.html"),
-        },
+        input: buildInput,
       },
     },
     test: {

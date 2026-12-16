@@ -531,6 +531,7 @@ export function subscribeMessages(
   const permanentQuery = query(
     base,
     where("neverExpires", "==", true),
+    where("expiresAt", "==", null),
     orderBy("createdAt", "desc"),
     limit(100),
   );
@@ -556,7 +557,7 @@ export function subscribeMessages(
           attempt: 1,
           durationMs: 0,
           code: "messages-sync",
-          message: `conv=${conversationId} count=${snapshot.docs.length} pending=${snapshot.metadata?.hasPendingWrites ? 1 : 0}`,
+          message: `conv=${conversationId} count=${snapshot.docs.length} newest=${snapshot.docs[0]?.id ?? "none"} pending=${snapshot.metadata?.hasPendingWrites ? 1 : 0}`,
         });
       }
       const messageTimeOrder = (message: ChatMessage): number =>
@@ -565,6 +566,49 @@ export function subscribeMessages(
         (messageTimeOrder(left) - messageTimeOrder(right)) || left.id.localeCompare(right.id)));
     }, onReconnectError);
   }, onError, "subscribeMessages");
+}
+
+export function subscribeMessageById(
+  conversationId: string,
+  messageId: string,
+  onValue: (message: ChatMessage | null) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  if (!conversationId || conversationId.includes("/") || !/^[A-Za-z0-9_-]{1,128}$/.test(messageId)) {
+    onError(new Error("The latest message reference is invalid."));
+    return () => undefined;
+  }
+  const messageRef = doc(requireFirestore(), "conversations", conversationId, "messages", messageId);
+  return subscribeWithReconnect((onReconnectError) => onSnapshot(
+    messageRef,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        recordConnectionDiagnostic({
+          stage: "firestore-sync",
+          status: "ok",
+          attempt: 1,
+          durationMs: 0,
+          code: "latest-message-missing",
+          message: `conv=${conversationId} msg=${messageId}`,
+        });
+        onValue(null);
+        return;
+      }
+      const data = snapshot.data({ serverTimestamps: "estimate" }) as Omit<ChatMessage, "id">;
+      const pendingSync = Boolean(snapshot.metadata?.hasPendingWrites);
+      recordConnectionDiagnostic({
+        stage: "firestore-sync",
+        status: "ok",
+        attempt: 1,
+        durationMs: 0,
+        code: "latest-message-sync",
+        message: `conv=${conversationId} msg=${messageId} permanent=${data.neverExpires === true ? 1 : 0} pending=${pendingSync ? 1 : 0}`,
+      });
+      onValue(data.neverExpires === true ? { id: snapshot.id, ...data, pendingSync } : null);
+    },
+    onReconnectError,
+  ), onError, "subscribeLatestMessage");
 }
 
 export interface ConversationViewState {
@@ -975,8 +1019,8 @@ export async function fetchConversationMessagesHistory(
 
   while (collected.size < maxMessages) {
     const pageQuery: Query<DocumentData> = cursor
-      ? query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), startAfter(cursor), limit(100))
-      : query(base, where("neverExpires", "==", true), orderBy("createdAt", "desc"), limit(100));
+      ? query(base, where("neverExpires", "==", true), where("expiresAt", "==", null), orderBy("createdAt", "desc"), startAfter(cursor), limit(100))
+      : query(base, where("neverExpires", "==", true), where("expiresAt", "==", null), orderBy("createdAt", "desc"), limit(100));
     const snapshot: QuerySnapshot<DocumentData> = await getDocs(pageQuery);
     if (snapshot.empty) break;
     for (const item of snapshot.docs) {
@@ -1015,6 +1059,7 @@ export async function pruneArchivedOwnMessagesFromConversation(options: {
   const latestSnap = await getDocs(query(
     collection(db, "conversations", conversationId, "messages"),
     where("neverExpires", "==", true),
+    where("expiresAt", "==", null),
     orderBy("createdAt", "desc"),
     limit(Math.max(1, Math.min(100, retainLatestCount))),
   ));
