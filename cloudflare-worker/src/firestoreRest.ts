@@ -92,7 +92,6 @@ export async function getFirestoreDocument(
 export function parseCallDocument(
   callId: string,
   doc: { exists: boolean; createTime?: string; data: Record<string, unknown> },
-  fallbackNowMs: number,
 ): FirestoreCallDocument | null {
   if (!doc.exists) return null;
   const data = doc.data;
@@ -105,7 +104,7 @@ export function parseCallDocument(
     ? data.participantIds.filter((item): item is string => typeof item === "string" && item.length > 0)
     : [];
 
-  let createdAtMs = fallbackNowMs;
+  let createdAtMs = 0;
   if (typeof data.createdAt === "string") {
     const parsed = Date.parse(data.createdAt);
     if (Number.isFinite(parsed)) createdAtMs = parsed;
@@ -113,6 +112,8 @@ export function parseCallDocument(
     const parsed = Date.parse(doc.createTime);
     if (Number.isFinite(parsed)) createdAtMs = parsed;
   }
+  // Do not turn a malformed record without a server timestamp into a fresh call.
+  if (createdAtMs <= 0) return null;
 
   return {
     callId,
@@ -244,6 +245,16 @@ export async function acquireFirestoreIdempotencyLock(
     return { acquired: false };
   }
   throw new Error(`firestore_lock_commit_http_${response.status}`);
+}
+
+export async function releaseFirestoreIdempotencyLock(
+  projectId: string,
+  accessToken: string,
+  lockId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const docName = documentResourceName(projectId, `push_dispatch_locks/${lockId}`);
+  await deleteFirestoreDocumentsBatch(projectId, accessToken, [docName], fetchImpl);
 }
 
 export async function deleteFirestoreDocumentsBatch(

@@ -18,6 +18,7 @@ export function buildIncomingCallMessages(
   callerProfile: FirestoreCallerProfile,
   recipientTokens: FirestoreNotificationTokenRecord[],
   callerTokens: FirestoreNotificationTokenRecord[],
+  nowMs = Date.now(),
 ): OutboundFcmV1Message[] {
   const callerTokenSet = new Set(callerTokens.map((item) => item.token));
   const seenTokens = new Set<string>();
@@ -54,8 +55,7 @@ export function buildIncomingCallMessages(
             data: dataPayload,
             android: {
               priority: "HIGH",
-              ttl: "40s",
-              collapse_key: safeCollapseKey("incoming_call", call.callId),
+              ttl: `${Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000))}s`,
             },
           },
         },
@@ -196,32 +196,74 @@ export async function dispatchFcmMessagesWithCleanup(
 
   const outcomes = await Promise.allSettled(
     messages.map(async (item) => {
-      const response = await fetchImpl(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(item.payload),
-      });
-      if (response.ok) {
-        // Consume/cancel small response body cleanly to avoid dangling streams.
-        await response.body?.cancel().catch(() => undefined);
-        return { ok: true as const, item };
+      const startedAt = Date.now();
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        let response: Response;
+        try {
+          console.log(JSON.stringify({
+            message: "call_delivery_stage",
+            stage: "fcm_send_started",
+            operation,
+            callId,
+            wallMs: Date.now(),
+            attempt,
+            tokenDocId: item.tokenDocId,
+          }));
+          response = await fetchImpl(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify(item.payload),
+          });
+        } catch (error) {
+          if (attempt === 1) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            continue;
+          }
+          throw error;
+        }
+        if (response.ok) {
+          let messageName = "";
+          try {
+            const ack = await response.json() as { name?: unknown };
+            if (typeof ack.name === "string") messageName = ack.name;
+          } catch {
+            // A 2xx response still means FCM accepted the message; retain timing if its body is absent.
+          }
+          return { ok: true as const, item, messageName, durationMs: Date.now() - startedAt };
+        }
+        const errText = await response.text().catch(() => "");
+        if (attempt === 1 && (response.status === 429 || response.status >= 500)) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          continue;
+        }
+        return { ok: false as const, status: response.status, errText, item };
       }
-      const errText = await response.text().catch(() => "");
-      return { ok: false as const, status: response.status, errText, item };
+      throw new Error("fcm_send_attempts_exhausted");
     }),
   );
 
   for (const outcome of outcomes) {
     if (outcome.status === "rejected") {
       failed += 1;
+      console.warn(JSON.stringify({ message: "fcm_send_transport_failed", operation, callId }));
       continue;
     }
     if (outcome.value.ok) {
       sent += 1;
+      console.log(JSON.stringify({
+        message: "call_delivery_stage",
+        stage: "fcm_accepted",
+        operation,
+        callId,
+        wallMs: Date.now(),
+        fcmMessageId: outcome.value.messageName,
+        fcmRequestDurationMs: outcome.value.durationMs,
+        tokenDocId: outcome.value.item.tokenDocId,
+      }));
     } else {
       failed += 1;
       const { status, errText, item } = outcome.value;

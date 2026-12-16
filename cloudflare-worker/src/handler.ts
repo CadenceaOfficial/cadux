@@ -10,6 +10,7 @@ import {
   getFirestoreDocument,
   listUserNotificationTokens,
   parseCallDocument,
+  releaseFirestoreIdempotencyLock,
 } from "./firestoreRest";
 import { getGoogleAccessToken } from "./googleAuth";
 import type { WorkerDependencies, WorkerRuntimeEnv } from "./types";
@@ -141,6 +142,7 @@ export async function handlePushWorkerRequest(
   env: WorkerRuntimeEnv,
   deps?: WorkerDependencies,
 ): Promise<Response> {
+  const requestStartedAt = Date.now();
   const fetchImpl = deps?.fetchImpl ?? fetch;
   const nowMs = deps?.nowMs ?? (() => Date.now());
   const url = new URL(request.url);
@@ -184,6 +186,21 @@ export async function handlePushWorkerRequest(
     return jsonResponse({ error: "Not found." }, 404, corsHeaders);
   }
 
+  // The body is capped at 8 KiB and parsed before auth only to correlate timings;
+  // no fields are acted on until the Firebase identity has been verified.
+  let requestBody: Record<string, unknown>;
+  try {
+    requestBody = await readBoundedJson(request);
+  } catch (bodyErr) {
+    const code = bodyErr instanceof Error && bodyErr.message === "payload_too_large" ? 413 : 400;
+    return jsonResponse({ error: "Invalid request payload." }, code, corsHeaders);
+  }
+  const callId = typeof requestBody.callId === "string" ? requestBody.callId.trim() : "";
+  if (!CALL_ID_PATTERN.test(callId)) {
+    return jsonResponse({ error: "Invalid call identifier." }, 400, corsHeaders);
+  }
+  console.log(JSON.stringify({ message: "call_delivery_stage", stage: "worker_request_received", callId, wallMs: Date.now() }));
+
   const bearerToken = extractBearerToken(request);
   if (!bearerToken) {
     return jsonResponse({ error: "Authentication required." }, 401, corsHeaders);
@@ -211,19 +228,7 @@ export async function handlePushWorkerRequest(
     );
     return jsonResponse({ error: "Invalid or expired Firebase ID token." }, 401, corsHeaders);
   }
-
-  let requestBody: Record<string, unknown>;
-  try {
-    requestBody = await readBoundedJson(request);
-  } catch (bodyErr) {
-    const code = bodyErr instanceof Error && bodyErr.message === "payload_too_large" ? 413 : 400;
-    return jsonResponse({ error: "Invalid request payload." }, code, corsHeaders);
-  }
-
-  const callId = typeof requestBody.callId === "string" ? requestBody.callId.trim() : "";
-  if (!CALL_ID_PATTERN.test(callId)) {
-    return jsonResponse({ error: "Invalid call identifier." }, 400, corsHeaders);
-  }
+  console.log(JSON.stringify({ message: "call_delivery_stage", stage: "worker_authenticated", callId, wallMs: Date.now(), durationMs: Date.now() - requestStartedAt }));
 
   let serviceAccount;
   try {
@@ -239,6 +244,7 @@ export async function handlePushWorkerRequest(
   }
 
   let accessToken: string;
+  const credentialsStartedAt = Date.now();
   try {
     accessToken = await getGoogleAccessToken(serviceAccount, { fetchImpl, nowMs: nowMs() });
   } catch (oauthErr) {
@@ -250,6 +256,14 @@ export async function handlePushWorkerRequest(
     );
     return jsonResponse({ error: "Failed to authenticate backend service." }, 502, corsHeaders);
   }
+  console.log(JSON.stringify({
+    message: "call_delivery_stage",
+    stage: "worker_credentials_ready",
+    callId,
+    wallMs: Date.now(),
+    durationMs: Date.now() - credentialsStartedAt,
+    sinceRequestMs: Date.now() - requestStartedAt,
+  }));
 
   try {
     if (url.pathname === "/api/calls/incoming") {
@@ -295,15 +309,20 @@ async function handleIncomingCallRequest(params: {
   fetchImpl: typeof fetch;
   corsHeaders: Record<string, string>;
 }): Promise<Response> {
+  const stageStartedAt = Date.now();
   const { projectId, accessToken, callId, authenticatedUid, nowMs, fetchImpl, corsHeaders } = params;
 
-  let rawCallDoc = await getFirestoreDocument(projectId, accessToken, `calls/${callId}`, fetchImpl);
-  if (!rawCallDoc.exists) {
-    await sleep(250);
-    rawCallDoc = await getFirestoreDocument(projectId, accessToken, `calls/${callId}`, fetchImpl);
-  }
-
-  const call = parseCallDocument(callId, rawCallDoc, nowMs);
+  const rawCallDoc = await getFirestoreDocument(projectId, accessToken, `calls/${callId}`, fetchImpl);
+  const call = parseCallDocument(callId, rawCallDoc);
+  console.log(JSON.stringify({
+    message: "call_delivery_stage",
+    stage: "worker_call_read",
+    callId,
+    wallMs: Date.now(),
+    durationMs: Date.now() - stageStartedAt,
+    callCreatedAtWallMs: call?.createdAtMs ?? null,
+    callRecordAgeMs: call ? Math.max(0, Date.now() - call.createdAtMs) : null,
+  }));
   if (!call) {
     return jsonResponse({ error: "Call not found." }, 404, corsHeaders);
   }
@@ -335,12 +354,13 @@ async function handleIncomingCallRequest(params: {
     listUserNotificationTokens(projectId, accessToken, call.calleeId, 20, fetchImpl),
     listUserNotificationTokens(projectId, accessToken, call.callerId, 20, fetchImpl),
   ]);
+  console.log(JSON.stringify({ message: "call_delivery_stage", stage: "worker_dispatch_data_ready", callId, wallMs: Date.now(), durationMs: Date.now() - stageStartedAt, targetTokenCount: calleeTokens.length }));
 
   if (settingsDoc.data.notificationsEnabled === false || memberStateDoc.data.muted === true) {
     return jsonResponse({ ok: true, skipped: "muted" }, 200, corsHeaders);
   }
 
-  const outbound = buildIncomingCallMessages(call, expiresAtMs, callerProfile, calleeTokens, callerTokens);
+  const outbound = buildIncomingCallMessages(call, expiresAtMs, callerProfile, calleeTokens, callerTokens, nowMs);
   if (outbound.length === 0) {
     return jsonResponse({ ok: true, targeted: 0, sent: 0, skipped: "no-tokens" }, 200, corsHeaders);
   }
@@ -366,6 +386,22 @@ async function handleIncomingCallRequest(params: {
     fetchImpl,
   );
 
+  // An acquired lock must not turn a transient FCM outage into a permanent
+  // missed call. Invalid tokens are already removed; retry only unresolved
+  // failures. Android callId deduplication makes an ack-loss retry safe.
+  const unresolvedFailures = Math.max(0, result.failed - result.cleaned);
+  if (unresolvedFailures > 0) {
+    try {
+      await releaseFirestoreIdempotencyLock(projectId, accessToken, `incoming_${callId}`, fetchImpl);
+    } catch (releaseErr) {
+      console.error(JSON.stringify({
+        message: "call_delivery_lock_release_failed",
+        callId,
+        error: releaseErr instanceof Error ? releaseErr.message : "unknown",
+      }));
+    }
+  }
+
   console.log(
     JSON.stringify({
       message: "incoming_call_push_processed",
@@ -375,10 +411,15 @@ async function handleIncomingCallRequest(params: {
       sent: result.sent,
       failed: result.failed,
       cleaned: result.cleaned,
+      unresolvedFailures,
     }),
   );
 
-  return jsonResponse({ ok: true, callId, ...result }, 200, corsHeaders);
+  return jsonResponse(
+    { ok: unresolvedFailures === 0, callId, ...result },
+    unresolvedFailures === 0 ? 200 : 502,
+    corsHeaders,
+  );
 }
 
 async function handleCallStatusRequest(params: {
@@ -393,11 +434,11 @@ async function handleCallStatusRequest(params: {
   const { projectId, accessToken, callId, authenticatedUid, nowMs, fetchImpl, corsHeaders } = params;
 
   let rawCallDoc = await getFirestoreDocument(projectId, accessToken, `calls/${callId}`, fetchImpl);
-  let call = parseCallDocument(callId, rawCallDoc, nowMs);
+  let call = parseCallDocument(callId, rawCallDoc);
   if (call && call.status === "ringing") {
     await sleep(250);
     rawCallDoc = await getFirestoreDocument(projectId, accessToken, `calls/${callId}`, fetchImpl);
-    call = parseCallDocument(callId, rawCallDoc, nowMs);
+    call = parseCallDocument(callId, rawCallDoc);
   }
 
   if (!call) {

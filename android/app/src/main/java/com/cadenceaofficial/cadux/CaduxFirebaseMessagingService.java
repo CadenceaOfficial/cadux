@@ -3,6 +3,7 @@ package com.cadenceaofficial.cadux;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -47,6 +48,18 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
         }
 
         String type = safe(data.get("type"));
+        String traceCallId = safe(data.get("callId"));
+        long receivedWallMs = System.currentTimeMillis();
+        long receivedElapsedMs = SystemClock.elapsedRealtime();
+        if ("incoming_call".equals(type)) {
+            long fcmSentWallMs = remoteMessage.getSentTime();
+            Log.i(TAG, "call_delivery_stage stage=android_received callId=" + traceCallId
+                + " wallMs=" + receivedWallMs + " elapsedMs=" + receivedElapsedMs
+                + " fcmSentWallMs=" + fcmSentWallMs
+                + " sinceFcmSentMs=" + (fcmSentWallMs > 0L ? Math.max(0L, receivedWallMs - fcmSentWallMs) : -1L)
+                + " originalPriority=" + remoteMessage.getOriginalPriority()
+                + " deliveredPriority=" + remoteMessage.getPriority());
+        }
         Context context = getApplicationContext();
         if ("call_state".equals(type)) {
             String callId = safe(data.get("callId"));
@@ -65,20 +78,28 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
         }
 
         if ("incoming_call".equals(type)) {
-            handleIncomingCallPush(context, prefs, data);
+            handleIncomingCallPush(context, prefs, data, receivedElapsedMs);
             return;
         }
 
         handleMessagePush(context, prefs, data);
     }
 
-    private static void handleIncomingCallPush(Context context, SharedPreferences prefs, Map<String, String> data) {
+    private static void handleIncomingCallPush(Context context, SharedPreferences prefs, Map<String, String> data, long receivedElapsedMs) {
         String callId = safe(data.get("callId"));
         String conversationId = safe(data.get("conversationId"));
         String callerId = safe(data.get("callerId"));
         String calleeId = safe(data.get("calleeId"));
-        if (callId.isEmpty() || isConversationMuted(prefs, conversationId)) {
-            Log.d(TAG, "Ignoring incoming_call push callId=" + callId + " reason=empty_or_muted");
+        if (callId.isEmpty() || calleeId.isEmpty() || conversationId.isEmpty()) {
+            Log.w(TAG, "Ignoring malformed incoming_call push callId=" + callId);
+            return;
+        }
+        if (!CaduxCallCoordinator.isSignedInUser(context, calleeId)) {
+            Log.d(TAG, "Ignoring incoming_call push callId=" + callId + " reason=wrong_or_signed_out_account");
+            return;
+        }
+        if (isConversationMuted(prefs, conversationId)) {
+            Log.d(TAG, "Ignoring incoming_call push callId=" + callId + " reason=muted");
             return;
         }
         if (CaduxCallCoordinator.wasCallHandled(context, callId)) {
@@ -105,7 +126,7 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
             return;
         }
 
-        // Keep CPU awake briefly while verifying Firestore call state and waking incoming-call UI.
+        // Keep CPU awake briefly while posting the native notification and waking call UI.
         PowerManager.WakeLock wakeLock = null;
         try {
             PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -119,20 +140,8 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
         }
 
         try {
-            // Verify signed-in account match and live ringing status before waking the device.
-            CaduxCallCoordinator.CallVerificationResult verification =
-                CaduxCallCoordinator.verifyIncomingCallInBackground(context, callId, calleeId);
-            if (verification.shouldSuppressNotification()) {
-                Log.d(TAG, "Suppressed incoming_call push callId=" + callId + " verification=" + verification.outcome);
-                if (verification.shouldDismissUi()) {
-                    CaduxCallCoordinator.dismissIncomingCallUi(context, callId);
-                }
-                return;
-            }
-            if (verification.outcome == CaduxCallCoordinator.CallVerificationOutcome.NETWORK_UNAVAILABLE) {
-                Log.w(TAG, "Proceeding with incoming_call push while Firestore check unreachable callId=" + callId);
-            }
-
+            // Display first. Never block FCM's short delivery callback on token refresh or a
+            // Firestore round trip; those can take longer than the remaining ring window.
             String callerName = safe(data.get("callerName"));
             String callerAvatarEmoji = safe(data.get("callerAvatarEmoji"));
             String callerAvatarUrl = safe(data.get("callerAvatarUrl"));
@@ -149,6 +158,23 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
                 callType,
                 expiresAtMs
             );
+            Log.i(TAG, "call_delivery_stage stage=android_notification_requested callId=" + callId
+                + " wallMs=" + System.currentTimeMillis() + " elapsedMs=" + SystemClock.elapsedRealtime()
+                + " sinceReceiveMs=" + (SystemClock.elapsedRealtime() - receivedElapsedMs));
+
+            // Reconcile stale/cancelled records asynchronously. A call_state push and expiry
+            // remain the fast path; this read can dismiss a stale notification but never delays it.
+            CALL_VERIFY_EXECUTOR.execute(() -> {
+                long verifyStarted = SystemClock.elapsedRealtime();
+                CaduxCallCoordinator.CallVerificationResult verification =
+                    CaduxCallCoordinator.verifyIncomingCallInBackground(context, callId, calleeId);
+                Log.i(TAG, "call_delivery_stage stage=async_call_verification callId=" + callId
+                    + " outcome=" + verification.outcome + " elapsedMs="
+                    + (SystemClock.elapsedRealtime() - verifyStarted));
+                if (verification.shouldDismissUi()) {
+                    CaduxCallCoordinator.dismissIncomingCallUi(context, callId);
+                }
+            });
         } finally {
             if (wakeLock != null && wakeLock.isHeld()) {
                 try {
@@ -158,6 +184,9 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
             }
         }
     }
+
+    private static final java.util.concurrent.ExecutorService CALL_VERIFY_EXECUTOR =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private static void handleMessagePush(Context context, SharedPreferences prefs, Map<String, String> data) {
         String conversationId = safe(data.get("conversationId"));

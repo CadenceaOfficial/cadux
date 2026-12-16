@@ -1073,6 +1073,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     }
 
     const callId = allocateCallId();
+    const callPressedWallMs = Date.now();
+    console.info(JSON.stringify({ event: "call_delivery_stage", stage: "call_button_pressed", callId, wallMs: callPressedWallMs }));
     const defaultSpeaker = !isAndroidNative() || input.callType === "video";
     setActiveCallSynced({
       callId,
@@ -1213,6 +1215,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         callType: input.callType,
         offer,
       });
+      console.info(JSON.stringify({ event: "call_delivery_stage", stage: "firestore_record_created", callId, wallMs: Date.now(), sinceButtonMs: Date.now() - callPressedWallMs }));
       startAttempt.recordCommitted = true;
 
       if (isStartCancelled()) {
@@ -1223,7 +1226,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      void notifyIncomingCallPush(user, callId);
+      void notifyIncomingCallPush(user, callId).then((ok) => {
+        console.info(JSON.stringify({ event: "call_delivery_stage", stage: "worker_request_completed", callId, wallMs: Date.now(), sinceButtonMs: Date.now() - callPressedWallMs, ok }));
+      });
 
       sessionRef.current = createdSession;
       setLocalStream(acquiredStream);

@@ -9,6 +9,8 @@ import {
 } from "../src/crypto";
 import { clearAccessTokenCacheForTest } from "../src/googleAuth";
 import { handlePushWorkerRequest } from "../src/handler";
+import { dispatchFcmMessagesWithCleanup } from "../src/fcm";
+import { parseCallDocument, releaseFirestoreIdempotencyLock } from "../src/firestoreRest";
 
 if (!globalThis.crypto) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto });
@@ -69,6 +71,59 @@ describe("Cadux Cloudflare Push Worker", () => {
   beforeEach(() => {
     clearJwksCacheForTest();
     clearAccessTokenCacheForTest();
+  });
+
+  it("retries a transient FCM failure once and records the accepted message ID", async () => {
+    let attempts = 0;
+    const result = await dispatchFcmMessagesWithCleanup(
+      "cadux-22a5d",
+      "test-access-token",
+      [{
+        tokenDocName: "projects/cadux-22a5d/databases/(default)/documents/users/u/notificationTokens/t",
+        tokenDocId: "t",
+        payload: { message: { token: "synthetic-token", data: { type: "incoming_call", callId: "call_retry_123" }, android: { priority: "HIGH", ttl: "45s" } } },
+      }],
+      "incoming_call",
+      "call_retry_123",
+      (async () => {
+        attempts += 1;
+        return attempts === 1
+          ? new Response("temporary", { status: 503 })
+          : Response.json({ name: "projects/cadux-22a5d/messages/synthetic-1" });
+      }) as typeof fetch,
+    );
+    expect(attempts).toBe(2);
+    expect(result).toMatchObject({ targeted: 1, sent: 1, failed: 0 });
+  });
+
+  it("builds a Firestore delete commit when releasing an idempotency lock", async () => {
+    let deleted: unknown;
+    await releaseFirestoreIdempotencyLock(
+      "cadux-22a5d",
+      "test-access-token",
+      "incoming_call_retry_123",
+      (async (_input, init) => {
+        expect(init?.method).toBe("POST");
+        deleted = JSON.parse(String(init?.body ?? "{}"));
+        return Response.json({ writeResults: [{}] });
+      }) as typeof fetch,
+    );
+    expect(deleted).toEqual({
+      writes: [{ delete: "projects/cadux-22a5d/databases/(default)/documents/push_dispatch_locks/incoming_call_retry_123" }],
+    });
+  });
+
+  it("rejects call records without an authoritative server creation timestamp", () => {
+    expect(parseCallDocument("call_missing_created_at", {
+      exists: true,
+      data: {
+        callerId: "caller",
+        calleeId: "callee",
+        conversationId: "conversation",
+        participantIds: ["caller", "callee"],
+        status: "ringing",
+      },
+    })).toBeNull();
   });
 
   it("verifies valid Firebase RS256 ID tokens and rejects expired, wrong-audience, wrong-issuer, and tampered tokens", async () => {
@@ -363,10 +418,12 @@ describe("Cadux Cloudflare Push Worker", () => {
         },
         android: {
           priority: "HIGH",
-          ttl: "40s",
+          ttl: expect.stringMatching(/^(?:[1-9]|[1-3][0-9]|4[0-5])s$/),
         },
       },
     });
+    expect((fcmPayloads[0] as { message?: { android?: Record<string, unknown> } }).message?.android)
+      .not.toHaveProperty("collapse_key");
     expect(deletedDocNames).toEqual([
       `projects/${projectId}/databases/(default)/documents/users/uid_callee/notificationTokens/tok_dead_android`,
     ]);

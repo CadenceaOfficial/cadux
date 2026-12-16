@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.util.Log;
 import androidx.core.app.NotificationManagerCompat;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -30,6 +32,8 @@ import org.json.JSONObject;
  * declining a call without launching MainActivity.
  */
 public final class CaduxCallCoordinator {
+
+    private static final String TAG = "CaduxCallCoordinator";
 
     static final String CALL_PREFS_NAME = "cadux_calls_state";
     static final long DEFAULT_CALL_RING_TTL_MS = 45_000L;
@@ -1011,12 +1015,19 @@ public final class CaduxCallCoordinator {
                     return;
                 }
                 JSONArray writes = buildFcmTokenSyncWrites(projectId, uid, fcmToken, previousToken);
+                String tokenDocId = sha256DocId(fcmToken);
                 String base = useEmulator
                     ? emulatorOrigin.replaceAll("/$", "")
                     : "https://firestore.googleapis.com";
                 String commitUrl = base + "/v1/projects/" + URLEncoder.encode(projectId, "UTF-8") + "/databases/(default)/documents:commit";
+                long syncStartedAt = SystemClock.elapsedRealtime();
                 httpJson("POST", commitUrl, new JSONObject().put("writes", writes).toString(), idToken);
-            } catch (Exception ignored) {
+                Log.i(TAG, "fcm_token_sync stage=firestore_updated tokenDocId=" + tokenDocId
+                    + " wallMs=" + System.currentTimeMillis()
+                    + " durationMs=" + (SystemClock.elapsedRealtime() - syncStartedAt));
+            } catch (Exception error) {
+                Log.w(TAG, "fcm_token_sync stage=firestore_update_failed errorType="
+                    + error.getClass().getSimpleName());
             }
         });
     }

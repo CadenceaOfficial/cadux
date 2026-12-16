@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ImageButton;
@@ -114,6 +115,9 @@ public class IncomingCallActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Log.i("CaduxCallUi", "call_delivery_stage stage=fullscreen_ui_created callId="
+            + safeExtra(getIntent(), EXTRA_CALL_ID) + " wallMs=" + System.currentTimeMillis()
+            + " elapsedMs=" + android.os.SystemClock.elapsedRealtime());
         configureLockScreenWindow();
         setContentView(R.layout.activity_incoming_call);
 

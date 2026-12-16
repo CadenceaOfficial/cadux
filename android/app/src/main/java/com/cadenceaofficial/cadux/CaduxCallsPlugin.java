@@ -1201,6 +1201,9 @@ public class CaduxCallsPlugin extends Plugin {
                     + " channelAlertable=" + isCallChannelAlertableCompat(context)
             );
             NotificationManagerCompat.from(context).notify(notifId, builder.build());
+            Log.i(TAG, "call_delivery_stage stage=notification_posted callId=" + callId
+                + " wallMs=" + System.currentTimeMillis()
+                + " notificationAgeMs=" + Math.max(0L, now - (resolvedExpiresAt - CaduxCallCoordinator.DEFAULT_CALL_RING_TTL_MS)));
         } catch (Exception error) {
             Log.e(TAG, "Failed to post incoming call notification callId=" + callId, error);
             clearPostedIncomingCall(callId);

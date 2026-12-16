@@ -58,6 +58,17 @@ npm audit --audit-level=moderate
 
 ## Verification record
 
+### Incoming-call delivery reliability follow-up (2026-12-16)
+
+- `npm run test:all`: passed. TypeScript; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; account-deletion Functions Emulator integration; one two-account Auth Emulator browser journey; Hosting browser / 6 tests; Pages browser / 6 tests; standard and `/cadux/` production builds.
+- `npm --prefix cloudflare-worker run typecheck && npm --prefix cloudflare-worker test`: passed; Worker TypeScript clean and 1 test file / 5 tests. Coverage asserts high-priority Android payloads, call-expiry TTL, absence of incoming-call collapse keys, transient FCM retry/message ID capture, invalid-token cleanup, idempotency-lock release shape, and rejection of calls without a server creation timestamp.
+- `npm run test:e2e:calls`: passed; one synthetic two-peer browser journey covered voice/video calls, rejected/missed calls, permission denial, and Call History. The emulator emitted its existing TURN lookup timeout warning; the test still completed successfully.
+- `cd android && ./gradlew testDebugUnitTest --no-daemon --console=plain`: passed; 19 Android JVM tests, zero failures or skips. This verifies compilation/unit-level policies, not FCM behavior on a device.
+- Final `npm run typecheck` and `git diff --check`: passed.
+- No Android device or emulator was attached (`adb devices -l` returned no devices). Locked/idle phone delivery, Wi-Fi/mobile-data transitions, app swiped from Recents, notification priority downgrade behavior, and actual full-screen launch were not physically tested.
+- No production delivery traces or before/after latency measurements are available. The new structured logs have not been deployed; Worker mock timings are not representative of live FCM or Firestore latency. After authorized rollout, correlate caller/Worker logs by `callId`, compare FCM `sentTime` to Android receipt, and use Android `elapsedRealtime` from receipt through notification and activity display.
+- No Worker deployment, Firebase deployment, APK release, commit, push, or merge was performed. Production verification remains required before publishing. Existing non-failing build warnings remain for oversized bundles, React Router module directives, non-module marketing scripts, and `/cadux/css/style.css` runtime resolution.
+
 ### Android incoming-call v1.2 verification (2026-12-16)
 
 - `npm run test:all`: passed. TypeScript check; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; two-account Functions Emulator deletion integration; two-account Auth Emulator browser journey; Firebase Hosting browser / 6 tests; GitHub Pages `/cadux/` browser / 6 tests; standard production build and Pages build.
