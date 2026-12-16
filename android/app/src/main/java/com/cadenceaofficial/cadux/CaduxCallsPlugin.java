@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
@@ -906,6 +907,36 @@ public class CaduxCallsPlugin extends Plugin {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(fallback);
             } catch (Exception ignoredFallback) {
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getBackgroundOperationStatus(PluginCall call) {
+        boolean unrestricted = false;
+        Context context = getContext();
+        boolean supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
+        if (supported && context != null) {
+            PowerManager power = context.getSystemService(PowerManager.class);
+            unrestricted = power != null && power.isIgnoringBatteryOptimizations(context.getPackageName());
+        }
+        JSObject result = new JSObject();
+        result.put("unrestricted", unrestricted);
+        result.put("supported", supported);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openBackgroundOperationSettings(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + context.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            } catch (Exception ignored) {
             }
         }
         call.resolve();

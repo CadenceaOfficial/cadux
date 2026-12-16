@@ -85,10 +85,12 @@ import {
   checkAndroidUpdate,
   getAndroidAppInfo,
   getAndroidIncomingCallPermissionStatus,
+  getAndroidBackgroundOperationStatus,
   isAndroidNative,
   markAndroidLastNotifiedMessage,
   openAndroidFullScreenIntentSettings,
   openAndroidNotificationSettings,
+  openAndroidBackgroundOperationSettings,
   type AndroidIncomingCallPermissionStatus,
   type AndroidUpdateInfo,
 } from "../native/android";
@@ -2740,6 +2742,7 @@ export function SettingsPage() {
   const [notifPrefs, setNotifPrefs] = useState(() => loadNotificationPreferences(user?.uid ?? ""));
   const [notifPermission, setNotifPermission] = useState<"granted" | "denied" | "prompt" | "unsupported">("prompt");
   const [callPermissionStatus, setCallPermissionStatus] = useState<AndroidIncomingCallPermissionStatus | null>(null);
+  const [backgroundOperationStatus, setBackgroundOperationStatus] = useState<{ supported: boolean; unrestricted: boolean } | null>(null);
   const [notifSaved, setNotifSaved] = useState(false);
   const [notifError, setNotifError] = useState("");
   const usernameNormalized = normalizeUsername(username);
@@ -2752,6 +2755,9 @@ export function SettingsPage() {
     }).catch(() => undefined);
     const refreshNativeCallStatus = () => {
       if (!isAndroidNative()) return;
+      void getAndroidBackgroundOperationStatus().then((status) => {
+        if (!cancelled && status) setBackgroundOperationStatus(status);
+      });
       void getAndroidIncomingCallPermissionStatus().then((status) => {
         if (!cancelled && status) {
           setCallPermissionStatus(status);
@@ -3006,6 +3012,14 @@ export function SettingsPage() {
         {notifSaved && <p className="success-message" role="status">Notification settings saved.</p>}
         {notifError && <p className="form-error" role="alert">{notifError}</p>}
       </section>
+      {isAndroidNative() && <section className="settings-card" aria-labelledby="background-operation-title">
+        <h2 id="background-operation-title">Optional background operation</h2>
+        <p>Android may limit background activity to save battery. Incoming calls continue to use Firebase push notifications as the primary alert path. During an active call, Cadux uses an ongoing foreground-service notification for microphone (and camera when applicable).</p>
+        <ol><li>Choose “Open Android app settings”.</li><li>Open Battery usage (the label can vary by Android version or device).</li><li>Select “Unrestricted” if you want Android to apply fewer background battery limits.</li></ol>
+        <p className="small-note">This is optional and may increase battery use. Cadux does not start a permanent background service, bypass Force Stop, or guarantee delivery when Android or the network prevents it.</p>
+        {backgroundOperationStatus && <p className="small-note" role="status">{!backgroundOperationStatus.supported ? "Battery optimization status is not available on this Android version." : backgroundOperationStatus.unrestricted ? "Android reports that battery optimization is unrestricted for Cadux." : "Android battery optimization is currently active for Cadux."}</p>}
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => void openAndroidBackgroundOperationSettings()}>Open Android app settings</button>
+      </section>}
       <StorageBackupSection />
       <section className="settings-card"><h2>Help and support</h2><p>Find help or review safety and reporting information.</p><Link className="btn btn--ghost" to="/support/help">Open Help</Link></section>
       {isAndroidNative() && <AndroidUpdatesSettingsCard />}

@@ -138,6 +138,8 @@ export interface AndroidCallServiceOutcome {
 }
 
 interface CaduxCallsPlugin {
+  getBackgroundOperationStatus(): Promise<{ supported: boolean; unrestricted: boolean }>;
+  openBackgroundOperationSettings(): Promise<void>;
   ensureMediaPermissions(options: { video: boolean }): Promise<AndroidCallMediaPermissions>;
   requestBluetoothPermission(): Promise<{ granted: boolean }>;
   getAudioRouteState(): Promise<AndroidAudioRouteState>;
@@ -540,6 +542,16 @@ export async function getAndroidIncomingCallPermissionStatus(): Promise<AndroidI
 export async function openAndroidFullScreenIntentSettings(): Promise<void> {
   if (!isAndroidNative() || typeof CaduxCalls.openFullScreenIntentSettings !== "function") return;
   await CaduxCalls.openFullScreenIntentSettings().catch(() => undefined);
+}
+
+export async function getAndroidBackgroundOperationStatus(): Promise<{ supported: boolean; unrestricted: boolean } | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.getBackgroundOperationStatus !== "function") return null;
+  try { return await CaduxCalls.getBackgroundOperationStatus(); } catch { return null; }
+}
+
+export async function openAndroidBackgroundOperationSettings(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.openBackgroundOperationSettings !== "function") return;
+  await CaduxCalls.openBackgroundOperationSettings().catch(() => undefined);
 }
 
 export async function consumePendingAndroidCallAction(): Promise<AndroidCallIntentPayload | null> {

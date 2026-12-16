@@ -1,5 +1,11 @@
 # Project status
 
+## Optional Android background operation (2026-12-16)
+
+- Added an optional Settings guide to open Android app settings and manually choose Unrestricted battery usage. Status is read with `PowerManager.isIgnoringBatteryOptimizations`; no exemption permission is requested and no settings are changed automatically.
+- No idle foreground service was added. FCM remains primary for incoming calls. The pre-existing `CaduxActiveCallService` remains limited to active calls with its persistent notification and microphone/camera service types.
+- Android/JVM lifecycle tests and device-version checks do not replace physical validation. Process removal, OEM battery behavior, and active-call continuity remain pending across real Android versions. This change is not released.
+
 ## Incoming-call delivery reliability follow-up (2026-12-16)
 
 - Working branch: `codex/call-delivery-reliability`, based on the v1.2 Android release branch. This follow-up is local and uncommitted; no Worker deployment, APK release, push, merge, or production change has been made.

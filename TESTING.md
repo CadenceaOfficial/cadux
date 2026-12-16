@@ -58,6 +58,14 @@ npm audit --audit-level=moderate
 
 ## Verification record
 
+### Optional Android background operation (2026-12-16)
+
+- `npm run typecheck`: passed.
+- `npm run build`: passed; existing non-failing large-chunk, React Router directive, and legacy marketing-script warnings remain.
+- `cd android && ./gradlew testDebugUnitTest`: passed after the native plugin changes (19 tests, zero failures or skips).
+- `npm test`: passed on the non-concurrent rerun; all 14 files / 75 tests passed. The earlier run had a 10-second timeout in the unrelated Storage & Backup settings test while the production build ran concurrently.
+- No physical Android devices were available. Recents swipe-away behavior, battery-optimization setting effects, and OS-version/OEM lifecycle behavior remain unverified. No release was made.
+
 ### Incoming-call delivery reliability follow-up (2026-12-16)
 
 - `npm run test:all`: passed. TypeScript; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; account-deletion Functions Emulator integration; one two-account Auth Emulator browser journey; Hosting browser / 6 tests; Pages browser / 6 tests; standard and `/cadux/` production builds.
