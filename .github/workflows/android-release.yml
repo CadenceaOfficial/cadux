@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag matching android/app/build.gradle versionName (e.g., v1.2)"
+        description: "Release tag matching android/app/build.gradle versionName, with or without a leading v (e.g., v1.2)"
         required: false
         type: string
       notes:
@@ -66,8 +66,9 @@ jobs:
             echo "::error::Release tag '$RELEASE_TAG' must match v<major>.<minor> (for example v1.2)."
             exit 1
           fi
-          if [[ "$VERSION_NAME" != "$RELEASE_TAG" ]]; then
-            echo "::error::android/app/build.gradle versionName ($VERSION_NAME) must match release tag ($RELEASE_TAG) so in-app updates work accurately."
+          RELEASE_VERSION="${RELEASE_TAG#[vV]}"
+          if [[ "$VERSION_NAME" != "$RELEASE_VERSION" ]]; then
+            echo "::error::android/app/build.gradle versionName ($VERSION_NAME) must match the numeric release version ($RELEASE_VERSION) in tag ($RELEASE_TAG) so in-app updates work accurately."
             exit 1
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
