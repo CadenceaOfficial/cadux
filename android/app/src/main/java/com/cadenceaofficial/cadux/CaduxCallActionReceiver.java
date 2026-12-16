@@ -11,6 +11,7 @@ import android.content.Intent;
 public class CaduxCallActionReceiver extends BroadcastReceiver {
 
     static final String ACTION_DECLINE_CALL = "com.cadenceaofficial.cadux.ACTION_DECLINE_CALL";
+    static final String ACTION_ACCEPT_CALL = "com.cadenceaofficial.cadux.ACTION_ACCEPT_CALL";
     static final String ACTION_TOGGLE_CALL_MUTE = "com.cadenceaofficial.cadux.ACTION_TOGGLE_CALL_MUTE";
     static final String ACTION_END_ACTIVE_CALL = "com.cadenceaofficial.cadux.ACTION_END_ACTIVE_CALL";
     static final String EXTRA_CALL_ID = "callId";
@@ -30,6 +31,26 @@ public class CaduxCallActionReceiver extends BroadcastReceiver {
         }
         final String cleanCallId = callId.trim();
         final String cleanConvId = conversationId != null ? conversationId.trim() : "";
+
+        if (ACTION_ACCEPT_CALL.equals(action)) {
+            long expiresAtMs = intent.getLongExtra(
+                CaduxCallsPlugin.EXTRA_CALL_EXPIRES_AT_MS,
+                System.currentTimeMillis() + CaduxCallCoordinator.DEFAULT_CALL_RING_TTL_MS
+            );
+            if (!cleanCallId.matches("^[A-Za-z0-9_-]{8,96}$")
+                || CaduxCallCoordinator.isCallExpired(expiresAtMs, System.currentTimeMillis())
+                || CaduxCallCoordinator.wasCallHandled(context, cleanCallId)
+                || (CaduxCallCoordinator.hasOngoingCall()
+                    && !cleanCallId.equals(CaduxCallCoordinator.getOngoingCallId()))) {
+                CaduxCallCoordinator.dismissIncomingCallUi(context, cleanCallId);
+                return;
+            }
+            String handoffToken = CaduxCallCoordinator.tryClaimCallActionForHandoff(context, cleanCallId, "accept");
+            if (handoffToken == null || handoffToken.isEmpty()) return;
+            CaduxCallCoordinator.dismissIncomingCallUi(context, cleanCallId);
+            CaduxCallCoordinator.launchMainWithCallAction(context, cleanCallId, cleanConvId, "accept", handoffToken);
+            return;
+        }
 
         if (ACTION_DECLINE_CALL.equals(action)) {
             CaduxCallCoordinator.dismissIncomingCallUi(context, cleanCallId);

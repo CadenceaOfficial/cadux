@@ -4,7 +4,8 @@
   "webDir": "dist",
   "server": {
     "androidScheme": "https",
-    "hostname": "localhost"
+    "hostname": "localhost",
+    "errorPath": "call-recovery.html"
   },
   "android": {
     "backgroundColor": "#0C0C0C",

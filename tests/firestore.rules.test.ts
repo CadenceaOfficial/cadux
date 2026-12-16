@@ -300,6 +300,8 @@ describe("Firestore authorization rules", () => {
       updatedAt: serverTimestamp(),
     });
     await assertSucceeds(deleteBatch.commit());
+    const deletedMessage = await assertSucceeds(getDoc(messageRef));
+    expect(deletedMessage.exists()).toBe(false);
     await assertSucceeds(setDoc(doc(dbA, "conversations", conversationId, "memberState", "member-a"), {
       userId: "member-a", conversationId, lastReadMessageId: messageRef.id,
       lastReadAt: serverTimestamp(), updatedAt: serverTimestamp(),

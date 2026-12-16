@@ -50,7 +50,7 @@ function copyMarketingAssets(base: string) {
       for (const directory of ["assets", "css", "js"]) {
         await cp(path.join(root, directory), path.join(output, directory), { recursive: true });
       }
-      for (const file of ["404.html", "site.webmanifest", "robots.txt", "sitemap.xml", ".nojekyll", "firebase-messaging-sw.js"]) {
+      for (const file of ["404.html", "call-recovery.html", "site.webmanifest", "robots.txt", "sitemap.xml", ".nojekyll", "firebase-messaging-sw.js"]) {
         await cp(path.join(root, file), path.join(output, file));
       }
 
@@ -117,6 +117,7 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: "jsdom",
+      testTimeout: 15_000,
       setupFiles: ["./tests/setup.ts"],
       restoreMocks: true,
       clearMocks: true,

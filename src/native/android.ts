@@ -138,6 +138,8 @@ export interface AndroidCallServiceOutcome {
 }
 
 interface CaduxCallsPlugin {
+  getBackgroundOperationStatus(): Promise<{ supported: boolean; unrestricted: boolean }>;
+  openBackgroundOperationSettings(): Promise<void>;
   ensureMediaPermissions(options: { video: boolean }): Promise<AndroidCallMediaPermissions>;
   requestBluetoothPermission(): Promise<{ granted: boolean }>;
   getAudioRouteState(): Promise<AndroidAudioRouteState>;
@@ -158,6 +160,7 @@ interface CaduxCallsPlugin {
   }): Promise<void>;
   clearCallNotification(options: { callId: string }): Promise<void>;
   consumePendingCallAction(): Promise<{ pending: AndroidCallIntentPayload | null }>;
+  finishCallOnlyScreen(): Promise<void>;
   getIncomingCallPermissionStatus(): Promise<AndroidIncomingCallPermissionStatus>;
   openFullScreenIntentSettings(): Promise<void>;
   startOrUpdateActiveCallService(options: {
@@ -230,6 +233,7 @@ declare global {
     __caduxPendingChatId?: string;
     __caduxFocusComposerChatId?: string;
     __caduxPendingCallIntent?: AndroidCallIntentPayload;
+    __caduxCallLockScreenOnly?: boolean;
   }
 }
 
@@ -540,6 +544,16 @@ export async function openAndroidFullScreenIntentSettings(): Promise<void> {
   await CaduxCalls.openFullScreenIntentSettings().catch(() => undefined);
 }
 
+export async function getAndroidBackgroundOperationStatus(): Promise<{ supported: boolean; unrestricted: boolean } | null> {
+  if (!isAndroidNative() || typeof CaduxCalls.getBackgroundOperationStatus !== "function") return null;
+  try { return await CaduxCalls.getBackgroundOperationStatus(); } catch { return null; }
+}
+
+export async function openAndroidBackgroundOperationSettings(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.openBackgroundOperationSettings !== "function") return;
+  await CaduxCalls.openBackgroundOperationSettings().catch(() => undefined);
+}
+
 export async function consumePendingAndroidCallAction(): Promise<AndroidCallIntentPayload | null> {
   if (!isAndroidNative() || typeof CaduxCalls.consumePendingCallAction !== "function") return null;
   try {
@@ -548,6 +562,11 @@ export async function consumePendingAndroidCallAction(): Promise<AndroidCallInte
   } catch {
     return null;
   }
+}
+
+export async function finishAndroidCallOnlyScreen(): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxCalls.finishCallOnlyScreen !== "function") return;
+  await CaduxCalls.finishCallOnlyScreen().catch(() => undefined);
 }
 
 export async function addAndroidCallActionListener(

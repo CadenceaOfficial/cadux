@@ -7,6 +7,7 @@ npm run typecheck
 npm test
 npm run test:rules
 npm run test:e2e:auth
+npm run test:e2e:calls
 npm run test:e2e
 npm run build
 npm run build:pages
@@ -16,6 +17,10 @@ npm run android:sync
 npm run android:apk:debug
 (cd android && ./gradlew testDebugUnitTest)
 npm run test:all
+npm --prefix cloudflare-worker run typecheck
+npm --prefix cloudflare-worker test
+npm run android:sync
+cd android && ./gradlew testDebugUnitTest assembleRelease --no-daemon
 npm audit --audit-level=moderate
 ```
 
@@ -26,6 +31,7 @@ npm audit --audit-level=moderate
 ## Coverage
 
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection, saved theme restoration.
+- Android JVM unit: incoming-call handoff/claim policy, ringtone policy, notification IDs, avatar URL validation, and full-screen-intent permission prompt version/grant/call suppression policy.
 - Unit: UTC date parsing/adult threshold, exact Terms SHA-256, system theme selection/restoration, username normalization/reserved names/suggestions, login/onboarding/legacy username routing, and pending-deletion recovery state.
 - Firestore Rules emulator: atomic onboarding/username reservation, case-insensitive collision, reserved-identity rejection, username transaction changes, under-18 rejection, immutable consent, profile/avatar ownership, conversation and message access, message update/delete boundaries, preview spoofing, expiry-query denial (kept fail-closed), group member profiles, deleted-user blocking, preserved anonymized history for peers, and member-state ownership for read markers, nicknames, and hidden messages.
 - Auth Emulator Playwright: two independent Google-provider accounts, onboarding and case-insensitive username resolution, self/nonexistent username errors, deterministic one-to-one creation, both participants sending and receiving messages, repeat access without duplicate conversations, refresh persistence, per-user unread/read state, nickname privacy and persistence, message grouping, clipboard, personal hiding persistence, sender-only global deletion, right-click/long-press actions, full-screen details at phone size, light/dark switching, logout/account switching, and account-menu access to Profile/Settings/Help/Switch/Sign out. Regression checks cover the right-aligned plus/tooltip, close-and-reopen draft retention, post-send bottom scrolling, mobile composer bounds, and the drawer icon. Responsive checks cover 320px through 1920px plus 667×375 landscape and preserve the desktop rail.
@@ -37,9 +43,9 @@ npm audit --audit-level=moderate
 ### Message preview/chat consistency (2026-12-16)
 
 - Root cause: the production message listener queried permanent messages with `neverExpires == true` and `orderBy(createdAt desc)`, which requires a composite index absent from production. The read-only index listing showed the available READY message index includes `neverExpires`, `expiresAt`, and `createdAt`. The conversation preview and message are committed atomically, so the sidebar could show a confirmed preview while the independent chat query failed.
-- The permanent-message query now also filters `expiresAt == null`, matching the already-deployed composite index. The chat additionally watches the actual Firestore document named by the conversation's `lastMessageId` and merges that document with query results; it never renders preview text as a message. Missing/unreadable latest-document references are surfaced as an inline error, and diagnostics include the conversation/message IDs but not message text.
-- Regression coverage reproduces a conversation preview pointing at a valid message outside the bounded 100-message query, verifies the message appears from its Firestore document, and exercises bidirectional rapid sends, a 4,000-character message, navigation away immediately after send, sender-offline retry, recipient-offline reconnect, client reloads, and exactly-once persistence.
-- `npm run test:e2e:messages`: passed with two authenticated emulator accounts. `npm test -- --maxWorkers=1`: passed (14 files / 75 tests). `npm run build` and `npm run typecheck`: passed. A parallel `npm test` run hit two unrelated 5-second timeouts in `backup-system.test.tsx`; the serial suite passed. No Firestore deployment, APK publication, release tag, or merge was performed.
+- The permanent-message query now also filters `expiresAt == null`, matching the already-deployed composite index. The chat additionally watches the actual Firestore document named by the conversation's `lastMessageId` and merges that document with query results; it never renders preview text as a message. A conversation member can read a missing message reference as a missing snapshot, allowing the app to surface the inconsistency instead of receiving a Rules evaluation error. Other unreadable latest-document references are surfaced as an inline error, and diagnostics include the conversation/message IDs but not message text.
+- Regression coverage reproduces a conversation preview pointing at a valid message outside the bounded 100-message query, verifies the message appears from its Firestore document, confirms a deleted latest-message reference returns a missing snapshot to members, and exercises bidirectional rapid sends, a 4,000-character message, navigation away immediately after send, sender-offline retry, recipient-offline reconnect, client reloads, and exactly-once persistence.
+- Verification after the Rules adjustment: `npm test` passed (14 files / 76 tests), `npm run test:rules` passed (25 tests, including reads of deleted latest-message references), the two-account `npm run test:e2e:messages` passed, and `npm run test:e2e:auth` passed on an isolated rerun. `npm run build`, Android asset verification, `./gradlew testDebugUnitTest assembleRelease`, Worker tests, the calls emulator journey, Hosting tests, and Pages tests passed. The combined `npm run test:all` encountered intermittent Firestore Emulator connectivity failures during its Auth browser journey; no production Firestore deployment was performed.
 
 ## Current follow-up verification (2026-12-13)
 
@@ -63,6 +69,36 @@ npm audit --audit-level=moderate
 - Standard builds also emit the existing large messaging chunk and React Router module-directive warnings; existing marketing scripts remain non-module scripts. These warnings did not fail builds.
 
 ## Verification record
+
+### Optional Android background operation (2026-12-16)
+
+- `npm run typecheck`: passed.
+- `npm run build`: passed; existing non-failing large-chunk, React Router directive, and legacy marketing-script warnings remain.
+- `cd android && ./gradlew testDebugUnitTest`: passed after the native plugin changes (19 tests, zero failures or skips).
+- `npm test`: passed on the non-concurrent rerun; all 14 files / 75 tests passed. The earlier run had a 10-second timeout in the unrelated Storage & Backup settings test while the production build ran concurrently.
+- No physical Android devices were available. Recents swipe-away behavior, battery-optimization setting effects, and OS-version/OEM lifecycle behavior remain unverified. No release was made.
+
+### Incoming-call delivery reliability follow-up (2026-12-16)
+
+- `npm run test:all`: passed. TypeScript; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; account-deletion Functions Emulator integration; one two-account Auth Emulator browser journey; Hosting browser / 6 tests; Pages browser / 6 tests; standard and `/cadux/` production builds.
+- `npm --prefix cloudflare-worker run typecheck && npm --prefix cloudflare-worker test`: passed; Worker TypeScript clean and 1 test file / 5 tests. Coverage asserts high-priority Android payloads, call-expiry TTL, absence of incoming-call collapse keys, transient FCM retry/message ID capture, invalid-token cleanup, idempotency-lock release shape, and rejection of calls without a server creation timestamp.
+- `npm run test:e2e:calls`: passed; one synthetic two-peer browser journey covered voice/video calls, rejected/missed calls, permission denial, and Call History. The emulator emitted its existing TURN lookup timeout warning; the test still completed successfully.
+- `cd android && ./gradlew testDebugUnitTest --no-daemon --console=plain`: passed; 19 Android JVM tests, zero failures or skips. This verifies compilation/unit-level policies, not FCM behavior on a device.
+- Final `npm run typecheck` and `git diff --check`: passed.
+- No Android device or emulator was attached (`adb devices -l` returned no devices). Locked/idle phone delivery, Wi-Fi/mobile-data transitions, app swiped from Recents, notification priority downgrade behavior, and actual full-screen launch were not physically tested.
+- No production delivery traces or before/after latency measurements are available. The new structured logs have not been deployed; Worker mock timings are not representative of live FCM or Firestore latency. After authorized rollout, correlate caller/Worker logs by `callId`, compare FCM `sentTime` to Android receipt, and use Android `elapsedRealtime` from receipt through notification and activity display.
+- No Worker deployment, Firebase deployment, APK release, commit, push, or merge was performed. Production verification remains required before publishing. Existing non-failing build warnings remain for oversized bundles, React Router module directives, non-module marketing scripts, and `/cadux/css/style.css` runtime resolution.
+
+### Android incoming-call v1.2 verification (2026-12-16)
+
+- `npm run test:all`: passed. TypeScript check; 14 unit-test files / 75 tests; Firestore Rules Emulator / 25 tests; two-account Functions Emulator deletion integration; two-account Auth Emulator browser journey; Firebase Hosting browser / 6 tests; GitHub Pages `/cadux/` browser / 6 tests; standard production build and Pages build.
+- `npm --prefix cloudflare-worker run typecheck && npm --prefix cloudflare-worker test`: passed; TypeScript clean and 1 test file / 2 tests.
+- `npm run test:e2e:calls`: passed; synthetic authenticated peers completed WebRTC voice/video, reject/missed-call, permission-denial, and call-history checks. Emulator warned that TURN lookup timed out because no TURN broker is configured; the peer-call test still passed.
+- `npm run android:sync`: passed and copied `index.html` plus `call-recovery.html` into the native bundle. `./gradlew testDebugUnitTest assembleRelease --no-daemon --console=plain`: passed; 19 Android JVM tests passed and the v1.2 release variant assembled. The local APK is unsigned; the release workflow signs with and checks the existing certificate.
+- APK manifest inspection confirmed application ID `com.cadenceaofficial.cadux`, version code `13`, version name `v1.2`; packaged assets contain the app entry and recovery page.
+- No Android handset or emulator was attached. Lock-screen Accept/Decline, notification permission UI, Android process-kill recovery, and device-specific Keyguard behavior were not physically verified. Automated browser/Functions tests and JVM tests do not substitute for those checks.
+- GitHub Actions release run [`49826045108`](https://github.com/CadenceaOfficial/cadux/actions/runs/49826045108) passed signing and certificate validation. GitHub Release [`v1.2`](https://github.com/CadenceaOfficial/cadux/releases/tag/v1.2) is Latest and contains `Cadux-v1.2.apk`. The downloaded APK was verified locally: application ID `com.cadenceaofficial.cadux`, version code 13, version name v1.2, and signature matching the pinned existing certificate.
+- The release workflow reported non-failing maintenance warnings that `actions/setup-java@v4` is deprecated and `actions/setup-java@v4` / `actions/upload-artifact@v4` use Node 20 (GitHub currently forces Node 24). The release completed successfully; action upgrades remain maintenance work.
 
 ### Username availability production fix (2026-12-07)
 

@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.util.Log;
 import androidx.core.app.NotificationManagerCompat;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -31,10 +33,16 @@ import org.json.JSONObject;
  */
 public final class CaduxCallCoordinator {
 
+    private static final String TAG = "CaduxCallCoordinator";
+
     static final String CALL_PREFS_NAME = "cadux_calls_state";
     static final long DEFAULT_CALL_RING_TTL_MS = 45_000L;
     static final String EXTRA_HANDOFF_TOKEN = "caduxCallHandoffToken";
     static final String EXTRA_INTERNAL_INTENT_SECRET = "caduxInternalCallSecret";
+    static final String ACTION_OPEN_CALL = "com.cadenceaofficial.cadux.ACTION_OPEN_CALL";
+    static final String EXTRA_CALL_ID = "caduxCallId";
+    static final String EXTRA_CONVERSATION_ID = "caduxConversationId";
+    static final String EXTRA_CALL_ACTION = "caduxCallAction";
     private static final String ACTION_CLAIMS_KEY = "claimed_call_ids";
     private static final String ONGOING_MUTE_CLAIMS_KEY = "ongoing_mute_claims";
     private static final String ONGOING_END_CLAIMS_KEY = "ongoing_end_claims";
@@ -447,8 +455,14 @@ public final class CaduxCallCoordinator {
         String action,
         String handoffToken
     ) {
-        Uri uri = buildOpenCallUri(callId, conversationId, action);
-        Intent intent = new Intent(Intent.ACTION_VIEW, uri, context.getApplicationContext(), MainActivity.class);
+        // Keep call identifiers in explicit, package-scoped extras. A custom URI in Intent data
+        // is interpreted as a launch URL by several WebView/Capacitor integrations and can make
+        // the WebView try to load `cadux://open-call/...` as a page on cold start.
+        Intent intent = new Intent(context.getApplicationContext(), MainActivity.class);
+        intent.setAction(ACTION_OPEN_CALL);
+        intent.putExtra(EXTRA_CALL_ID, callId != null ? callId : "");
+        intent.putExtra(EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
+        intent.putExtra(EXTRA_CALL_ACTION, action != null ? action : "view");
         intent.putExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, true);
         if (handoffToken != null && !handoffToken.isEmpty()) {
             intent.putExtra(EXTRA_HANDOFF_TOKEN, handoffToken);
@@ -1001,12 +1015,19 @@ public final class CaduxCallCoordinator {
                     return;
                 }
                 JSONArray writes = buildFcmTokenSyncWrites(projectId, uid, fcmToken, previousToken);
+                String tokenDocId = sha256DocId(fcmToken);
                 String base = useEmulator
                     ? emulatorOrigin.replaceAll("/$", "")
                     : "https://firestore.googleapis.com";
                 String commitUrl = base + "/v1/projects/" + URLEncoder.encode(projectId, "UTF-8") + "/databases/(default)/documents:commit";
+                long syncStartedAt = SystemClock.elapsedRealtime();
                 httpJson("POST", commitUrl, new JSONObject().put("writes", writes).toString(), idToken);
-            } catch (Exception ignored) {
+                Log.i(TAG, "fcm_token_sync stage=firestore_updated tokenDocId=" + tokenDocId
+                    + " wallMs=" + System.currentTimeMillis()
+                    + " durationMs=" + (SystemClock.elapsedRealtime() - syncStartedAt));
+            } catch (Exception error) {
+                Log.w(TAG, "fcm_token_sync stage=firestore_update_failed errorType="
+                    + error.getClass().getSimpleName());
             }
         });
     }

@@ -3260,6 +3260,22 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   .call-controls-dock.is-voice .call-ctrl-btn { min-height: 44px; padding: 6px 8px; }
 }
 
+/* While accepting a call over Android Keyguard, keep every authenticated app
+   surface hidden and leave only the dedicated call portal interactive. */
+body.cadux-lockscreen-call-only #root {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body.cadux-lockscreen-call-only .call-minimize-btn,
+body.cadux-lockscreen-call-only .call-minimized-pill,
+body.cadux-lockscreen-call-only .call-dock-popover,
+body.cadux-lockscreen-call-only .call-dock-wrap .call-ctrl-btn[aria-label="More call actions"],
+body.cadux-lockscreen-call-only .call-stage-head-actions,
+body.cadux-lockscreen-call-only .details-overlay,
+body.cadux-lockscreen-call-only .message-context-menu {
+  display: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cadux-loading-logo { animation: none; }
   .public-route-nav, .app-rail-link, .chat-workspace, .conversation-sidebar, .conversation-sidebar-toggle .icon,

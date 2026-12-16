@@ -479,7 +479,9 @@ service cloud.firestore {
                 && data.replyTo.textPreview.size() <= 240));
         }
 
-        allow get: if canAccessConversation() && messageIsVisible(resource.data);
+        allow get: if canAccessConversation()
+          && (!exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId))
+            || messageIsVisible(resource.data));
         allow list: if canAccessConversation()
           && request.query.limit <= 100
           && messageIsVisible(resource.data);

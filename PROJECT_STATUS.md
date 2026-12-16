@@ -1,10 +1,36 @@
 # Project status
 
-**Updated:** 2026-12-13
-**Working branch:** `codex/cadux-brand-mobile-polish`
+## Optional Android background operation (2026-12-16)
+
+- Added an optional Settings guide to open Android app settings and manually choose Unrestricted battery usage. Status is read with `PowerManager.isIgnoringBatteryOptimizations`; no exemption permission is requested and no settings are changed automatically.
+- No idle foreground service was added. FCM remains primary for incoming calls. The pre-existing `CaduxActiveCallService` remains limited to active calls with its persistent notification and microphone/camera service types.
+- Android/JVM lifecycle tests and device-version checks do not replace physical validation. Process removal, OEM battery behavior, and active-call continuity remain pending across real Android versions. This change is not released.
+
+## Incoming-call delivery reliability follow-up (2026-12-16)
+
+- Working branch: `codex/call-delivery-reliability`, based on the v1.2 Android release branch. This follow-up is local and uncommitted; no Worker deployment, APK release, push, merge, or production change has been made.
+- Concrete Android delay source: `CaduxFirebaseMessagingService.onMessageReceived()` synchronously performed authenticated Firestore verification before posting the incoming-call notification. That verification may refresh an auth token and perform one or more network reads with multi-second timeouts, so receipt could precede the visible alert by much of the 45-second ringing window. Notification display now happens first after local expiry, account, duplicate, mute, and active-call checks; Firestore reconciliation runs afterward on a background executor and may dismiss a stale/cancelled call.
+- Worker source issues found: incoming-call HTTP v1 payloads were `HIGH` but used a fixed 40-second TTL although ringing lasts 45 seconds; dispatch also repeated an unnecessary delayed read. The old incoming key included the unique callId, so it was not shared between separate calls and is not identified as the cause of cross-call loss. TTL now equals remaining time to the server-timestamped 45-second expiry, incoming pushes omit collapse keys, and the call read is performed once. Worker logs capture each authenticated/credential/Firestore/FCM stage and FCM's message ID.
+- Worker retry issue found: an idempotency lock could remain after an unresolved FCM error, and the Worker responded as if dispatch succeeded, so a bounded client retry could be deduplicated instead of repairing delivery. Transient FCM/network errors receive one short server retry; unresolved failures release the lock and return 502 for the existing bounded client retry. Android call-ID dedupe prevents duplicate call screens if an earlier FCM acceptance was acknowledged late.
+- Android logs include FCM sent time, original and delivered priority, device wall/elapsed time at receipt, notification post, and full-screen call activity creation. FCM token refresh now logs hashed token-document ID plus Firestore update timing/result without logging raw tokens; invalid FCM tokens continue to be removed by the Worker.
+- No production or physical-device before/after latency is available: this source change has not been deployed and no Android handset/emulator is attached. The instrumentation is intended to locate future delays at the caller, Worker, FCM-to-device, and device UI stages. Cross-device wall-clock deltas can be skewed; Android uses `elapsedRealtime` for in-device intervals.
+- Verification passed: `npm run test:all` (75 unit tests, 25 Rules tests, deletion integration, two-account Auth Emulator journey, 6 Hosting tests, 6 Pages tests, standard and Pages builds); Cloudflare Worker typecheck plus 5 tests; `npm run test:e2e:calls` (one two-peer voice/video journey); Android `testDebugUnitTest` (19 tests); root typecheck; and `git diff --check`. Emulator and unit tests use synthetic data; they do not measure FCM delivery on production devices.
+
+## Android incoming-call reliability and permission prompt (2026-12-16)
+
+- Active branch: `codex/android-locked-call-v1.2`; implementation commit: `111c6f7` (`Fix Android incoming call lock-screen flow`), pushed with tag `v1.2`.
+- Root causes found: notification actions encoded call IDs in `cadux://` Intent data, which the Capacitor WebView could treat as a navigation URL; the Android sync script then deleted the packaged `index.html`; and `MainActivity.onCreate()` did not process the original notification Intent on a killed-process cold start.
+- Accept/Decline now use native explicit PendingIntents and safe extras. Locked Accept keeps Keyguard active and exposes a masked call-only surface; Message still requires device authentication. MainActivity handles both cold-start and `onNewIntent()` actions after WebView setup.
+- The Android bundle now retains the production app assets and contains a local Cadux recovery page. Android 14+ checks full-screen-intent permission and offers the official settings page once per app version, with a Settings retry path; notification permission is checked separately.
+- GitHub Actions release workflow [`49826045108`](https://github.com/CadenceaOfficial/cadux/actions/runs/49826045108) succeeded. [Cadux v1.2](https://github.com/CadenceaOfficial/cadux/releases/tag/v1.2) is Latest and includes `Cadux-v1.2.apk`; downloaded artifact manifest and signature were independently verified against the existing release certificate.
+- `npm run test:all`, Cloudflare Worker typecheck/tests, call-flow emulator tests, Android sync, 19 Android JVM tests, and release-variant assembly passed. A handset/emulator was not attached, so lock-screen Accept/Decline, Android permission UI, and device-specific Keyguard/cold-start behavior have not been physically verified. See `TESTING.md` for exact results.
+
+**Updated:** 2026-12-16
+**Working branch:** `codex/android-locked-call-v1.2`
 **Implementation commit:** `797bfa3` (`Add Cadux usernames and account controls`), merged as `31aa926`; username-availability regression test merged as `5d2d7d0`.
 **Release scope:** The public site and web application are published through GitHub Pages. Firestore Rules are deployed to `cadux-22a5d`; Cloud Functions remain source-only.
 **Latest UI/messaging release:** `fc9f378` (`Polish Cadux messaging interactions`); GitHub Pages workflow [`49104018385`](https://github.com/CadenceaOfficial/cadux/actions/runs/49104018385) succeeded.
+**Latest Android release:** [`v1.2`](https://github.com/CadenceaOfficial/cadux/releases/tag/v1.2), signed APK `Cadux-v1.2.apk`, versionCode 13.
 
 ## Local brand and responsive polish (2026-12-13)
 

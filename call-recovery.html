@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0C0C0C" />
+    <title>Cadux recovery</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #0c0c0c; color: #f5f0ec; }
+      * { box-sizing: border-box; }
+      body { min-height: 100dvh; margin: 0; display: grid; place-items: center; padding: 24px; }
+      main { width: min(100%, 420px); padding: 28px; border: 1px solid #39241f; border-radius: 22px; background: #1a100e; }
+      .mark { display: grid; width: 42px; height: 42px; place-items: center; margin-bottom: 22px; border-radius: 14px; background: #481e14; color: #f2613f; font-weight: 800; }
+      h1 { margin: 0 0 10px; font-size: 1.35rem; }
+      p { margin: 0; color: #c3b7b2; line-height: 1.6; }
+      button { min-height: 46px; margin-top: 22px; border: 0; border-radius: 13px; padding: 0 18px; background: #f2613f; color: #0c0c0c; font: inherit; font-weight: 700; cursor: pointer; }
+      button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main role="status">
+      <div class="mark" aria-hidden="true">C</div>
+      <h1>Cadux couldn’t open this screen</h1>
+      <p>Your account and call data remain protected. Retry the local app screen to continue.</p>
+      <button type="button" onclick="window.location.replace('https://localhost/app/chat')">Retry Cadux</button>
+    </main>
+  </body>
+</html>

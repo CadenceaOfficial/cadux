@@ -4,22 +4,27 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.app.KeyguardManager;
+import android.app.NotificationManager;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
-import android.util.Log;
+import android.provider.Settings;
 import android.util.Rational;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -35,6 +40,7 @@ import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
@@ -48,6 +54,7 @@ import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.PluginHandle;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +62,11 @@ import java.util.Map;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+
+    private static final String TAG = "CaduxMainActivity";
+    private static final String CALL_PERMISSION_PREFS = "cadux_call_permission_prompt";
+    private static final String CALL_PERMISSION_PROMPT_VERSION = "last_prompted_version";
+    private static final String LOCK_CALL_ONLY_CLASS = "cadux-lockscreen-call-only";
 
     private static final int DARK_BG = Color.parseColor("#0C0C0C");
     private static final int LIGHT_BG = Color.parseColor("#FBF8F6");
@@ -68,6 +80,9 @@ public class MainActivity extends BridgeActivity {
     private boolean pendingOpenChatFocusComposer = false;
     private String pendingOpenCallPayloadJson = null;
     private String pendingActiveCallActionJson = null;
+    private volatile boolean callOnlyLockScreen = false;
+    private volatile boolean webViewPageReady = false;
+    private boolean fullScreenPermissionDialogShowing = false;
     private volatile boolean videoPipEligible = false;
     private volatile boolean activityForeground = false;
     private PermissionRequest pendingWebRtcPermissionRequest = null;
@@ -77,7 +92,40 @@ public class MainActivity extends BridgeActivity {
     private boolean webRendererGone;
 
     @Override
+    protected void load() {
+        // BridgeActivity begins the initial local page load inside super.load(). Register this
+        // listener before that happens so cold-start failures are diagnosable too.
+        bridgeBuilder.addWebViewListener(new WebViewListener() {
+            @Override
+            public void onReceivedError(WebView webView) {
+                Log.e(TAG, "Capacitor WebView load error. url=" + (webView != null ? webView.getUrl() : "unknown"));
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView webView) {
+                Log.e(TAG, "Capacitor WebView HTTP error. url=" + (webView != null ? webView.getUrl() : "unknown"));
+            }
+        });
+        if (callOnlyLockScreen) {
+            WebView webView = findWebView(findViewById(android.R.id.content));
+            if (webView != null) webView.setVisibility(View.INVISIBLE);
+        }
+        super.load();
+    }
+
+    private static WebView findWebView(View view) {
+        if (view instanceof WebView webView) return webView;
+        if (!(view instanceof ViewGroup group)) return null;
+        for (int index = 0; index < group.getChildCount(); index++) {
+            WebView nested = findWebView(group.getChildAt(index));
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
+        prepareInitialLockScreenCall(getIntent());
         registerPlugin(CaduxAuthPlugin.class);
         registerPlugin(CaduxNativePlugin.class);
         registerPlugin(CaduxUpdaterPlugin.class);
@@ -90,10 +138,19 @@ public class MainActivity extends BridgeActivity {
         );
         super.onCreate(savedInstanceState);
 
+        if (callOnlyLockScreen && bridge != null && bridge.getWebView() != null) {
+            // Never expose the normal app while Keyguard is still covering the device. The
+            // WebView remains hidden until its local page has the call-only mask installed.
+            bridge.getWebView().setVisibility(View.INVISIBLE);
+        }
+
         configureEdgeToEdgeInsets();
         configureWebViewClients();
         configureBackHandler();
         applySystemTheme(false);
+        // BridgeActivity does not forward a cold-start Intent to onNewIntent(). Consume the
+        // original notification/deep-link Intent only after the native plugins and WebView
+        // client are ready; WebView dispatch remains queued until the packaged app route loads.
         handleLaunchIntent(getIntent());
     }
 
@@ -103,6 +160,8 @@ public class MainActivity extends BridgeActivity {
         activityForeground = true;
         CaduxCallsPlugin.setActivityForeground(true);
         CaduxCallsPlugin.notifyBackgroundCallLifecycleIfLoaded(false, isInPictureInPictureModeCompat(), true);
+        refreshCallOnlyLockScreenState();
+        maybePromptFullScreenIntentPermission();
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().onResume();
             bridge.getWebView().post(() -> {
@@ -187,110 +246,212 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onNewIntent(Intent intent) {
+        prepareInitialLockScreenCall(intent);
         super.onNewIntent(intent);
         setIntent(intent);
         handleLaunchIntent(intent);
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) refreshCallOnlyLockScreenState();
+    }
+
+    private void prepareInitialLockScreenCall(Intent intent) {
+        if (!"accept".equals(callActionFromIntent(intent)) || !isKeyguardLockedCompat()) return;
+        setCallOnlyLockScreen(true);
+    }
+
+    private static String callActionFromIntent(Intent intent) {
+        if (intent == null) return "";
+        String action = intent.getStringExtra(CaduxCallCoordinator.EXTRA_CALL_ACTION);
+        if (action != null && !action.trim().isEmpty()) return action.trim();
+        Uri data = intent.getData();
+        return data != null && "cadux".equals(data.getScheme())
+            ? data.getQueryParameter("action")
+            : "";
+    }
+
+    private boolean isKeyguardLockedCompat() {
+        KeyguardManager manager = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        return manager != null && manager.isKeyguardLocked();
+    }
+
+    private void setCallOnlyLockScreen(boolean enabled) {
+        callOnlyLockScreen = enabled;
+        if (enabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+            getWindow().setBackgroundDrawable(new ColorDrawable(DARK_BG));
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(false);
+                setTurnScreenOn(false);
+            } else {
+                getWindow().clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+        }
+
+        if (bridge == null || bridge.getWebView() == null) return;
+        WebView webView = bridge.getWebView();
+        if (enabled) webView.setVisibility(View.INVISIBLE);
+        if (webViewPageReady && (!enabled || isMessagingAppCurrentPage())) {
+            applyCallOnlyMask(webView, enabled);
+        }
+    }
+
+    private void applyCallOnlyMask(WebView webView, boolean enabled) {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        String className = JSONObject.quote(LOCK_CALL_ONLY_CLASS);
+        String script = "(function(){if(!document.body)return false;var c=" + className + ";"
+            + "window.__caduxCallLockScreenOnly=" + enabled + ";"
+            + "document.body.classList.toggle(c," + enabled + ");"
+            + "window.dispatchEvent(new CustomEvent('cadux:lock-call-mode',{detail:{active:" + enabled + "}}));"
+            + "return true;})()";
+        webView.evaluateJavascript(script, result -> {
+            if (isFinishing() || isDestroyed() || bridge == null || bridge.getWebView() != webView) return;
+            if (enabled && !"true".equals(result)) {
+                Log.e(TAG, "Call-only mask was not ready; keeping the WebView hidden until the local app page is ready.");
+                return;
+            }
+            webView.setVisibility(View.VISIBLE);
+        });
+    }
+
+    private void refreshCallOnlyLockScreenState() {
+        if (callOnlyLockScreen && !isKeyguardLockedCompat()) {
+            setCallOnlyLockScreen(false);
+        }
+    }
+
+    boolean isCallOnlyLockScreen() {
+        return callOnlyLockScreen && isKeyguardLockedCompat();
+    }
+
+    void finishCallOnlyLockScreen() {
+        if (isCallOnlyLockScreen()) {
+            callOnlyLockScreen = false;
+            finish();
+            return;
+        }
+        setCallOnlyLockScreen(false);
+    }
+
+    private void maybePromptFullScreenIntentPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || isFinishing() || isDestroyed()) return;
+        NotificationManager notificationManager = getSystemService(NotificationManager.class);
+        if (notificationManager == null) return;
+        boolean granted = notificationManager.canUseFullScreenIntent();
+        int versionCode = getAppVersionCode();
+        android.content.SharedPreferences preferences = getSharedPreferences(CALL_PERMISSION_PREFS, MODE_PRIVATE);
+        int promptedVersion = preferences.getInt(CALL_PERMISSION_PROMPT_VERSION, 0);
+        if (granted) {
+            if (promptedVersion != versionCode) {
+                preferences.edit().putInt(CALL_PERMISSION_PROMPT_VERSION, versionCode).apply();
+            }
+            return;
+        }
+        if (!FullScreenIntentPromptPolicy.shouldShow(
+                true,
+                false,
+                CaduxCallCoordinator.hasOngoingCall()
+                    || callOnlyLockScreen
+                    || "accept".equals(callActionFromIntent(getIntent())),
+                versionCode,
+                promptedVersion
+            ) || fullScreenPermissionDialogShowing) {
+            return;
+        }
+
+        // Persist before displaying: choosing Not now must not trigger a prompt on every resume.
+        preferences.edit().putInt(CALL_PERMISSION_PROMPT_VERSION, versionCode).apply();
+        fullScreenPermissionDialogShowing = true;
+        new AlertDialog.Builder(this)
+            .setTitle("Enable full-screen incoming calls?")
+            .setMessage("Allow Cadux to show incoming calls full-screen when your phone is locked. You can change this later in Settings → Notifications.")
+            .setPositiveButton("Enable Now", (dialog, which) -> openFullScreenIntentSettings())
+            .setNegativeButton("Not now", (dialog, which) -> dialog.dismiss())
+            .setOnDismissListener(dialog -> fullScreenPermissionDialogShowing = false)
+            .show();
+    }
+
+    private void openFullScreenIntentSettings() {
+        try {
+            Intent intent = new Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:" + getPackageName())
+            );
+            startActivity(intent);
+        } catch (Exception unsupported) {
+            try {
+                startActivity(new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())
+                ));
+            } catch (Exception ignored) {
+                Log.w(TAG, "No compatible Android settings screen is available for full-screen call access.");
+            }
+        }
+    }
+
+    private int getAppVersionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? (int) info.getLongVersionCode()
+                : info.versionCode;
+        } catch (Exception error) {
+            Log.e(TAG, "Could not read the installed Cadux version for the call permission prompt.", error);
+            return 0;
+        }
+    }
+
     private void handleLaunchIntent(Intent intent) {
-        Uri data = intent != null ? intent.getData() : null;
-        if (data == null || !"cadux".equals(data.getScheme()) || bridge == null) return;
-        String host = data.getHost();
+        if (intent == null || bridge == null) return;
+        Uri data = intent.getData();
+        String host = data != null && "cadux".equals(data.getScheme()) ? data.getHost() : "";
+
+        if (CaduxCallCoordinator.ACTION_OPEN_CALL.equals(intent.getAction())
+            || intent.hasExtra(CaduxCallCoordinator.EXTRA_CALL_ID)) {
+            String callId = intent.getStringExtra(CaduxCallCoordinator.EXTRA_CALL_ID);
+            String conversationId = intent.getStringExtra(CaduxCallCoordinator.EXTRA_CONVERSATION_ID);
+            String action = intent.getStringExtra(CaduxCallCoordinator.EXTRA_CALL_ACTION);
+            handleCallAction(intent, callId, conversationId, action);
+            return;
+        }
+
         if ("open-chat".equals(host)) {
             String conversationId = data.getLastPathSegment();
             boolean focusComposer = "1".equals(data.getQueryParameter("focusComposer"));
-            if (conversationId != null && !conversationId.isEmpty()) {
-                pendingOpenChatId = conversationId;
-                pendingOpenChatFocusComposer = focusComposer;
-                dispatchOpenChatToWebView(conversationId, focusComposer);
+            if (isSafeConversationId(conversationId)) {
+                requestDismissKeyguardIfLocked(
+                    () -> queueAndDispatchOpenChat(conversationId, focusComposer)
+                );
             }
             return;
         }
         if ("open-call".equals(host)) {
             String callId = data.getLastPathSegment();
-            if (callId != null && !callId.isEmpty()) {
-                String action = data.getQueryParameter("action");
-                String safeAction = action != null && !action.isEmpty() ? action : "view";
-                String conversationId = data.getQueryParameter("conversationId");
-                String safeConvId = conversationId != null ? conversationId : "";
-                boolean fromIncomingUi = intent.getBooleanExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, false);
-                String handoffToken = intent.getStringExtra(CaduxCallCoordinator.EXTRA_HANDOFF_TOKEN);
-                String internalSecret = intent.getStringExtra(CaduxCallCoordinator.EXTRA_INTERNAL_INTENT_SECRET);
-
-                boolean handoffValid = false;
-                boolean internalSecretValid = false;
-                boolean claimAcquired = false;
-                boolean isActionIntent = "accept".equals(safeAction) || "message".equals(safeAction) || "reject".equals(safeAction);
-                if ("focus".equals(safeAction)) {
-                    internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
-                } else if (isActionIntent) {
-                    if (fromIncomingUi) {
-                        handoffValid = CaduxCallCoordinator.consumeIncomingUiHandoff(this, callId, safeAction, handoffToken);
-                    } else {
-                        internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
-                        if (internalSecretValid) {
-                            claimAcquired = CaduxCallCoordinator.tryClaimCallAction(this, callId, safeAction);
-                        }
-                    }
-                }
-
-                CaduxCallCoordinator.MainCallDispatchDecision decision = CaduxCallCoordinator.resolveMainCallDispatch(
-                    callId,
-                    safeAction,
-                    fromIncomingUi,
-                    handoffValid,
-                    internalSecretValid,
-                    claimAcquired
-                );
-                if (!decision.shouldDispatch) {
-                    return;
-                }
-                if ("focus".equals(decision.action)) {
-                    try {
-                        JSONObject focusPayload = new JSONObject();
-                        focusPayload.put("callId", callId);
-                        focusPayload.put("action", "focus");
-                        focusPayload.put("conversationId", safeConvId);
-                        if (CaduxCallsPlugin.isPluginLoaded()) {
-                            CaduxCallsPlugin.notifyActiveCallActionIfLoaded(callId, "focus", safeConvId);
-                        } else {
-                            pendingActiveCallActionJson = focusPayload.toString();
-                        }
-                    } catch (Exception ignored) {
-                    }
-                    return;
-                }
-                if (decision.shouldDismissIncomingUi) {
-                    CaduxCallCoordinator.dismissIncomingCallUi(this, callId);
-                }
-                if (decision.shouldRejectInBackground) {
-                    CaduxCallCoordinator.rejectCallInBackground(this, callId);
-                }
-                if (!fromIncomingUi && ("accept".equals(decision.action) || "message".equals(decision.action))) {
-                    requestDismissKeyguardIfLocked();
-                }
-                if ("message".equals(decision.action) && !safeConvId.isEmpty()) {
-                    synchronized (this) {
-                        pendingOpenChatId = safeConvId;
-                        pendingOpenChatFocusComposer = true;
-                    }
-                    dispatchOpenChatToWebView(safeConvId, true);
-                }
-                try {
-                    JSONObject payload = new JSONObject();
-                    payload.put("callId", callId);
-                    payload.put("action", decision.action);
-                    payload.put("conversationId", safeConvId);
-                    String serialized = payload.toString();
-                    synchronized (this) {
-                        pendingOpenCallPayloadJson = serialized;
-                    }
-                    dispatchOpenCallToWebView(serialized);
-                } catch (Exception ignored) {
-                }
-            }
+            handleCallAction(
+                intent,
+                callId,
+                data.getQueryParameter("conversationId"),
+                data.getQueryParameter("action")
+            );
             return;
         }
+        if (data == null || !"cadux".equals(data.getScheme())) return;
         if ("drive-auth-complete".equals(host) || "drive-auth-cancel".equals(host)) {
             PluginHandle driveHandle = bridge.getPlugin("CaduxDrive");
             if (driveHandle != null && driveHandle.getInstance() instanceof CaduxDrivePlugin drivePlugin) {
@@ -302,6 +463,114 @@ public class MainActivity extends BridgeActivity {
         if (handle != null && handle.getInstance() instanceof CaduxAuthPlugin authPlugin) {
             authPlugin.handleAuthDeepLink(data);
         }
+    }
+
+    private static boolean isSafeCallId(String value) {
+        return value != null && value.matches("^[A-Za-z0-9_-]{8,96}$");
+    }
+
+    private static boolean isSafeConversationId(String value) {
+        return value != null && value.matches("^[A-Za-z0-9_-]{8,128}$");
+    }
+
+    private void handleCallAction(Intent intent, String callId, String conversationId, String requestedAction) {
+        if (!isSafeCallId(callId)) return;
+        String safeAction = requestedAction == null || requestedAction.trim().isEmpty() ? "view" : requestedAction.trim();
+        if (!("view".equals(safeAction)
+            || "accept".equals(safeAction)
+            || "message".equals(safeAction)
+            || "reject".equals(safeAction)
+            || "focus".equals(safeAction))) return;
+        String safeConvId = isSafeConversationId(conversationId) ? conversationId : "";
+        boolean fromIncomingUi = intent.getBooleanExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, false);
+        String handoffToken = intent.getStringExtra(CaduxCallCoordinator.EXTRA_HANDOFF_TOKEN);
+        String internalSecret = intent.getStringExtra(CaduxCallCoordinator.EXTRA_INTERNAL_INTENT_SECRET);
+
+        boolean handoffValid = false;
+        boolean internalSecretValid = false;
+        boolean claimAcquired = false;
+        boolean actionIntent = "accept".equals(safeAction) || "message".equals(safeAction) || "reject".equals(safeAction);
+        if ("focus".equals(safeAction)) {
+            internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
+        } else if (actionIntent) {
+            if (fromIncomingUi) {
+                handoffValid = CaduxCallCoordinator.consumeIncomingUiHandoff(this, callId, safeAction, handoffToken);
+            } else {
+                internalSecretValid = CaduxCallCoordinator.isValidInternalIntentSecret(this, internalSecret);
+                if (internalSecretValid) {
+                    claimAcquired = CaduxCallCoordinator.tryClaimCallAction(this, callId, safeAction);
+                }
+            }
+        }
+
+        CaduxCallCoordinator.MainCallDispatchDecision decision = CaduxCallCoordinator.resolveMainCallDispatch(
+            callId, safeAction, fromIncomingUi, handoffValid, internalSecretValid, claimAcquired
+        );
+        if (!decision.shouldDispatch) return;
+        if ("focus".equals(decision.action)) {
+            ensureMessagingAppRouteLoaded();
+            try {
+                JSONObject focusPayload = new JSONObject();
+                focusPayload.put("callId", callId);
+                focusPayload.put("action", "focus");
+                focusPayload.put("conversationId", safeConvId);
+                if (webViewPageReady && isMessagingAppCurrentPage() && CaduxCallsPlugin.isPluginLoaded()) {
+                    CaduxCallsPlugin.notifyActiveCallActionIfLoaded(callId, "focus", safeConvId);
+                } else {
+                    pendingActiveCallActionJson = focusPayload.toString();
+                }
+            } catch (Exception error) {
+                Log.w(TAG, "Could not queue the active call focus action.", error);
+            }
+            return;
+        }
+
+        if (decision.shouldDismissIncomingUi) CaduxCallCoordinator.dismissIncomingCallUi(this, callId);
+        if (decision.shouldRejectInBackground) CaduxCallCoordinator.rejectCallInBackground(this, callId);
+        if ("accept".equals(decision.action) && isKeyguardLockedCompat()) {
+            setCallOnlyLockScreen(true);
+        }
+
+        Runnable dispatch = () -> dispatchCallActionToWebView(callId, safeConvId, decision.action);
+        if ("message".equals(decision.action)) {
+            // A message action is private. Do not navigate or dispatch its conversation until
+            // Keyguard confirms that the user authenticated successfully.
+            requestDismissKeyguardIfLocked(dispatch);
+        } else {
+            dispatch.run();
+        }
+    }
+
+    private void dispatchCallActionToWebView(String callId, String conversationId, String action) {
+        if ("accept".equals(action) || "message".equals(action)) {
+            ensureMessagingAppRouteLoaded();
+        }
+        if ("message".equals(action) && !conversationId.isEmpty()) {
+            queueAndDispatchOpenChat(conversationId, true);
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("callId", callId);
+            payload.put("action", action);
+            payload.put("conversationId", conversationId);
+            payload.put("lockScreenOnly", callOnlyLockScreen && isKeyguardLockedCompat());
+            String serialized = payload.toString();
+            synchronized (this) {
+                pendingOpenCallPayloadJson = serialized;
+            }
+            dispatchOpenCallToWebView(serialized);
+        } catch (Exception error) {
+            Log.e(TAG, "Could not serialize the incoming-call handoff.", error);
+        }
+    }
+
+    private void queueAndDispatchOpenChat(String conversationId, boolean focusComposer) {
+        ensureMessagingAppRouteLoaded();
+        synchronized (this) {
+            pendingOpenChatId = conversationId;
+            pendingOpenChatFocusComposer = focusComposer;
+        }
+        dispatchOpenChatToWebView(conversationId, focusComposer);
     }
 
     synchronized JSONObject consumePendingCallActionPayload() {
@@ -325,20 +594,40 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void requestDismissKeyguardIfLocked() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private void requestDismissKeyguardIfLocked(Runnable afterAuthentication) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isKeyguardLockedCompat()) {
             try {
-                KeyguardManager km = getSystemService(KeyguardManager.class);
-                if (km != null && km.isKeyguardLocked()) {
-                    km.requestDismissKeyguard(this, null);
-                }
-            } catch (Exception ignored) {
+                KeyguardManager manager = getSystemService(KeyguardManager.class);
+                if (manager == null) return;
+                manager.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+                    @Override
+                    public void onDismissSucceeded() {
+                        if (afterAuthentication != null && !isFinishing() && !isDestroyed()) afterAuthentication.run();
+                    }
+
+                    @Override
+                    public void onDismissError() {
+                        Log.w(TAG, "Keyguard authentication could not be started; private message navigation was withheld.");
+                    }
+
+                    @Override
+                    public void onDismissCancelled() {
+                        Log.i(TAG, "Keyguard authentication was cancelled; private message navigation was withheld.");
+                    }
+                });
+                return;
+            } catch (Exception error) {
+                Log.w(TAG, "Could not request Keyguard authentication; private message navigation was withheld.", error);
+                return;
             }
         }
+        if (afterAuthentication != null) afterAuthentication.run();
     }
 
     private void dispatchOpenChatToWebView(String conversationId, boolean focusComposer) {
-        if (bridge == null || bridge.getWebView() == null || conversationId == null || conversationId.isEmpty()) return;
+        if (!webViewPageReady || bridge == null || bridge.getWebView() == null
+            || !isMessagingAppCurrentPage()
+            || conversationId == null || conversationId.isEmpty()) return;
         String safeId = org.json.JSONObject.quote(conversationId);
         WebView webView = bridge.getWebView();
         webView.post(() -> {
@@ -351,12 +640,20 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void dispatchOpenCallToWebView(String payloadJson) {
-        if (bridge == null || bridge.getWebView() == null || payloadJson == null || payloadJson.isEmpty()) return;
+        if (!webViewPageReady || bridge == null || bridge.getWebView() == null
+            || !isMessagingAppCurrentPage()
+            || payloadJson == null || payloadJson.isEmpty()) return;
         WebView webView = bridge.getWebView();
         webView.post(() -> {
             if (bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) return;
+            String callMode = callOnlyLockScreen && isKeyguardLockedCompat() ? "true" : "false";
+            String className = JSONObject.quote(LOCK_CALL_ONLY_CLASS);
             bridge.getWebView().evaluateJavascript(
-                "window.__caduxPendingCallIntent=" + payloadJson + ";window.dispatchEvent(new CustomEvent('cadux:open-call',{detail:" + payloadJson + "}));",
+                "window.__caduxCallLockScreenOnly=" + callMode + ";"
+                    + "if(document.body)document.body.classList.toggle(" + className + "," + callMode + ");"
+                    + "window.__caduxPendingCallIntent=" + payloadJson + ";"
+                    + "window.dispatchEvent(new CustomEvent('cadux:lock-call-mode',{detail:{active:" + callMode + "}}));"
+                    + "window.dispatchEvent(new CustomEvent('cadux:open-call',{detail:" + payloadJson + "}));",
                 null
             );
         });
@@ -444,6 +741,10 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (isCallOnlyLockScreen()) {
+                    // Back must not reveal the authenticated app while the device is locked.
+                    return;
+                }
                 if (bridge == null || bridge.getWebView() == null) {
                     moveTaskToBack(true);
                     return;
@@ -506,6 +807,38 @@ public class MainActivity extends BridgeActivity {
         return "localhost".equalsIgnoreCase(host)
             || "127.0.0.1".equals(host)
             || isPrivateLanIpv4(host);
+    }
+
+    private boolean isMessagingAppUrl(Uri uri) {
+        if (!isCapacitorAssetOrigin(uri)) return false;
+        String path = uri.getPath();
+        return path != null && ("/app".equals(path) || path.startsWith("/app/"));
+    }
+
+    private boolean isRecoveryPageUrl(Uri uri) {
+        return isCapacitorAssetOrigin(uri) && "/call-recovery.html".equals(uri.getPath());
+    }
+
+    private boolean isMessagingAppCurrentPage() {
+        if (bridge == null || bridge.getWebView() == null) return false;
+        String currentUrl = bridge.getWebView().getUrl();
+        return currentUrl != null && isMessagingAppUrl(Uri.parse(currentUrl));
+    }
+
+    private void ensureMessagingAppRouteLoaded() {
+        if (bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) return;
+        WebView webView = bridge.getWebView();
+        Uri current = null;
+        try {
+            if (webView.getUrl() != null) current = Uri.parse(webView.getUrl());
+        } catch (Exception ignored) {
+        }
+        if (isMessagingAppUrl(current)) return;
+        webViewPageReady = false;
+        String localUrl = bridge.getLocalUrl();
+        String baseUrl = localUrl.endsWith("/") ? localUrl : localUrl + "/";
+        Log.i(TAG, "Loading packaged Cadux app route for call handling: " + baseUrl + "app/chat");
+        webView.loadUrl(baseUrl + "app/chat");
     }
 
     private void openExternalUrl(Uri uri) {
@@ -644,6 +977,7 @@ public class MainActivity extends BridgeActivity {
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
+            Uri finishedUri = url != null ? Uri.parse(url) : null;
             if (bridge != null && view == bridge.getWebView() && url != null && isAppOrigin(Uri.parse(url))) {
                 hideWebViewRecovery();
             }
@@ -655,7 +989,19 @@ public class MainActivity extends BridgeActivity {
                 && url != null
                 && isAppOrigin(Uri.parse(url))
             ) {
-                if (pendingOpenChatId != null) {
+                webViewPageReady = true;
+                boolean messagingPage = isMessagingAppUrl(finishedUri);
+                boolean recoveryPage = isRecoveryPageUrl(finishedUri);
+                if (callOnlyLockScreen && isKeyguardLockedCompat() && messagingPage) {
+                    applyCallOnlyMask(view, true);
+                } else if (callOnlyLockScreen && isKeyguardLockedCompat() && !recoveryPage) {
+                    // Never show the marketing website over Keyguard while redirecting a cold
+                    // call launch into the messaging route.
+                    view.setVisibility(View.INVISIBLE);
+                } else {
+                    view.setVisibility(View.VISIBLE);
+                }
+                if (messagingPage && pendingOpenChatId != null) {
                     String chatId = pendingOpenChatId;
                     boolean focusComposer = pendingOpenChatFocusComposer;
                     pendingOpenChatId = null;
@@ -666,10 +1012,10 @@ public class MainActivity extends BridgeActivity {
                 synchronized (MainActivity.this) {
                     pendingCallPayload = pendingOpenCallPayloadJson;
                 }
-                if (pendingCallPayload != null) {
+                if (messagingPage && pendingCallPayload != null) {
                     dispatchOpenCallToWebView(pendingCallPayload);
                 }
-                if (pendingActiveCallActionJson != null) {
+                if (messagingPage && pendingActiveCallActionJson != null) {
                     String activeJson = pendingActiveCallActionJson;
                     pendingActiveCallActionJson = null;
                     try {

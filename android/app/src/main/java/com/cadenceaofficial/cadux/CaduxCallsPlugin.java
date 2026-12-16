@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
@@ -54,6 +55,7 @@ public class CaduxCallsPlugin extends Plugin {
     static final String LEGACY_CALL_CHANNEL_ID = "cadux_calls";
     static final String CALL_CHANNEL_ID = "cadux_calls_v2";
     static final String EXTRA_FROM_INCOMING_UI = "caduxFromIncomingUi";
+    static final String EXTRA_CALL_EXPIRES_AT_MS = "caduxCallExpiresAtMs";
 
     private static final Object INCOMING_NOTIF_LOCK = new Object();
     private static String activeIncomingNotifCallId = "";
@@ -819,6 +821,15 @@ public class CaduxCallsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void finishCallOnlyScreen(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity instanceof MainActivity main) {
+            main.finishCallOnlyLockScreen();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void getIncomingCallPermissionStatus(PluginCall call) {
         Context context = getContext();
         ensureCallChannel(context);
@@ -896,6 +907,36 @@ public class CaduxCallsPlugin extends Plugin {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(fallback);
             } catch (Exception ignoredFallback) {
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getBackgroundOperationStatus(PluginCall call) {
+        boolean unrestricted = false;
+        Context context = getContext();
+        boolean supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
+        if (supported && context != null) {
+            PowerManager power = context.getSystemService(PowerManager.class);
+            unrestricted = power != null && power.isIgnoringBatteryOptimizations(context.getPackageName());
+        }
+        JSObject result = new JSObject();
+        result.put("unrestricted", unrestricted);
+        result.put("supported", supported);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openBackgroundOperationSettings(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + context.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            } catch (Exception ignored) {
             }
         }
         call.resolve();
@@ -1126,10 +1167,23 @@ public class CaduxCallsPlugin extends Plugin {
             );
             PendingIntent fullScreenPending = PendingIntent.getActivity(context, notifId, fullScreenIntent, flags);
 
-            Intent acceptIntent = createMainCallActionIntent(context, callId, conversationId, "accept");
-            PendingIntent acceptPending = PendingIntent.getActivity(context, notifId + 1, acceptIntent, flags);
+            Intent acceptIntent = new Intent(context, CaduxCallActionReceiver.class);
+            acceptIntent.setAction(CaduxCallActionReceiver.ACTION_ACCEPT_CALL);
+            acceptIntent.putExtra(CaduxCallActionReceiver.EXTRA_CALL_ID, callId);
+            acceptIntent.putExtra(CaduxCallActionReceiver.EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
+            acceptIntent.putExtra(EXTRA_CALL_EXPIRES_AT_MS, resolvedExpiresAt);
+            PendingIntent acceptPending = PendingIntent.getBroadcast(context, notifId + 1, acceptIntent, flags);
 
-            Intent messageIntent = createMainCallActionIntent(context, callId, conversationId, "message");
+            Intent messageIntent = IncomingCallActivity.createMessageLaunchIntent(
+                context,
+                callId,
+                conversationId,
+                callerName,
+                callerAvatarEmoji,
+                callerAvatarUrl,
+                callType,
+                resolvedExpiresAt
+            );
             PendingIntent messagePending = PendingIntent.getActivity(context, notifId + 2, messageIntent, flags);
 
             Intent declineIntent = new Intent(context, CaduxCallActionReceiver.class);
@@ -1178,6 +1232,9 @@ public class CaduxCallsPlugin extends Plugin {
                     + " channelAlertable=" + isCallChannelAlertableCompat(context)
             );
             NotificationManagerCompat.from(context).notify(notifId, builder.build());
+            Log.i(TAG, "call_delivery_stage stage=notification_posted callId=" + callId
+                + " wallMs=" + System.currentTimeMillis()
+                + " notificationAgeMs=" + Math.max(0L, now - (resolvedExpiresAt - CaduxCallCoordinator.DEFAULT_CALL_RING_TTL_MS)));
         } catch (Exception error) {
             Log.e(TAG, "Failed to post incoming call notification callId=" + callId, error);
             clearPostedIncomingCall(callId);
@@ -1185,8 +1242,11 @@ public class CaduxCallsPlugin extends Plugin {
     }
 
     static Intent createMainCallActionIntent(Context context, String callId, String conversationId, String action) {
-        Uri uri = CaduxCallCoordinator.buildOpenCallUri(callId, conversationId, action);
-        Intent intent = new Intent(Intent.ACTION_VIEW, uri, context, MainActivity.class);
+        Intent intent = new Intent(context.getApplicationContext(), MainActivity.class);
+        intent.setAction(CaduxCallCoordinator.ACTION_OPEN_CALL);
+        intent.putExtra(CaduxCallCoordinator.EXTRA_CALL_ID, callId != null ? callId : "");
+        intent.putExtra(CaduxCallCoordinator.EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
+        intent.putExtra(CaduxCallCoordinator.EXTRA_CALL_ACTION, action != null ? action : "view");
         String secret = CaduxCallCoordinator.getOrCreateInternalIntentSecret(context);
         if (!secret.isEmpty()) {
             intent.putExtra(CaduxCallCoordinator.EXTRA_INTERNAL_INTENT_SECRET, secret);

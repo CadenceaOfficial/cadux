@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ThemeName } from "../domain/models";
 import { syncAndroidSystemTheme } from "../native/android";
 
 interface ThemeContextValue {
   theme: ThemeName;
   setTheme: (theme: ThemeName) => void;
+  getThemeChangeVersion: () => number;
+  setAccountTheme: (theme: ThemeName, expectedChangeVersion: number) => void;
   resetToSystemTheme: () => void;
   toggleTheme: () => void;
 }
@@ -23,6 +25,7 @@ function initialTheme(): ThemeName {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeName>(initialTheme);
+  const explicitChangeVersion = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -36,7 +39,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [theme]);
 
-  const setTheme = useCallback((next: ThemeName) => setThemeState(next), []);
+  const setTheme = useCallback((next: ThemeName) => {
+    explicitChangeVersion.current += 1;
+    setThemeState(next);
+  }, []);
+  const getThemeChangeVersion = useCallback(() => explicitChangeVersion.current, []);
+  const setAccountTheme = useCallback((next: ThemeName, expectedChangeVersion: number) => {
+    if (explicitChangeVersion.current === expectedChangeVersion) setThemeState(next);
+  }, []);
   const resetToSystemTheme = useCallback(() => {
     try {
       setThemeState(window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
@@ -44,8 +54,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setThemeState("dark");
     }
   }, []);
-  const toggleTheme = useCallback(() => setThemeState((current) => current === "dark" ? "light" : "dark"), []);
-  const value = useMemo(() => ({ theme, setTheme, resetToSystemTheme, toggleTheme }), [theme, setTheme, resetToSystemTheme, toggleTheme]);
+  const toggleTheme = useCallback(() => {
+    explicitChangeVersion.current += 1;
+    setThemeState((current) => current === "dark" ? "light" : "dark");
+  }, []);
+  const value = useMemo(() => ({
+    theme,
+    setTheme,
+    getThemeChangeVersion,
+    setAccountTheme,
+    resetToSystemTheme,
+    toggleTheme,
+  }), [theme, setTheme, getThemeChangeVersion, setAccountTheme, resetToSystemTheme, toggleTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

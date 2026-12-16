@@ -69,6 +69,14 @@ async function postWorkerPushEvent(
         return false;
       }
 
+      console.info(JSON.stringify({
+        event: "call_delivery_stage",
+        stage: "worker_request_sent",
+        callId: cleanCallId,
+        wallMs: Date.now(),
+        elapsedMs: Math.round(typeof performance !== "undefined" ? performance.now() : 0),
+        attempt,
+      }));
       const response = await fetch(`${baseUrl}${endpointPath}`, {
         method: "POST",
         headers: {
@@ -80,6 +88,14 @@ async function postWorkerPushEvent(
       });
 
       if (response.ok) {
+        console.info(JSON.stringify({
+          event: "call_delivery_stage",
+          stage: "worker_response_received",
+          callId: cleanCallId,
+          wallMs: Date.now(),
+          durationMs: Math.max(0, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt)),
+          status: response.status,
+        }));
         return true;
       }
 
