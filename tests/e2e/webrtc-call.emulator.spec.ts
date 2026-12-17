@@ -186,6 +186,7 @@ test("two authenticated peers exchange real WebRTC voice & video media, reject/m
     await expect.poll(async () => (await readInboundRtpStats(calleePage, "video"))?.framesDecoded ?? 0).toBeGreaterThan(0);
 
     // Toggle camera off/on cleanly without disconnecting call & sync camera state to peer
+    await callerPage.getByTestId("call-stage").click({ position: { x: 20, y: 120 } });
     await callerPage.getByRole("button", { name: "Turn camera off" }).click();
     await expect(callerPage.getByTestId("call-local-off-placeholder")).toBeVisible();
     await expect(calleePage.getByTestId("call-remote-placeholder")).toBeVisible();
@@ -218,6 +219,19 @@ test("two authenticated peers exchange real WebRTC voice & video media, reject/m
     await expect(calleeHistory).toContainText("Missed");
     await expect(calleeHistory).toContainText("Rejected");
     expect(await calleePage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    const callsBeforeDelete = await callerHistory.getByRole("listitem").count();
+    const firstCallRow = callerHistory.getByRole("listitem").first();
+    await firstCallRow.getByRole("button", {
+      name: `Delete @${callee.username} call from your history`,
+    }).click();
+    await expect(callerHistory.getByRole("listitem")).toHaveCount(callsBeforeDelete - 1);
+    await expect(calleeHistory.getByRole("listitem")).not.toHaveCount(0);
+
+    callerPage.once("dialog", (dialog) => dialog.accept());
+    await callerPage.getByRole("button", { name: "Clear history" }).click();
+    await expect(callerHistory).toHaveCount(0);
+    await expect(calleeHistory.getByRole("listitem")).not.toHaveCount(0);
 
     // 6. Permission denial graceful feedback
     await callerPage.goto(chatUrl);

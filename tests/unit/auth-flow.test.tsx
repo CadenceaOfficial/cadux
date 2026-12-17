@@ -96,7 +96,7 @@ vi.mock("../../src/firebase/firestore", () => ({
   removeNotificationToken: mocks.removeNotificationToken,
   saveConversationMuteState: async () => undefined,
   sendMessage: async () => undefined,
-  collectGroupNoteConnections: () => [],
+  collectNoteConnections: () => [],
   publishNote: async () => undefined,
   syncNoteConnections: async () => undefined,
   deleteNote: async () => undefined,
@@ -119,6 +119,12 @@ vi.mock("../../src/calls/callSignaling", () => ({
   updateCallRestartAnswer: async () => undefined,
   publishCallIceCandidate: async () => undefined,
   subscribeUserCalls: (_uid: string, onValue: (calls: never[]) => void) => { onValue([]); return () => undefined; },
+  subscribeCallHistoryVisibility: (_uid: string, onValue: (visibility: { clearedAtMs: number | null; hiddenCallIds: Set<string>; loaded: boolean }) => void) => {
+    onValue({ clearedAtMs: null, hiddenCallIds: new Set(), loaded: true });
+    return () => undefined;
+  },
+  hideCallHistoryEntry: async () => undefined,
+  clearCallHistoryForUser: async () => undefined,
   subscribeCallRecord: () => () => undefined,
   subscribeRemoteIceCandidates: () => () => undefined,
 }));

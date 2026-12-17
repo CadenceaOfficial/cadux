@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   collection,
   doc,
   getDoc,
@@ -7,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -187,6 +189,81 @@ export function subscribeUserCalls(
     onError,
     "subscribeUserCalls",
   );
+}
+
+export interface CallHistoryVisibility {
+  clearedAtMs: number | null;
+  hiddenCallIds: Set<string>;
+  loaded: boolean;
+}
+
+export function subscribeCallHistoryVisibility(
+  userId: string,
+  onValue: (visibility: CallHistoryVisibility) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const db = requireFirestore();
+  const stateRef = doc(db, "call_history_state", userId);
+  const hiddenQuery = collection(db, "call_history_state", userId, "hiddenCalls");
+  let clearedAtMs: number | null = null;
+  let hiddenCallIds = new Set<string>();
+  let stateLoaded = false;
+  let hiddenLoaded = false;
+  const publish = () => {
+    if (stateLoaded && hiddenLoaded) onValue({ clearedAtMs, hiddenCallIds, loaded: true });
+  };
+  const stateUnsubscribe = subscribeWithReconnect(
+    (onReconnectError) => onSnapshot(stateRef, (snapshot) => {
+      const timestamp = snapshot.data()?.clearedAt;
+      clearedAtMs = timestamp instanceof Timestamp ? timestamp.toMillis() : null;
+      stateLoaded = true;
+      publish();
+    }, onReconnectError),
+    onError,
+    "callHistoryVisibility",
+  );
+  const hiddenUnsubscribe = subscribeWithReconnect(
+    (onReconnectError) => onSnapshot(query(hiddenQuery, where("userId", "==", userId)), (snapshot) => {
+      hiddenCallIds = new Set(snapshot.docs.map((item) => item.id));
+      hiddenLoaded = true;
+      publish();
+    }, onReconnectError),
+    onError,
+    "hiddenCallHistory",
+  );
+  return () => {
+    stateUnsubscribe();
+    hiddenUnsubscribe();
+  };
+}
+
+export async function hideCallHistoryEntry(userId: string, callId: string): Promise<void> {
+  if (!userId || userId.includes("/") || !callId || callId.includes("/")) {
+    throw new Error("A valid account and call record are required.");
+  }
+  await setDoc(doc(requireFirestore(), "call_history_state", userId, "hiddenCalls", callId), {
+    userId,
+    callId,
+    hiddenAt: serverTimestamp(),
+  });
+}
+
+export async function clearCallHistoryForUser(userId: string): Promise<void> {
+  if (!userId || userId.includes("/")) throw new Error("A valid account is required to clear call history.");
+  const db = requireFirestore();
+  const reference = doc(db, "call_history_state", userId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(reference);
+    if (snapshot.exists()) {
+      transaction.update(reference, { clearedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    } else {
+      transaction.set(reference, {
+        userId,
+        clearedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
 }
 
 export function subscribeCallRecord(

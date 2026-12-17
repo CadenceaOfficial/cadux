@@ -135,14 +135,6 @@ export function CaduxNotesSection({
     <section className="cadux-notes" aria-label="Cadux Notes">
       <div className="cadux-notes-head">
         <h2>Cadux Notes</h2>
-        <button
-          className="cadux-notes-action"
-          type="button"
-          onClick={openComposer}
-          aria-label={ownNote ? "Edit your note" : "Add a note"}
-        >
-          {ownNote ? "Edit note" : "Add note"}
-        </button>
       </div>
 
       {notesError && <p className="inline-error cadux-notes-error" role="alert">{notesError}</p>}

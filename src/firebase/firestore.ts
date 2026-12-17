@@ -2,6 +2,7 @@ import {
   Timestamp,
   collection,
   collectionGroup,
+  deleteField,
   deleteDoc,
   doc,
   getDoc,
@@ -615,8 +616,13 @@ export interface ConversationViewState {
   lastReadMessageId: string | null;
   lastReadAt: Timestamp | null;
   muted: boolean;
+  locked: boolean;
+  deletedAt: Timestamp | null;
+  loaded: boolean;
   nicknames: Record<string, string>;
   hiddenMessageIds: string[];
+  lockSalt?: string;
+  lockVerifier?: string;
 }
 
 export function subscribeConversationViewStates(
@@ -628,19 +634,36 @@ export function subscribeConversationViewStates(
   const db = requireFirestore();
   const states = new Map<string, ConversationViewState>();
   const publish = (conversationId: string, patch: Partial<ConversationViewState>) => {
-    const current = states.get(conversationId) ?? { lastReadMessageId: null, lastReadAt: null, muted: false, nicknames: {}, hiddenMessageIds: [] };
+    const current = states.get(conversationId) ?? {
+      lastReadMessageId: null,
+      lastReadAt: null,
+      muted: false,
+      locked: false,
+      lockSalt: undefined,
+      lockVerifier: undefined,
+      deletedAt: null,
+      loaded: false,
+      nicknames: {},
+      hiddenMessageIds: [],
+    };
     states.set(conversationId, { ...current, ...patch });
     onValue(Object.fromEntries(states));
   };
   const unsubs = conversationIds.map((conversationId) => {
     const memberState = doc(db, "conversations", conversationId, "memberState", userId);
     const stateUnsubscribe = subscribeWithReconnect(
-      (onReconnectError) => onSnapshot(memberState, (snapshot) => {
+      (onReconnectError) => onSnapshot(memberState, { includeMetadataChanges: true }, (snapshot) => {
         const value = snapshot.exists() ? snapshot.data() as ConversationMemberState : null;
+        const previouslyLoaded = states.get(conversationId)?.loaded === true;
         publish(conversationId, {
           lastReadMessageId: value?.lastReadMessageId ?? null,
           lastReadAt: value?.lastReadAt ?? null,
           muted: value?.muted === true,
+          locked: value?.locked === true,
+          lockSalt: typeof value?.lockSalt === "string" ? value.lockSalt : undefined,
+          lockVerifier: typeof value?.lockVerifier === "string" ? value.lockVerifier : undefined,
+          deletedAt: value?.deletedAt ?? null,
+          loaded: previouslyLoaded || !snapshot.metadata.fromCache || snapshot.exists(),
         });
       }, onReconnectError),
       onError,
@@ -717,6 +740,18 @@ export async function markConversationRead(conversationId: string, userId: strin
     if (existing.exists() && typeof existing.data().muted === "boolean") {
       memberPayload.muted = existing.data().muted;
     }
+    if (existing.exists() && typeof existing.data().locked === "boolean") {
+      memberPayload.locked = existing.data().locked;
+    }
+    if (existing.exists() && typeof existing.data().lockSalt === "string") {
+      memberPayload.lockSalt = existing.data().lockSalt;
+    }
+    if (existing.exists() && typeof existing.data().lockVerifier === "string") {
+      memberPayload.lockVerifier = existing.data().lockVerifier;
+    }
+    if (existing.exists() && Object.hasOwn(existing.data(), "deletedAt")) {
+      memberPayload.deletedAt = existing.data().deletedAt ?? null;
+    }
     const receiptPayload = {
       userId,
       conversationId,
@@ -753,6 +788,98 @@ export async function saveConversationMuteState(conversationId: string, userId: 
         updatedAt: serverTimestamp(),
       });
     }
+
+  });
+}
+
+export async function saveConversationLockCredential(
+  conversationId: string,
+  userId: string,
+  credential: { salt: string; verifier: string },
+): Promise<void> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")) {
+    throw new Error("A valid conversation and account are required to set a chat password.");
+  }
+  if (!/^[a-f0-9]{32}$/i.test(credential.salt) || !/^[a-f0-9]{64}$/i.test(credential.verifier)) {
+    throw new Error("The chat password verifier is invalid.");
+  }
+  const db = requireFirestore();
+  const reference = doc(db, "conversations", conversationId, "memberState", userId);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) {
+      transaction.update(reference, {
+        locked: true,
+        lockSalt: credential.salt,
+        lockVerifier: credential.verifier,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      transaction.set(reference, {
+        userId,
+        conversationId,
+        lastReadMessageId: null,
+        lastReadAt: null,
+        muted: false,
+        locked: true,
+        lockSalt: credential.salt,
+        lockVerifier: credential.verifier,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+}
+
+export async function removeConversationLock(conversationId: string, userId: string): Promise<void> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")) {
+    throw new Error("A valid conversation and account are required to remove a chat password.");
+  }
+  await updateDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", userId), {
+    locked: false,
+    lockSalt: deleteField(),
+    lockVerifier: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteConversationForUser(conversationId: string, userId: string): Promise<void> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")) {
+    throw new Error("A valid conversation and account are required to delete this chat.");
+  }
+  const db = requireFirestore();
+  const reference = doc(db, "conversations", conversationId, "memberState", userId);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) {
+      transaction.update(reference, {
+        deletedAt: serverTimestamp(),
+        locked: false,
+        lockSalt: deleteField(),
+        lockVerifier: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      transaction.set(reference, {
+        userId,
+        conversationId,
+        lastReadMessageId: null,
+        lastReadAt: null,
+        muted: false,
+        locked: false,
+        deletedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+}
+
+export async function restoreConversationForUser(conversationId: string, userId: string): Promise<void> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")) {
+    throw new Error("A valid conversation and account are required to restore this chat.");
+  }
+  await updateDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", userId), {
+    deletedAt: null,
+    updatedAt: serverTimestamp(),
   });
 }
 
@@ -1099,13 +1226,17 @@ export interface NoteConnectionInput {
   conversationId: string;
 }
 
-export function collectGroupNoteConnections(
+function noteExpiryFromCreation(createdAt: Timestamp): Timestamp {
+  return new Timestamp(createdAt.seconds + 16 * 60 * 60, createdAt.nanoseconds);
+}
+
+export function collectNoteConnections(
   userId: string,
   conversations: Array<Conversation & { id: string }>,
 ): NoteConnectionInput[] {
   const byPeer = new Map<string, NoteConnectionInput>();
   for (const conversation of conversations) {
-    if (conversation.kind !== "group" || !conversation.id) continue;
+    if (!conversation.id) continue;
     for (const memberId of conversation.memberIds) {
       if (!memberId || memberId === userId || memberId.includes("/") || byPeer.has(memberId)) continue;
       byPeer.set(memberId, { peerId: memberId, conversationId: conversation.id });
@@ -1174,7 +1305,7 @@ export async function publishNote(
   userId: string,
   text: string,
   color: NoteColorId,
-  groupConnections: NoteConnectionInput[] = [],
+  noteConnections?: NoteConnectionInput[],
 ): Promise<void> {
   if (!userId || userId.includes("/")) throw new Error("Invalid user id.");
   if (!isNoteColorId(color)) throw new Error("Choose a valid note color.");
@@ -1184,52 +1315,112 @@ export async function publishNote(
   const db = requireFirestore();
   const content = normalizeNoteText(text);
   const noteRef = doc(db, "notes", userId);
+  let finalizeExpiry = false;
 
-  await runTransaction(db, async (transaction) => {
-    const existing = await transaction.get(noteRef);
-    if (!existing.exists()) {
-      transaction.set(noteRef, {
-        id: userId,
-        userId,
-        text: content,
-        color,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      transaction.update(noteRef, {
-        text: content,
-        color,
-        updatedAt: serverTimestamp(),
-      });
+  try {
+    await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(noteRef);
+      const current = existing.exists() ? existing.data() : null;
+      const createdAt = current?.createdAt;
+      const explicitExpiry = current?.expiresAt;
+      const createdAtMs = createdAt instanceof Timestamp ? createdAt.toMillis() : null;
+      const expiresAtMs = explicitExpiry instanceof Timestamp
+        ? explicitExpiry.toMillis()
+        : createdAtMs === null ? null : createdAtMs + 16 * 60 * 60 * 1000;
+      const needsNewLifetime = !current || (expiresAtMs !== null && expiresAtMs <= Date.now());
+      if (needsNewLifetime) {
+        transaction.set(noteRef, {
+          id: userId,
+          userId,
+          text: content,
+          color,
+          createdAt: serverTimestamp(),
+          expiresAt: null,
+          status: "initializing",
+          updatedAt: serverTimestamp(),
+        });
+        finalizeExpiry = true;
+      } else if (current.status === "initializing") {
+        transaction.update(noteRef, {
+          text: content,
+          color,
+          updatedAt: serverTimestamp(),
+        });
+        finalizeExpiry = true;
+      } else {
+        transaction.update(noteRef, {
+          text: content,
+          color,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (!isPermissionDenied(error)) throw error;
+    await updateDoc(noteRef, {
+      id: userId,
+      userId,
+      text: content,
+      color,
+      createdAt: serverTimestamp(),
+      expiresAt: null,
+      status: "initializing",
+      updatedAt: serverTimestamp(),
+    });
+    finalizeExpiry = true;
+  }
+
+  if (finalizeExpiry) {
+    const saved = await getDocFromServer(noteRef);
+    const createdAt = saved.data()?.createdAt;
+    if (!saved.exists() || !(createdAt instanceof Timestamp)) {
+      throw new Error("The note was saved, but its server creation time could not be verified. Please retry publishing.");
     }
-  });
+    await updateDoc(noteRef, {
+      expiresAt: noteExpiryFromCreation(createdAt),
+      status: "active",
+      updatedAt: serverTimestamp(),
+    });
+  }
 
-  await syncNoteConnections(userId, groupConnections);
+  if (noteConnections) await syncNoteConnections(userId, noteConnections);
 }
 
 export async function deleteNote(userId: string): Promise<void> {
   if (!userId || userId.includes("/")) throw new Error("Invalid user id.");
-  const db = requireFirestore();
-  const connectionsSnap = await getDocs(collection(db, "notes", userId, "connections"));
-  const refsToDelete: DocumentReference[] = connectionsSnap.docs.map((item) => item.ref);
-  refsToDelete.push(doc(db, "notes", userId));
-  await commitBatchOperations(
-    refsToDelete.map((ref) => (batch) => batch.delete(ref)),
-  );
+  await syncNoteConnections(userId, []);
+  await deleteDoc(doc(requireFirestore(), "notes", userId));
 }
 
 function parseUserNote(id: string, raw: Record<string, unknown> | undefined): UserNote | null {
   if (!raw || typeof raw.text !== "string" || !raw.text.trim()) return null;
   const userId = typeof raw.userId === "string" && raw.userId ? raw.userId : id;
+  const createdAt = raw.createdAt instanceof Timestamp ? raw.createdAt : null;
+  if (!createdAt) return null;
+  const expiresAt = raw.expiresAt instanceof Timestamp
+    ? raw.expiresAt
+    : raw.status === "initializing"
+      ? null
+      : noteExpiryFromCreation(createdAt);
   return {
     id,
     userId,
     text: raw.text,
     color: isNoteColorId(raw.color) ? raw.color : DEFAULT_NOTE_COLOR,
-    createdAt: raw.createdAt as UserNote["createdAt"],
+    createdAt,
+    expiresAt,
     updatedAt: raw.updatedAt as UserNote["updatedAt"],
   };
+}
+
+export async function getUserNote(userId: string): Promise<UserNote | null> {
+  const snapshot = await runWithConnectionRecovery(
+    () => getDoc(doc(requireFirestore(), "notes", userId)),
+    { stage: "firestore-sync", maxAttempts: 2, timeoutMs: 7000 },
+  );
+  return snapshot.exists()
+    ? parseUserNote(snapshot.id, snapshot.data() as Record<string, unknown>)
+    : null;
 }
 
 export function subscribeConnectedNotes(
@@ -1244,23 +1435,37 @@ export function subscribeConnectedNotes(
   }
 
   const db = requireFirestore();
-  const dmPeerIds = new Set<string>();
   const allPeerIds = new Set<string>();
   for (const conversation of conversations) {
     for (const memberId of conversation.memberIds) {
       if (!memberId || memberId === currentUserId || memberId.includes("/")) continue;
       allPeerIds.add(memberId);
-      if (conversation.kind === "direct") dmPeerIds.add(memberId);
     }
   }
-  const groupOnlyPeerIds = new Set(Array.from(allPeerIds).filter((id) => !dmPeerIds.has(id)));
 
   const notes: Record<string, UserNote> = {};
   const peerUnsubs = new Map<string, Unsubscribe>();
   let cancelled = false;
+  let expirationTimer: number | null = null;
 
   const emit = () => {
-    if (!cancelled) onValue({ ...notes });
+    if (cancelled) return;
+    if (expirationTimer !== null) window.clearTimeout(expirationTimer);
+    expirationTimer = null;
+    const now = Date.now();
+    const visible = Object.fromEntries(
+      Object.entries(notes).filter(([, note]) => note.expiresAt !== null && note.expiresAt.toMillis() > now),
+    );
+    onValue(visible);
+    const nextExpiry = Object.values(visible).reduce<number | null>((earliest, note) => {
+      const expiresAtMs = note.expiresAt?.toMillis();
+      return typeof expiresAtMs === "number" && (earliest === null || expiresAtMs < earliest)
+        ? expiresAtMs
+        : earliest;
+    }, null);
+    if (nextExpiry !== null) {
+      expirationTimer = window.setTimeout(emit, Math.max(0, nextExpiry - Date.now() + 1));
+    }
   };
 
   const watchNoteDoc = (targetUid: string) => {
@@ -1278,11 +1483,22 @@ export function subscribeConnectedNotes(
         emit();
       },
       (error) => {
-        // Ignore transient permission errors for peers whose connection ended or was deleted.
         if (isPermissionDenied(error)) {
+          peerUnsubs.delete(targetUid);
+          const current = notes[targetUid];
+          if (!current || (current.expiresAt && current.expiresAt.toMillis() <= Date.now())) {
+            delete notes[targetUid];
+            emit();
+            if (import.meta.env.DEV) {
+              console.info("[cadux] connected note is absent or expired", error);
+            }
+            return;
+          }
           delete notes[targetUid];
           emit();
-          return;
+          if (import.meta.env.DEV) {
+            console.error("[cadux] connected note access denied", error);
+          }
         }
         onError(error);
       },
@@ -1303,25 +1519,19 @@ export function subscribeConnectedNotes(
   };
 
   watchNoteDoc(currentUserId);
-  for (const dmUid of Array.from(dmPeerIds).sort()) {
-    watchNoteDoc(dmUid);
-  }
 
-  let groupConnectionsUnsub: Unsubscribe | null = null;
-  if (groupOnlyPeerIds.size > 0) {
-    groupConnectionsUnsub = onSnapshot(
+  const connectionsUnsub = allPeerIds.size > 0
+    ? onSnapshot(
       query(collectionGroup(db, "connections"), where("viewerId", "==", currentUserId)),
       (snapshot) => {
-        const activeGroupAuthors = new Set<string>();
+        const activeAuthors = new Set<string>();
         snapshot.forEach((docSnap) => {
           const authorId = typeof docSnap.data().authorId === "string" ? docSnap.data().authorId : "";
-          if (authorId && groupOnlyPeerIds.has(authorId)) {
-            activeGroupAuthors.add(authorId);
-          }
+          if (authorId && allPeerIds.has(authorId)) activeAuthors.add(authorId);
         });
-        for (const groupUid of groupOnlyPeerIds) {
-          if (activeGroupAuthors.has(groupUid)) watchNoteDoc(groupUid);
-          else unwatchNoteDoc(groupUid);
+        for (const peerId of allPeerIds) {
+          if (activeAuthors.has(peerId)) watchNoteDoc(peerId);
+          else unwatchNoteDoc(peerId);
         }
       },
       (error) => {
@@ -1329,12 +1539,13 @@ export function subscribeConnectedNotes(
         if (code.includes("failed-precondition") || isPermissionDenied(error)) return;
         onError(error);
       },
-    );
-  }
+    )
+    : null;
 
   return () => {
     cancelled = true;
-    groupConnectionsUnsub?.();
+    if (expirationTimer !== null) window.clearTimeout(expirationTimer);
+    connectionsUnsub?.();
     for (const unsub of peerUnsubs.values()) unsub();
     peerUnsubs.clear();
   };

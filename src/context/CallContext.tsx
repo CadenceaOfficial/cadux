@@ -17,13 +17,16 @@ import {
   acceptCallRecord,
   allocateCallId,
   cancelCallRecord,
+  clearCallHistoryForUser,
   createCallRecord,
   endCallRecord,
   getCallRecord,
+  hideCallHistoryEntry,
   publishCallIceCandidate,
   rejectCallRecord,
   subscribeCallRecord,
   subscribeRemoteIceCandidates,
+  subscribeCallHistoryVisibility,
   subscribeUserCalls,
   updateCallRestartAnswer,
   updateCallRestartOffer,
@@ -112,6 +115,8 @@ interface CallSessionUi {
 
 interface CallContextValue {
   callHistory: CallRecord[];
+  visibleCallHistory: CallRecord[];
+  callHistoryVisibilityLoaded: boolean;
   callHistoryError: string;
   peerProfiles: Record<string, UserProfile>;
   incomingCall: CallRecord | null;
@@ -124,6 +129,8 @@ interface CallContextValue {
   inAndroidPip: boolean;
   androidPipSupported: boolean;
   startCall: (input: StartOneToOneCallInput) => Promise<void>;
+  deleteCallHistoryEntry: (callId: string) => Promise<void>;
+  clearCallHistory: () => Promise<void>;
   acceptIncomingCall: (call?: CallRecord) => Promise<void>;
   rejectIncomingCall: (callId?: string) => Promise<void>;
   messageIncomingCall: (callId?: string, conversationId?: string) => Promise<void>;
@@ -353,6 +360,11 @@ function mapPreAcceptCallStatus(status: CallStatus): PreAcceptTerminationError {
 export function CallProvider({ children }: { children: ReactNode }) {
   const { user, accountStatus } = useAuth();
   const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
+  const [callHistoryVisibility, setCallHistoryVisibility] = useState<{
+    clearedAtMs: number | null;
+    hiddenCallIds: Set<string>;
+    loaded: boolean;
+  }>({ clearedAtMs: null, hiddenCallIds: new Set(), loaded: false });
   const [callHistoryError, setCallHistoryError] = useState("");
   const [peerProfiles, setPeerProfiles] = useState<Record<string, UserProfile>>({});
   const [activeCall, setActiveCall] = useState<CallSessionUi | null>(null);
@@ -564,6 +576,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user || accountStatus !== "active") {
       setCallHistory([]);
+      setCallHistoryVisibility({ clearedAtMs: null, hiddenCallIds: new Set(), loaded: false });
       setCallHistoryError("");
       setActiveCallSynced(null);
       setAcceptingCallId(null);
@@ -578,7 +591,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const unsubscribe = subscribeUserCalls(
+    const unsubscribeCalls = subscribeUserCalls(
       user.uid,
       (calls) => {
         const now = Date.now();
@@ -633,8 +646,37 @@ export function CallProvider({ children }: { children: ReactNode }) {
         setCallHistoryError(error.message || "Call history could not be loaded.");
       },
     );
-    return () => unsubscribe();
+    const unsubscribeVisibility = subscribeCallHistoryVisibility(
+      user.uid,
+      setCallHistoryVisibility,
+      (error) => {
+        setCallHistoryError(error.message || "Call history visibility could not be loaded.");
+      },
+    );
+    return () => {
+      unsubscribeCalls();
+      unsubscribeVisibility();
+    };
   }, [user, accountStatus, ensurePeerProfile, cleanupMediaAndSignaling, setActiveCallSynced]);
+
+  const visibleCallHistory = useMemo(() => {
+    if (!callHistoryVisibility.loaded) return [];
+    return callHistory.filter((call) => {
+      if (callHistoryVisibility.hiddenCallIds.has(call.id)) return false;
+      const createdAtMs = getCallCreatedMs(call);
+      return callHistoryVisibility.clearedAtMs === null
+        || createdAtMs === null
+        || createdAtMs > callHistoryVisibility.clearedAtMs;
+    });
+  }, [callHistory, callHistoryVisibility]);
+  const deleteCallHistoryEntry = useCallback(async (callId: string) => {
+    if (!user) throw new Error("Sign in to manage call history.");
+    await hideCallHistoryEntry(user.uid, callId);
+  }, [user]);
+  const clearCallHistory = useCallback(async () => {
+    if (!user) throw new Error("Sign in to manage call history.");
+    await clearCallHistoryForUser(user.uid);
+  }, [user]);
 
   const expiredIncomingSet = useMemo(() => new Set(expiredIncomingIds), [expiredIncomingIds]);
 
@@ -2365,6 +2407,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<CallContextValue>(() => ({
     callHistory,
+    visibleCallHistory,
+    callHistoryVisibilityLoaded: callHistoryVisibility.loaded,
     callHistoryError,
     peerProfiles,
     incomingCall,
@@ -2377,6 +2421,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     inAndroidPip,
     androidPipSupported,
     startCall,
+    deleteCallHistoryEntry,
+    clearCallHistory,
     acceptIncomingCall,
     rejectIncomingCall,
     messageIncomingCall,
@@ -2394,6 +2440,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     retryCallPermissions,
   }), [
     callHistory,
+    visibleCallHistory,
+    callHistoryVisibility.loaded,
     callHistoryError,
     peerProfiles,
     incomingCall,
@@ -2406,6 +2454,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     inAndroidPip,
     androidPipSupported,
     startCall,
+    deleteCallHistoryEntry,
+    clearCallHistory,
     acceptIncomingCall,
     rejectIncomingCall,
     messageIncomingCall,

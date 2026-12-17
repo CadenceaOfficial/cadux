@@ -51,11 +51,12 @@ service cloud.firestore {
     }
 
     function accountMayUseCadux(userId) {
-      let path = profilePath(userId);
-      return !exists(accountDeletionJobPath(userId))
-        && (!exists(path)
-        || !('accountStatus' in get(path).data.keys())
-        || get(path).data.accountStatus == 'active');
+      let deletionJob = get(accountDeletionJobPath(userId));
+      let profile = get(profilePath(userId));
+      return deletionJob == null
+        && (profile == null
+          || !('accountStatus' in profile.data.keys())
+          || profile.data.accountStatus == 'active');
     }
 
     function avatarIsAllowed(avatar) {
@@ -68,19 +69,21 @@ service cloud.firestore {
     }
 
     function hasCurrentTermsAcceptance(userId) {
-      return exists(termsAcceptancePath(userId))
-        && get(termsAcceptancePath(userId)).data.accepted == true
-        && get(termsAcceptancePath(userId)).data.policyVersion == 'terms-draft-1'
-        && get(termsAcceptancePath(userId)).data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
+      let acceptance = get(termsAcceptancePath(userId));
+      return acceptance != null
+        && acceptance.data.accepted == true
+        && acceptance.data.policyVersion == 'terms-draft-1'
+        && acceptance.data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
     }
 
     function isEligible(userId) {
+      let privateUser = get(privateUserPath(userId));
       return signedIn()
         && request.auth.uid == userId
         && accountMayUseCadux(userId)
-        && exists(privateUserPath(userId))
-        && get(privateUserPath(userId)).data.adultSelfDeclaration == true
-        && isAdultBirthDate(get(privateUserPath(userId)).data.dateOfBirth)
+        && privateUser != null
+        && privateUser.data.adultSelfDeclaration == true
+        && isAdultBirthDate(privateUser.data.dateOfBirth)
         && hasCurrentTermsAcceptance(userId);
     }
 
@@ -217,21 +220,6 @@ service cloud.firestore {
         : null;
       return conversation != null
         && conversation.data.memberIds.hasAll([userA, userB]);
-    }
-
-    function sharesDirectConversationForNote(viewerUid, authorUid) {
-      return viewerUid != authorUid
-        && isConversationMemberPair(directConversationIdFor(viewerUid, authorUid), viewerUid, authorUid);
-    }
-
-    function sharesGroupNoteConnection(authorUid, viewerUid) {
-      let connection = viewerUid != authorUid
-        ? get(/databases/$(database)/documents/notes/$(authorUid)/connections/$(viewerUid))
-        : null;
-      return connection != null
-        && connection.data.authorId == authorUid
-        && connection.data.viewerId == viewerUid
-        && isConversationMemberPair(connection.data.conversationId, authorUid, viewerUid);
     }
 
     match /user_private/{userId} {
@@ -528,13 +516,21 @@ service cloud.firestore {
               'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
             ])
             && data.keys().hasOnly([
-              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'muted', 'updatedAt'
+                'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'muted',
+                  'locked', 'deletedAt', 'lockSalt', 'lockVerifier', 'updatedAt'
             ])
             && data.userId is string
             && data.userId == userId
             && data.conversationId is string
             && data.conversationId == conversationId
             && (!('muted' in data.keys()) || data.muted is bool)
+            && (!('locked' in data.keys()) || data.locked is bool)
+            && (!('deletedAt' in data.keys()) || data.deletedAt == null || data.deletedAt is timestamp)
+            && ((!('lockSalt' in data.keys()) && !('lockVerifier' in data.keys()))
+              || (data.get('lockSalt', null) is string
+                && data.lockSalt.matches('^[a-fA-F0-9]{32}$')
+                && data.get('lockVerifier', null) is string
+                && data.lockVerifier.matches('^[a-fA-F0-9]{64}$')))
             && data.updatedAt is timestamp
             && data.updatedAt == request.time;
         }
@@ -555,7 +551,8 @@ service cloud.firestore {
           && request.resource.data.userId == resource.data.userId
           && request.resource.data.conversationId == resource.data.conversationId
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'lastReadMessageId', 'lastReadAt', 'muted', 'updatedAt'
+            'lastReadMessageId', 'lastReadAt', 'muted', 'locked', 'deletedAt',
+            'lockSalt', 'lockVerifier', 'updatedAt'
           ])
           && ((request.resource.data.lastReadMessageId == null
                 && request.resource.data.lastReadAt == null)
@@ -683,8 +680,8 @@ service cloud.firestore {
       }
     }
 
-    // Cadux Notes: short status notes shared strictly with active conversation
-    // peers (via deterministic DM membership or verified group-connection docs).
+    // Cadux Notes: short status notes readable by authenticated accounts while
+    // expired notes remain inaccessible in both direct reads and listeners.
     // Assumed Data Model (notes/{userId}):
     //   - id: string (required, immutable, == userId)
     //   - userId: string (required, immutable, == userId)
@@ -693,6 +690,19 @@ service cloud.firestore {
     //   - createdAt: timestamp (required, immutable, == request.time on create)
     //   - updatedAt: timestamp (required, == request.time)
     match /notes/{userId} {
+      function noteExpiresAt(data) {
+        return data.get('expiresAt', null) is timestamp
+          ? data.get('expiresAt', null)
+          : data.createdAt + duration.value(16, 'h');
+      }
+
+      function noteIsVisible(data) {
+        return data.get('expiresAt', null) is timestamp
+          ? data.get('expiresAt', null) > request.time
+          : (data.get('status', 'legacy') == 'legacy'
+            && noteExpiresAt(data) > request.time);
+      }
+
       function isValidNoteColor(color) {
         return color is string
           && color in ['obsidian', 'terracotta', 'cream', 'sage', 'cobalt', 'plum', 'amber'];
@@ -703,7 +713,7 @@ service cloud.firestore {
             'id', 'userId', 'text', 'color', 'createdAt', 'updatedAt'
           ])
           && data.keys().hasOnly([
-            'id', 'userId', 'text', 'color', 'createdAt', 'updatedAt'
+            'id', 'userId', 'text', 'color', 'createdAt', 'expiresAt', 'status', 'updatedAt'
           ])
           && data.id is string
           && data.id == userId
@@ -715,17 +725,26 @@ service cloud.firestore {
           && isValidNoteColor(data.color)
           && data.createdAt is timestamp
           && data.updatedAt is timestamp
+          && (data.get('status', 'legacy') == 'legacy'
+            || (data.get('status', 'legacy') == 'initializing'
+              ? data.get('expiresAt', null) == null
+              : (data.get('status', 'legacy') == 'active'
+                && data.get('expiresAt', null) is timestamp
+                && data.get('expiresAt', null) == data.createdAt + duration.value(16, 'h'))))
           && data.updatedAt == request.time;
       }
 
       allow get: if signedIn()
-        && isEligible(request.auth.uid)
-        && (request.auth.uid == userId
-          || sharesDirectConversationForNote(request.auth.uid, userId)
-          || sharesGroupNoteConnection(userId, request.auth.uid));
+        && (resource == null
+          || noteIsVisible(resource.data)
+          || (request.auth.uid == userId
+            && resource.data.get('status', 'legacy') == 'initializing'
+            && noteExpiresAt(resource.data) > request.time));
       allow list: if false;
       allow create: if isEligible(userId)
         && isValidNote(request.resource.data)
+        && request.resource.data.get('status', 'legacy') == 'initializing'
+        && request.resource.data.get('expiresAt', null) == null
         && request.resource.data.createdAt == request.time;
       allow update: if isEligible(userId)
         && isValidNote(request.resource.data)
@@ -733,14 +752,34 @@ service cloud.firestore {
         && resource.data.userId == userId
         && request.resource.data.id == resource.data.id
         && request.resource.data.userId == resource.data.userId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'text', 'color', 'updatedAt'
-        ]);
+        && (
+          (request.resource.data.createdAt == resource.data.createdAt
+            && noteExpiresAt(resource.data) > request.time
+            && request.resource.data.get('status', 'legacy') == resource.data.get('status', 'legacy')
+            && request.resource.data.get('expiresAt', null) == resource.data.get('expiresAt', null)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text', 'color', 'updatedAt'
+            ]))
+          || (resource.data.get('status', 'legacy') == 'initializing'
+            && request.resource.data.get('status', 'legacy') == 'active'
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.expiresAt == resource.data.createdAt + duration.value(16, 'h')
+            && request.resource.data.expiresAt > request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'expiresAt', 'status', 'updatedAt'
+            ]))
+          || (noteExpiresAt(resource.data) <= request.time
+            && request.resource.data.get('status', 'legacy') == 'initializing'
+            && request.resource.data.get('expiresAt', null) == null
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text', 'color', 'createdAt', 'expiresAt', 'status', 'updatedAt'
+            ]))
+        );
       allow delete: if signedIn() && request.auth.uid == userId;
 
-      // Per-peer group note access records maintained by the note author so
-      // group-only peers can discover shared-group note authors via collectionGroup.
+      // Per-peer note access records maintained by the author for direct and
+      // group conversations, and discoverable by the viewer via collectionGroup.
       // Assumed Data Model (notes/{userId}/connections/{viewerId}):
       //   - authorId: string (required, immutable, == userId)
       //   - viewerId: string (required, immutable, == viewerId, != userId)
@@ -795,7 +834,6 @@ service cloud.firestore {
     match /{path=**}/connections/{connectionId} {
       allow get: if false;
       allow list: if signedIn()
-        && isEligible(request.auth.uid)
         && resource.data.viewerId == request.auth.uid;
       allow write: if false;
     }
@@ -1073,6 +1111,50 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/calls/$(callId)).data.status in ['ringing', 'accepted']
           && isValidIceCandidate(request.resource.data, request.auth.uid);
         allow update, delete: if false;
+      }
+    }
+
+    match /call_history_state/{userId} {
+      function canAccessOwnCallHistoryState() {
+        return isEligible(userId) && request.auth.uid == userId;
+      }
+
+      function isValidCallHistoryState(data) {
+        return data.keys().hasAll(['userId', 'clearedAt', 'updatedAt'])
+          && data.keys().hasOnly(['userId', 'clearedAt', 'updatedAt'])
+          && data.userId == userId
+          && (data.clearedAt == null || data.clearedAt is timestamp)
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if canAccessOwnCallHistoryState();
+      allow list: if false;
+      allow create: if canAccessOwnCallHistoryState()
+        && isValidCallHistoryState(request.resource.data);
+      allow update: if canAccessOwnCallHistoryState()
+        && isValidCallHistoryState(request.resource.data)
+        && resource.data.userId == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clearedAt', 'updatedAt']);
+      allow delete: if false;
+
+      match /hiddenCalls/{callId} {
+        function isValidHiddenCall(data) {
+          return data.keys().hasAll(['userId', 'callId', 'hiddenAt'])
+            && data.keys().hasOnly(['userId', 'callId', 'hiddenAt'])
+            && data.userId == userId
+            && data.callId == callId
+            && data.hiddenAt == request.time;
+        }
+
+        allow get, list: if canAccessOwnCallHistoryState();
+        allow create: if canAccessOwnCallHistoryState()
+          && callId.matches('^[A-Za-z0-9_-]{1,128}$')
+          && isValidHiddenCall(request.resource.data);
+        allow update: if canAccessOwnCallHistoryState()
+          && isValidHiddenCall(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.callId == callId;
+        allow delete: if false;
       }
     }
 

@@ -233,6 +233,23 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await expect(page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" })).toBeVisible();
   await expect(page.locator(".message-bubble").filter({ hasText: "How are you?" })).toBeVisible();
   await expect(page.locator(".chat-header h1")).toHaveText(`@${secondUsername}`);
+  const incomingBubble = page.locator(".message-row:not(.is-own) .message-bubble").filter({ hasText: "Unread message for the other account" });
+  const originalTheme = await page.locator("html").getAttribute("data-theme");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(incomingBubble).toHaveCSS("background-color", "rgb(227, 83, 54)");
+    await incomingBubble.hover();
+    await expect(incomingBubble).toHaveCSS("background-color", "rgb(227, 83, 54)");
+    await incomingBubble.focus();
+    await expect(incomingBubble).toHaveCSS("background-color", "rgb(227, 83, 54)");
+    await page.mouse.down();
+    await expect(incomingBubble).toHaveCSS("background-color", "rgb(227, 83, 54)");
+    await page.mouse.up();
+  }
+  await page.evaluate((value) => {
+    if (value) document.documentElement.dataset.theme = value;
+    else delete document.documentElement.dataset.theme;
+  }, originalTheme);
   await page.locator(".message-bubble").filter({ hasText: "Unread message for the other account" }).click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Delete for everyone" })).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -241,6 +258,22 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator(".message-bubble").filter({ hasText: "Reply from the first account" })).toBeVisible();
   const replyRow = page.locator(".message-row.is-own").filter({ hasText: "Reply from the first account" });
+  const outgoingBubble = replyRow.locator(".message-bubble");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(outgoingBubble).toHaveCSS("background-color", "rgb(82, 23, 11)");
+    await outgoingBubble.hover();
+    await expect(outgoingBubble).toHaveCSS("background-color", "rgb(82, 23, 11)");
+    await outgoingBubble.focus();
+    await expect(outgoingBubble).toHaveCSS("background-color", "rgb(82, 23, 11)");
+    await page.mouse.down();
+    await expect(outgoingBubble).toHaveCSS("background-color", "rgb(82, 23, 11)");
+    await page.mouse.up();
+  }
+  await page.evaluate((value) => {
+    if (value) document.documentElement.dataset.theme = value;
+    else delete document.documentElement.dataset.theme;
+  }, originalTheme);
   await expect(replyRow.locator(".msg-lines")).toHaveAttribute("aria-label", "Sent");
   await expect(replyRow.locator(".msg-line-bar")).toHaveCount(1);
   await expect(page.locator(".message-composer textarea")).toHaveValue("");
@@ -404,7 +437,65 @@ test("Google emulator sign-in completes onboarding, preserves refresh, and opens
     await peerNoteDialog.getByLabel("Message").fill("Peer private note");
     await peerNoteDialog.getByRole("radio", { name: "Slate Blue" }).click();
     await peerNoteDialog.getByRole("button", { name: "Share note" }).click();
+    await expect(peerNoteDialog).toBeHidden();
     await expect(page.locator(".cadux-notes-strip")).toContainText("Peer private note");
+
+    const peerConversationRow = peer.locator(".conversation-item").filter({ hasText: `@${accountUsername}` });
+    await peerConversationRow.click({ button: "right" });
+    await peer.getByRole("menuitem", { name: "Lock Chat" }).click();
+    const createLockDialog = peer.getByRole("dialog", { name: "Set a chat password" });
+    await createLockDialog.getByLabel("Chat password").fill("Peer web lock pass");
+    await createLockDialog.getByLabel("Confirm password").fill("Peer web lock pass");
+    await createLockDialog.getByRole("button", { name: "Set password" }).click();
+    await expect(peer.getByRole("heading", { name: "Chat locked" })).toBeVisible();
+    await expect(page.locator(".chat-header h1")).toHaveText(`@${scrollPeerUsername}`);
+
+    await peer.goto("/app/chat");
+    const lockedPeerChat = peer.locator(".locked-chat-item");
+    await expect(lockedPeerChat).toBeVisible();
+    await expect(lockedPeerChat).not.toContainText("Urgent real-time ping!");
+    await lockedPeerChat.click();
+    let unlockDialog = peer.getByRole("dialog", { name: "Unlock chat" });
+    await expect(unlockDialog).toBeVisible();
+    await unlockDialog.getByLabel("Chat password").fill("incorrect password");
+    await unlockDialog.getByRole("button", { name: "Unlock chat" }).click();
+    await expect(unlockDialog.getByRole("alert")).toContainText(/incorrect chat password/i);
+    await unlockDialog.getByLabel("Chat password").fill("Peer web lock pass");
+    await unlockDialog.getByRole("button", { name: "Unlock chat" }).click();
+    await expect(peer.getByRole("heading", { name: "Chat locked" })).not.toBeVisible();
+
+    await peer.goto("/app/chat");
+    await peer.locator(".locked-chat-item").click();
+    unlockDialog = peer.getByRole("dialog", { name: "Unlock chat" });
+    await expect(unlockDialog).toBeVisible();
+    await unlockDialog.getByLabel("Chat password").fill("Peer web lock pass");
+    await unlockDialog.getByRole("button", { name: "Unlock chat" }).click();
+    await expect(peer.locator(".message-row.is-own .message-bubble").filter({ hasText: "Urgent real-time ping!" })).toBeVisible();
+
+    await peer.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(peer.getByRole("heading", { name: "Chat locked" })).toBeVisible();
+    await peer.goto("/app/settings");
+    await expect(peer.getByRole("heading", { name: "Notifications" })).toBeVisible();
+
+    const secretWhileLocked = "Private message while chat is locked";
+    await page.locator(".message-composer textarea").fill(secretWhileLocked);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".message-bubble").filter({ hasText: secretWhileLocked })).toBeVisible();
+    await peer.waitForTimeout(1000);
+    await expect(peer.locator(".cadux-notif-toast").filter({ hasText: secretWhileLocked })).toHaveCount(0);
+
+    await peer.goto("/app/chat");
+    const lockedPeerChatAfterMessage = peer.locator(".locked-chat-item");
+    await expect(lockedPeerChatAfterMessage).toBeVisible();
+    await expect(lockedPeerChatAfterMessage).not.toContainText(secretWhileLocked);
+    await lockedPeerChatAfterMessage.click();
+    unlockDialog = peer.getByRole("dialog", { name: "Unlock chat" });
+    await unlockDialog.getByLabel("Chat password").fill("Peer web lock pass");
+    await unlockDialog.getByRole("button", { name: "Unlock chat" }).click();
+    await expect(peer.locator(".message-bubble").filter({ hasText: secretWhileLocked })).toBeVisible();
   } finally {
     await peerContext.close();
   }

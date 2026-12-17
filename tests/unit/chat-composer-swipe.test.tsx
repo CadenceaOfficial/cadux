@@ -89,7 +89,7 @@ vi.mock("../../src/firebase/firestore", () => ({
   changeUsername: async () => undefined,
   checkDirectUsername: async () => "found",
   checkUsernameAvailability: async () => "available",
-  collectGroupNoteConnections: () => [],
+  collectNoteConnections: () => [],
   completeOnboarding: async () => undefined,
   createDirectConversation: async () => "dm_ab",
   createGroupConversation: async () => "grp_1",
@@ -146,7 +146,16 @@ vi.mock("../../src/firebase/firestore", () => ({
     })));
     return () => undefined;
   },
-  subscribeConversationViewStates: (_ids: string[], _uid: string, cb: (s: Record<string, never>) => void) => { cb({}); return () => undefined; },
+  subscribeConversationViewStates: (ids: string[], _uid: string, cb: (states: Record<string, unknown>) => void) => {
+    cb(Object.fromEntries(ids.map((id) => [id, {
+      loaded: true,
+      locked: false,
+      deletedAt: null,
+      nicknames: {},
+      hiddenMessageIds: [],
+    }])));
+    return () => undefined;
+  },
   syncNoteConnections: async () => undefined,
   updateDisappearingDuration: async () => undefined,
   updateUserProfile: async () => undefined,

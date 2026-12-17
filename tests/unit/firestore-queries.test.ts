@@ -18,6 +18,7 @@ const firestoreMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("firebase/firestore", () => ({
+  doc: (_db: unknown, ...path: string[]) => ({ path: path.join("/") }),
   collection: (_db: unknown, path: string) => ({ path }),
   where: (...args: unknown[]) => ({ kind: "where", args }),
   orderBy: (...args: unknown[]) => ({ kind: "orderBy", args }),
@@ -30,7 +31,11 @@ vi.mock("../../src/firebase/client", () => ({
   requireFirestore: () => ({ name: "test-db" }),
 }));
 
-import { subscribeConversations, subscribeMessages } from "../../src/firebase/firestore";
+import {
+  subscribeConversationViewStates,
+  subscribeConversations,
+  subscribeMessages,
+} from "../../src/firebase/firestore";
 
 beforeEach(() => {
   firestoreMocks.queryPlan = null;
@@ -80,5 +85,29 @@ describe("Firestore chat query index requirements", () => {
       { kind: "limit", count: 100 },
     ]);
     expect((onValue.mock.calls[0][0] as Array<{ id: string }>).map((m) => m.id)).toEqual(["msg-a", "msg-b"]);
+  });
+
+  it("keeps previously server-loaded chat access state available when the listener falls back to cache", () => {
+    firestoreMocks.onSnapshot.mockImplementationOnce((_ref, _options, next) => {
+      const receive = next as (snapshot: {
+        exists: () => boolean;
+        data: () => Record<string, unknown>;
+        metadata: { fromCache: boolean };
+      }) => void;
+      const snapshot = {
+        exists: () => true,
+        data: () => ({ locked: false, deletedAt: null }),
+        metadata: { fromCache: false },
+      };
+      receive(snapshot);
+      receive({ ...snapshot, metadata: { fromCache: true } });
+      return vi.fn();
+    });
+
+    const onValue = vi.fn();
+    subscribeConversationViewStates(["dm_test"], "user-1", onValue, vi.fn());
+
+    const states = onValue.mock.calls.at(-1)?.[0] as Record<string, { loaded: boolean }>;
+    expect(states.dm_test.loaded).toBe(true);
   });
 });

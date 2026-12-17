@@ -273,34 +273,38 @@ export function AppFrame({ children }: { children: ReactNode }) {
       }
     };
 
-    const isConversationMutedRemotely = async (conversationId: string): Promise<boolean> => {
+    const isConversationNotificationSuppressedRemotely = async (conversationId: string): Promise<boolean> => {
       if (isLocallyMuted(user.uid, conversationId)) return true;
       try {
         const snap = await getDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", user.uid));
         if (!snap.exists()) return false;
-        const data = snap.data() as { muted?: boolean; lastReadMessageId?: string | null };
-        if (data.muted === true) {
-          saveLocalConversationMute(user.uid, conversationId, true);
-          syncNativePrefs();
+        const data = snap.data() as { muted?: boolean; locked?: boolean; deletedAt?: unknown };
+        if (data.muted === true || data.locked === true || data.deletedAt != null) {
+          if (data.muted === true) {
+            saveLocalConversationMute(user.uid, conversationId, true);
+            syncNativePrefs();
+          }
           return true;
         }
         return false;
       } catch {
-        return false;
+        return true;
       }
     };
 
-    const readConversationState = async (conversationId: string): Promise<{ lastReadMessageId: string | null; muted: boolean }> => {
+    const readConversationState = async (conversationId: string): Promise<{ lastReadMessageId: string | null; muted: boolean; locked: boolean; deleted: boolean }> => {
       try {
         const snap = await getDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", user.uid));
-        if (!snap.exists()) return { lastReadMessageId: null, muted: false };
-        const data = snap.data() as { lastReadMessageId?: string | null; muted?: boolean };
+        if (!snap.exists()) return { lastReadMessageId: null, muted: false, locked: false, deleted: false };
+        const data = snap.data() as { lastReadMessageId?: string | null; muted?: boolean; locked?: boolean; deletedAt?: unknown };
         return {
           lastReadMessageId: data.lastReadMessageId ?? null,
+          locked: data.locked === true,
+          deleted: data.deletedAt != null,
           muted: data.muted === true,
         };
       } catch {
-        return { lastReadMessageId: null, muted: false };
+        return { lastReadMessageId: null, muted: false, locked: false, deleted: false };
       }
     };
 
@@ -310,7 +314,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       const needsStateLookup = hasBaseline && conversations.some(
         (conv) => Boolean(conv.lastMessageId && notifiedMap[conv.id] !== conv.lastMessageId && conv.lastMessageSenderId !== user.uid),
       );
-      const stateById = new Map<string, { lastReadMessageId: string | null; muted: boolean }>();
+      const stateById = new Map<string, { lastReadMessageId: string | null; muted: boolean; locked: boolean; deleted: boolean }>();
       if (needsStateLookup) {
         await Promise.all(conversations.map(async (conv) => {
           if (!conv.lastMessageId || notifiedMap[conv.id] === conv.lastMessageId || conv.lastMessageSenderId === user.uid) return;
@@ -326,6 +330,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
         if (!messageId) continue;
 
         const remoteState = stateById.get(conv.id);
+        if (remoteState?.locked || remoteState?.deleted) {
+          notifiedMap[conv.id] = messageId;
+          mapChanged = true;
+          if (isAndroidNative()) void markAndroidLastNotifiedMessage(conv.id, messageId);
+          continue;
+        }
         const decision = evaluateConversationNotification({
           userId: user.uid,
           conversation: conv,
@@ -333,6 +343,9 @@ export function AppFrame({ children }: { children: ReactNode }) {
             ? {
                 lastReadMessageId: remoteState.lastReadMessageId,
                 lastReadAt: null,
+                locked: false,
+                deletedAt: null,
+                loaded: true,
                 muted: remoteState.muted,
                 nicknames: {},
                 hiddenMessageIds: [],
@@ -365,7 +378,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
 
         void Promise.all([
           resolveSenderProfile(senderId),
-          isConversationMutedRemotely(conv.id),
+          isConversationNotificationSuppressedRemotely(conv.id),
         ]).then(([senderProfile, mutedRemotely]) => {
           if (!active || mutedRemotely) return;
           if (document.visibilityState === "visible" && activeConversationRef.current === conv.id) return;

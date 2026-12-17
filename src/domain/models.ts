@@ -89,6 +89,10 @@ export interface ConversationMemberState {
   lastReadMessageId: string | null;
   lastReadAt: Timestamp | null;
   muted?: boolean;
+  locked?: boolean;
+  deletedAt?: Timestamp | null;
+  lockSalt?: string;
+  lockVerifier?: string;
   updatedAt: Timestamp;
 }
 
@@ -147,6 +151,7 @@ export interface UserNote {
   text: string;
   color: NoteColorId;
   createdAt: Timestamp;
+  expiresAt: Timestamp | null;
   updatedAt: Timestamp;
 }
 

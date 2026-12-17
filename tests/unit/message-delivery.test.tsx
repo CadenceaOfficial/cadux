@@ -14,6 +14,29 @@ const deliveryMocks = vi.hoisted(() => ({
   onConversationsCallback: null as ((items: unknown[]) => void) | null,
   latestMessageCallback: null as ((message: unknown) => void) | null,
   latestMessageId: null as string | null,
+  viewStateCallback: null as ((states: Record<string, unknown>) => void) | null,
+  memberState: null as Record<string, unknown> | null,
+  saveLockCredential: vi.fn(async (_id: string, _uid: string, credential: { salt: string; verifier: string }) => {
+    deliveryMocks.memberState = {
+      loaded: true,
+      locked: true,
+      deletedAt: null,
+      nicknames: {},
+      hiddenMessageIds: [],
+      lockSalt: credential.salt,
+      lockVerifier: credential.verifier,
+    };
+    deliveryMocks.viewStateCallback?.({ dm_ab: deliveryMocks.memberState });
+  }),
+  removeLock: vi.fn(async () => {
+    deliveryMocks.memberState = {
+      ...deliveryMocks.memberState,
+      locked: false,
+      lockSalt: undefined,
+      lockVerifier: undefined,
+    };
+    deliveryMocks.viewStateCallback?.({ dm_ab: deliveryMocks.memberState });
+  }),
 }));
 
 vi.mock("../../src/firebase/client", () => ({
@@ -64,7 +87,7 @@ vi.mock("../../src/firebase/firestore", () => ({
   changeUsername: async () => undefined,
   checkDirectUsername: async () => "found",
   checkUsernameAvailability: async () => "available",
-  collectGroupNoteConnections: () => [],
+  collectNoteConnections: () => [],
   completeOnboarding: async () => undefined,
   createDirectConversation: async () => "dm_ab",
   createGroupConversation: async () => "grp_1",
@@ -84,6 +107,8 @@ vi.mock("../../src/firebase/firestore", () => ({
   publishNote: async () => undefined,
   removeConversationNickname: async () => undefined,
   saveConversationMuteState: async () => undefined,
+  saveConversationLockCredential: deliveryMocks.saveLockCredential,
+  removeConversationLock: deliveryMocks.removeLock,
   saveNotificationSettings: async () => undefined,
   saveNotificationToken: async () => undefined,
   subscribeUserProfile: () => () => undefined,
@@ -129,10 +154,28 @@ vi.mock("../../src/firebase/firestore", () => ({
     cb([]);
     return () => undefined;
   },
-  subscribeConversationViewStates: (_ids: string[], _uid: string, cb: (s: Record<string, never>) => void) => { cb({}); return () => undefined; },
+  subscribeConversationViewStates: (ids: string[], _uid: string, cb: (states: Record<string, unknown>) => void) => {
+    deliveryMocks.viewStateCallback = cb;
+    cb(Object.fromEntries(ids.map((id) => [id, deliveryMocks.memberState ?? {
+      loaded: true,
+      locked: false,
+      deletedAt: null,
+      nicknames: {},
+      hiddenMessageIds: [],
+    }])));
+    return () => undefined;
+  },
   syncNoteConnections: async () => undefined,
   updateDisappearingDuration: async () => undefined,
   updateUserProfile: async () => undefined,
+}));
+
+vi.mock("../../src/domain/chatLock", () => ({
+  createChatLockCredential: async () => ({
+    salt: "0123456789abcdef0123456789abcdef",
+    verifier: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  }),
+  verifyChatLockPassword: async (_uid: string, _id: string, password: string) => password === "open sesame",
 }));
 
 import { ChatPage } from "../../src/app/pages";
@@ -147,19 +190,72 @@ beforeEach(() => {
   deliveryMocks.onConversationsCallback = null;
   deliveryMocks.latestMessageCallback = null;
   deliveryMocks.latestMessageId = null;
+  deliveryMocks.viewStateCallback = null;
+  deliveryMocks.memberState = null;
+  deliveryMocks.saveLockCredential.mockClear();
+  deliveryMocks.removeLock.mockClear();
 });
 
 function renderChatRoute() {
   return render(
     <MemoryRouter initialEntries={["/app/chat/dm_ab"]}>
       <Routes>
-        <Route path="/app/chat/:conversationId" element={<ChatPage />} />
+        <Route path="/app/chat/:conversationId?" element={<ChatPage />} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
 describe("Message delivery outbox, failed state, and idempotent retry", () => {
+  it("requires a per-chat password on every opening and relocks when the app backgrounds", async () => {
+    const user = userEvent.setup();
+    renderChatRoute();
+
+    await waitFor(() => expect(document.querySelector(".conversation-list a.conversation-item")).not.toBeNull());
+    const conversation = document.querySelector(".conversation-list a.conversation-item");
+    if (!conversation) throw new Error("Conversation row was not rendered.");
+    conversation.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    await user.click(await screen.findByRole("menuitem", { name: "Lock Chat" }));
+    await user.type(screen.getByLabelText("Chat password"), "open sesame");
+    await user.type(screen.getByLabelText("Confirm password"), "open sesame");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+
+    await waitFor(() => expect(deliveryMocks.saveLockCredential).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("heading", { name: "Chat locked" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Unlock Chat" }));
+    await user.type(screen.getByLabelText("Chat password"), "wrong password");
+    await user.click(screen.getByRole("button", { name: "Unlock chat" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/incorrect chat password/i);
+    await user.clear(screen.getByLabelText("Chat password"));
+    await user.type(screen.getByLabelText("Chat password"), "open sesame");
+    await user.click(screen.getByRole("button", { name: "Unlock chat" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Chat locked" })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Back to conversations" }));
+    const lockedConversation = document.querySelector(".locked-chat-item");
+    if (!lockedConversation) throw new Error("Locked chat entry was not rendered after navigation.");
+    await user.click(lockedConversation);
+    expect(await screen.findByRole("dialog", { name: "Unlock chat" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Chat password"), "open sesame");
+    await user.click(screen.getByRole("button", { name: "Unlock chat" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Chat locked" })).not.toBeInTheDocument());
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByRole("heading", { name: "Chat locked" })).toBeInTheDocument();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+
+    const lockedRow = document.querySelector(".locked-chat-item");
+    if (!lockedRow) throw new Error("Locked chat entry was not rendered.");
+    lockedRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove Lock" }));
+    await user.type(screen.getByLabelText("Chat password"), "open sesame");
+    await user.click(screen.getByRole("button", { name: "Remove lock" }));
+    await waitFor(() => expect(deliveryMocks.removeLock).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Chat locked" })).not.toBeInTheDocument());
+  });
+
   it("loads the actual latest Firestore message when the bounded conversation query omits its document", async () => {
     renderChatRoute();
 

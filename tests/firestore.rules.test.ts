@@ -80,6 +80,29 @@ function eligibleDb(uid: string) {
   return environment.authenticatedContext(uid, { auth_time: authTime }).firestore();
 }
 
+async function createActiveTestNote(uid: string, text: string, color: string) {
+  const db = eligibleDb(uid);
+  const noteRef = doc(db, "notes", uid);
+  await setDoc(noteRef, {
+    id: uid,
+    userId: uid,
+    text,
+    color,
+    createdAt: serverTimestamp(),
+    expiresAt: null,
+    status: "initializing",
+    updatedAt: serverTimestamp(),
+  });
+  const snapshot = await getDoc(noteRef);
+  const createdAt = snapshot.data()?.createdAt as Timestamp;
+  await updateDoc(noteRef, {
+    expiresAt: Timestamp.fromMillis(createdAt.toMillis() + 16 * 60 * 60 * 1000),
+    status: "active",
+    updatedAt: serverTimestamp(),
+  });
+  return noteRef;
+}
+
 async function submitOnboarding(uid: string, birthDate: string, username = uid): Promise<void> {
   const db = eligibleDb(uid);
   const acceptanceId = `${uid}_terms_${policyVersion}`;
@@ -525,6 +548,75 @@ describe("Firestore authorization rules", () => {
     await assertFails(deleteDoc(receiptRefA));
   });
 
+  it("keeps locked and deleted conversations private to the acting participant", async () => {
+    await Promise.all([seedEligibleUser("lock-owner"), seedEligibleUser("lock-peer")]);
+    const conversationId = "dm-private-chat-controls";
+    const ownerDb = eligibleDb("lock-owner");
+    const peerDb = eligibleDb("lock-peer");
+    await assertSucceeds(setDoc(
+      doc(ownerDb, "conversations", conversationId),
+      directConversation(["lock-owner", "lock-peer"], "lock-owner"),
+    ));
+
+    const ownerState = doc(ownerDb, "conversations", conversationId, "memberState", "lock-owner");
+    await assertSucceeds(setDoc(ownerState, {
+      userId: "lock-owner",
+      conversationId,
+      lastReadMessageId: null,
+      lastReadAt: null,
+      muted: false,
+      locked: true,
+      lockSalt: "0123456789abcdef0123456789abcdef",
+      lockVerifier: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      deletedAt: null,
+      updatedAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDoc(ownerState))).data()?.locked).toBe(true);
+    await assertFails(updateDoc(ownerState, {
+      lockVerifier: "plaintext",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(peerDb, "conversations", conversationId, "memberState", "lock-owner")));
+
+    await assertSucceeds(updateDoc(ownerState, {
+      locked: false,
+      deletedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDoc(ownerState))).data()?.deletedAt).toBeTruthy();
+    await assertFails(updateDoc(doc(peerDb, "conversations", conversationId, "memberState", "lock-owner"), {
+      deletedAt: null,
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it("isolates cleared and individually hidden call history to the signed-in account", async () => {
+    await Promise.all([seedEligibleUser("call-owner"), seedEligibleUser("call-peer")]);
+    const ownerDb = eligibleDb("call-owner");
+    const peerDb = eligibleDb("call-peer");
+    const historyState = doc(ownerDb, "call_history_state", "call-owner");
+    await assertSucceeds(setDoc(historyState, {
+      userId: "call-owner",
+      clearedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    const hiddenCall = doc(ownerDb, "call_history_state", "call-owner", "hiddenCalls", "call_test_123");
+    await assertSucceeds(setDoc(hiddenCall, {
+      userId: "call-owner",
+      callId: "call_test_123",
+      hiddenAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDocs(collection(ownerDb, "call_history_state", "call-owner", "hiddenCalls")))).size).toBe(1);
+    await assertFails(getDoc(doc(peerDb, "call_history_state", "call-owner")));
+    await assertFails(getDoc(doc(peerDb, "call_history_state", "call-owner", "hiddenCalls", "call_test_123")));
+    await assertFails(setDoc(doc(peerDb, "call_history_state", "call-peer", "hiddenCalls", "call_test_123"), {
+      userId: "call-owner",
+      callId: "call_test_123",
+      hiddenAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(hiddenCall));
+  });
+
   it("keeps expiring-message queries denied until an expiry-aware trusted reader exists", async () => {
     await Promise.all([seedEligibleUser("member-a"), seedEligibleUser("member-b")]);
     const db = eligibleDb("member-a");
@@ -732,14 +824,7 @@ describe("Firestore authorization rules", () => {
     }));
 
     // Owner can create a valid 120-char note and read it back.
-    await assertSucceeds(setDoc(noteRef, {
-      id: "note-owner",
-      userId: "note-owner",
-      text: "a".repeat(120),
-      color: "terracotta",
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }));
+    await assertSucceeds(createActiveTestNote("note-owner", "a".repeat(120), "terracotta"));
     const createdSnap = await assertSucceeds(getDoc(noteRef));
     expect(createdSnap.data()?.color).toBe("terracotta");
 
@@ -757,6 +842,10 @@ describe("Firestore authorization rules", () => {
     await assertSucceeds(updateDoc(noteRef, {
       text: "Updated note!",
       color: "amber",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(noteRef, {
+      expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
       updatedAt: serverTimestamp(),
     }));
     await assertFails(updateDoc(noteRef, {
@@ -800,47 +889,107 @@ describe("Firestore authorization rules", () => {
     expect((await assertSucceeds(getDoc(noteRef))).exists()).toBe(false);
   });
 
-  it("shares notes with DM peers in both UID directions while denying strangers and listing", async () => {
+  it("allows authenticated accounts to read active notes while denying unauthenticated access and listing", async () => {
     await Promise.all([
       seedEligibleUser("dm-alpha"),
       seedEligibleUser("dm-zeta"),
       seedEligibleUser("dm-silent"),
       seedEligibleUser("stranger"),
+      seedEligibleUser("nCBY9T4nUF2LzBcPvMYQsyRQuiNy"),
+      seedEligibleUser("fIp6JWVCzr158iUjcaBhz9FAydVt"),
     ]);
     const dbAlpha = eligibleDb("dm-alpha");
     const dbZeta = eligibleDb("dm-zeta");
     const dbStranger = eligibleDb("stranger");
+    const dbMixedCaseViewer = eligibleDb("nCBY9T4nUF2LzBcPvMYQsyRQuiNy");
 
     const dmIdAlphaZeta = directConversationId("dm-alpha", "dm-zeta");
     const dmIdAlphaSilent = directConversationId("dm-alpha", "dm-silent");
+    const dmIdMixedCase = directConversationId("nCBY9T4nUF2LzBcPvMYQsyRQuiNy", "fIp6JWVCzr158iUjcaBhz9FAydVt");
     await assertSucceeds(setDoc(doc(dbAlpha, "conversations", dmIdAlphaZeta), directConversation(["dm-alpha", "dm-zeta"], "dm-alpha")));
     await assertSucceeds(setDoc(doc(dbAlpha, "conversations", dmIdAlphaSilent), directConversation(["dm-alpha", "dm-silent"], "dm-alpha")));
+    await assertSucceeds(setDoc(doc(dbMixedCaseViewer, "conversations", dmIdMixedCase), directConversation(["nCBY9T4nUF2LzBcPvMYQsyRQuiNy", "fIp6JWVCzr158iUjcaBhz9FAydVt"], "nCBY9T4nUF2LzBcPvMYQsyRQuiNy")));
 
-    await assertSucceeds(setDoc(doc(dbAlpha, "notes", "dm-alpha"), {
-      id: "dm-alpha", userId: "dm-alpha", text: "Alpha note", color: "sage",
-      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    await assertSucceeds(createActiveTestNote("dm-alpha", "Alpha note", "sage"));
+    await assertSucceeds(createActiveTestNote("dm-zeta", "Zeta note", "cobalt"));
+    await assertSucceeds(createActiveTestNote("fIp6JWVCzr158iUjcaBhz9FAydVt", "Mixed-case note", "sage"));
+    await assertSucceeds(setDoc(doc(dbAlpha, "notes", "dm-alpha", "connections", "dm-zeta"), {
+      authorId: "dm-alpha", viewerId: "dm-zeta", conversationId: dmIdAlphaZeta, updatedAt: serverTimestamp(),
     }));
-    await assertSucceeds(setDoc(doc(dbZeta, "notes", "dm-zeta"), {
-      id: "dm-zeta", userId: "dm-zeta", text: "Zeta note", color: "cobalt",
-      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    await assertSucceeds(setDoc(doc(dbZeta, "notes", "dm-zeta", "connections", "dm-alpha"), {
+      authorId: "dm-zeta", viewerId: "dm-alpha", conversationId: dmIdAlphaZeta, updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(dbAlpha, "notes", "dm-alpha", "connections", "dm-silent"), {
+      authorId: "dm-alpha", viewerId: "dm-silent", conversationId: dmIdAlphaSilent, updatedAt: serverTimestamp(),
+    }));
+    const mixedCasePeer = eligibleDb("fIp6JWVCzr158iUjcaBhz9FAydVt");
+    await assertSucceeds(setDoc(doc(mixedCasePeer, "notes", "fIp6JWVCzr158iUjcaBhz9FAydVt", "connections", "nCBY9T4nUF2LzBcPvMYQsyRQuiNy"), {
+      authorId: "fIp6JWVCzr158iUjcaBhz9FAydVt",
+      viewerId: "nCBY9T4nUF2LzBcPvMYQsyRQuiNy",
+      conversationId: dmIdMixedCase,
+      updatedAt: serverTimestamp(),
     }));
 
-    // Both UID orderings (viewer < author and viewer > author) resolve the same dm_ hash.
+    await assertSucceeds(getDoc(doc(dbAlpha, "notes", "dm-zeta", "connections", "dm-alpha")));
+    await assertSucceeds(getDoc(doc(dbZeta, "notes", "dm-alpha", "connections", "dm-zeta")));
+
+    // Active notes are readable across authenticated accounts in either UID direction.
     expect((await assertSucceeds(getDoc(doc(dbAlpha, "notes", "dm-zeta")))).data()?.text).toBe("Zeta note");
     expect((await assertSucceeds(getDoc(doc(dbZeta, "notes", "dm-alpha")))).data()?.text).toBe("Alpha note");
+    expect((await assertSucceeds(getDoc(doc(dbMixedCaseViewer, "notes", "fIp6JWVCzr158iUjcaBhz9FAydVt")))).data()?.text).toBe("Mixed-case note");
 
-    // A connected DM peer with no published note returns an empty snapshot instead of permission-denied.
+    // Eligible peers can safely probe missing note documents, which lets the
+    // UI subscribe directly without relying on connection metadata.
     expect((await assertSucceeds(getDoc(doc(dbAlpha, "notes", "dm-silent")))).exists()).toBe(false);
 
-    // Non-DM peers cannot read existing or non-existent notes (no existence oracle leak) or list /notes.
-    await assertFails(getDoc(doc(dbStranger, "notes", "dm-alpha")));
-    await assertFails(getDoc(doc(dbStranger, "notes", "dm-silent")));
-    await assertFails(getDoc(doc(dbStranger, "notes", "nonexistent-user")));
+    // Any authenticated account can read an active note; collection listing remains forbidden.
+    expect((await assertSucceeds(getDoc(doc(dbStranger, "notes", "dm-alpha")))).data()?.text).toBe("Alpha note");
+    expect((await assertSucceeds(getDoc(doc(eligibleDb("not-onboarded"), "notes", "dm-alpha")))).data()?.text).toBe("Alpha note");
+    expect((await assertSucceeds(getDoc(doc(dbStranger, "notes", "nonexistent-user")))).exists()).toBe(false);
     await assertFails(getDocs(collection(dbAlpha, "notes")));
     await assertFails(getDocs(collection(dbStranger, "notes")));
   });
 
-  it("enforces verified group connections for notes and collectionGroup queries", async () => {
+  it("denies owner and peer reads immediately after a note's 16-hour expiry", async () => {
+    await Promise.all([seedEligibleUser("expiry-owner"), seedEligibleUser("expiry-peer")]);
+    const ownerDb = eligibleDb("expiry-owner");
+    const peerDb = eligibleDb("expiry-peer");
+    const noteRef = await createActiveTestNote("expiry-owner", "Expiring note", "sage");
+    const active = await getDoc(noteRef);
+    const createdAt = active.data()?.createdAt as Timestamp;
+    const expiresAt = active.data()?.expiresAt as Timestamp;
+    expect(expiresAt.toMillis() - createdAt.toMillis()).toBe(16 * 60 * 60 * 1000);
+    expect((await assertSucceeds(getDoc(doc(peerDb, "notes", "expiry-owner")))).data()?.text).toBe("Expiring note");
+
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "notes", "expiry-owner"), {
+        createdAt: Timestamp.fromMillis(Date.now() - 17 * 60 * 60 * 1000),
+        expiresAt: Timestamp.fromMillis(Date.now() - 60_000),
+      });
+    });
+    await assertFails(getDoc(doc(ownerDb, "notes", "expiry-owner")));
+    await assertFails(getDoc(doc(peerDb, "notes", "expiry-owner")));
+
+    await assertSucceeds(updateDoc(doc(ownerDb, "notes", "expiry-owner"), {
+      text: "Republished note",
+      color: "plum",
+      createdAt: serverTimestamp(),
+      expiresAt: null,
+      status: "initializing",
+      updatedAt: serverTimestamp(),
+    }));
+    const republished = await assertSucceeds(getDoc(doc(ownerDb, "notes", "expiry-owner")));
+    const republishedAt = republished.data()?.createdAt as Timestamp;
+    expect(republished.data()?.status).toBe("initializing");
+    await assertSucceeds(updateDoc(doc(ownerDb, "notes", "expiry-owner"), {
+      expiresAt: Timestamp.fromMillis(republishedAt.toMillis() + 16 * 60 * 60 * 1000),
+      status: "active",
+      updatedAt: serverTimestamp(),
+    }));
+    expect((await assertSucceeds(getDoc(doc(peerDb, "notes", "expiry-owner")))).data()?.text).toBe("Republished note");
+  });
+
+  it("enforces verified group connections for note discovery and collectionGroup queries", async () => {
     await Promise.all([
       seedEligibleUser("group-author"),
       seedEligibleUser("group-peer"),
@@ -865,10 +1014,7 @@ describe("Firestore authorization rules", () => {
       });
     });
 
-    await assertSucceeds(setDoc(doc(authorDb, "notes", "group-author"), {
-      id: "group-author", userId: "group-author", text: "Group note", color: "plum",
-      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
+    await assertSucceeds(createActiveTestNote("group-author", "Group note", "plum"));
 
     // Cannot create a note connection to a non-member, non-existent conversation, or self.
     await assertFails(setDoc(doc(authorDb, "notes", "group-author", "connections", "stranger"), {
@@ -885,8 +1031,8 @@ describe("Firestore authorization rules", () => {
       updatedAt: serverTimestamp(), extra: true,
     }));
 
-    // Before the connection doc exists, group-only peer cannot read the note or probe the missing connection doc.
-    await assertFails(getDoc(doc(peerDb, "notes", "group-author")));
+    // Active notes are readable independently of connection discovery metadata.
+    expect((await assertSucceeds(getDoc(doc(peerDb, "notes", "group-author")))).data()?.text).toBe("Group note");
     await assertFails(getDoc(doc(peerDb, "notes", "group-author", "connections", "group-peer")));
 
     // Author writes verified connection for group-peer.
@@ -921,20 +1067,20 @@ describe("Firestore authorization rules", () => {
     await assertFails(deleteDoc(doc(peerDb, "notes", "group-author", "connections", "group-peer")));
     await assertFails(getDocs(collection(peerDb, "notes", "group-author", "connections")));
 
-    // Stranger cannot read connection docs, read the author's note, or run unfiltered / cross-user collectionGroup queries.
+    // Stranger cannot read connection docs or run unfiltered / cross-user collectionGroup queries.
     await assertFails(getDoc(doc(strangerDb, "notes", "group-author", "connections", "group-peer")));
     await assertFails(getDoc(doc(strangerDb, "notes", "group-author", "connections", "stranger")));
-    await assertFails(getDoc(doc(strangerDb, "notes", "group-author")));
+    expect((await assertSucceeds(getDoc(doc(strangerDb, "notes", "group-author")))).data()?.text).toBe("Group note");
     await assertFails(getDocs(collectionGroup(strangerDb, "connections")));
     await assertFails(getDocs(query(collectionGroup(strangerDb, "connections"), where("viewerId", "==", "group-peer"))));
 
-    // Removing group-peer from the shared group immediately revokes note and connection access.
+    // Removing group-peer from the shared group immediately revokes connection access.
     await environment.withSecurityRulesDisabled(async (context) => {
       await updateDoc(doc(context.firestore(), "conversations", "notes-group-2"), {
         memberIds: ["group-author", "group-other"],
       });
     });
-    await assertFails(getDoc(doc(peerDb, "notes", "group-author")));
+    expect((await assertSucceeds(getDoc(doc(peerDb, "notes", "group-author")))).data()?.text).toBe("Group note");
     await assertFails(getDoc(doc(peerDb, "notes", "group-author", "connections", "group-peer")));
 
     // Author can delete connections and note cleanly.

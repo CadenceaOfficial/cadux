@@ -17,7 +17,15 @@ import type { UserNote } from "../../src/domain/models";
 
 function makeNote(userId: string, text: string, color = DEFAULT_NOTE_COLOR): UserNote {
   const stamp = Timestamp.fromMillis(1_760_000_000_000);
-  return { id: userId, userId, text, color, createdAt: stamp, updatedAt: stamp };
+  return {
+    id: userId,
+    userId,
+    text,
+    color,
+    createdAt: stamp,
+    expiresAt: Timestamp.fromMillis(stamp.toMillis() + 16 * 60 * 60 * 1000),
+    updatedAt: stamp,
+  };
 }
 
 describe("Cadux Notes domain validation", () => {

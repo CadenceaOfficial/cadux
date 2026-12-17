@@ -40,6 +40,16 @@ npm audit --audit-level=moderate
 - Hosting emulator: route rewrites and configured CSP, HSTS, frame, content-type, and referrer headers are exercised against the built artifact; it does not contact production Firebase.
 - GitHub Pages Playwright: builds at `/cadux/` and checks Open Web App, Sign In, the Download web entry, mobile-menu navigation, dynamic app route fallback through `404.html`, and successful favicon, Apple touch, and PWA icon asset requests. Production-origin OAuth remains untested; emulator Google OAuth is covered by the Auth Emulator browser test.
 
+### Account-scoped chats, notes, and calls
+
+- Unit and Rules Emulator coverage exercises per-account chat lock/delete state, note ownership and 16-hour expiration, call-history hiding/clearing, and note tap-to-edit.
+- The Calls Emulator Playwright journey verifies individual call-log deletion and clearing one account's history without deleting shared call records.
+- The Auth Emulator journey uses Auth, Firestore, and Functions emulators; the account-status check calls `getCaduxAccountDeletionStatus`, so omitting Functions causes a misleading sign-in timeout before onboarding.
+- Note Rules allow authenticated accounts to read active notes, deny owner and peer reads after expiry, and retain eligible-owner-only writes. Connection records are synced only while a note is active, avoiding listeners against missing peer-note documents. Rules coverage verifies cross-account reads, exact 16-hour lifetime, expiry denial, republishing after expiry, and edit-time lifetime preservation.
+- Chat locks store only a per-chat PBKDF2-SHA-256 verifier and random salt in the owner's private member state. The browser test covers password setup, incorrect password handling, opening again after navigation, background relocking, and password-authenticated lock removal. Failed-attempt throttling is local to the account/device and is not server-enforced.
+- Web Auth Emulator checks assert exact sent/incoming bubble colors in light and dark themes, including hover, focus, and active states. The two-account browser journey also checks locked-chat password prompts, failed-password rejection, background relocking, hidden previews, and suppressed notification content.
+- A previously server-confirmed member-state snapshot remains usable from Firestore's cache while offline; unit coverage and the message-delivery browser journey verify that route changes do not hide the persisted retryable outbox.
+
 ### Message preview/chat consistency (2026-12-16)
 
 - Root cause: the production message listener queried permanent messages with `neverExpires == true` and `orderBy(createdAt desc)`, which requires a composite index absent from production. The read-only index listing showed the available READY message index includes `neverExpires`, `expiresAt`, and `createdAt`. The conversation preview and message are committed atomically, so the sidebar could show a confirmed preview while the independent chat query failed.

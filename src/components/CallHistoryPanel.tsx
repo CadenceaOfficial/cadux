@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { AvatarBadge } from "./AvatarBadge";
 import { Icon } from "./Icon";
+import { CaduxLoader } from "./CaduxLoader";
 import { useCall } from "../context/CallContext";
 import { classifyCallHistoryStatus, formatCallDuration } from "../domain/calls";
 import type { CallType, UserProfile } from "../domain/models";
@@ -29,7 +31,17 @@ export function CallHistoryPanel({
   onOpenConversation,
   onBackToMessages,
 }: CallHistoryPanelProps) {
-  const { callHistory, callHistoryError, peerProfiles, startCall } = useCall();
+  const { visibleCallHistory, callHistoryVisibilityLoaded, callHistoryError, peerProfiles, startCall, deleteCallHistoryEntry, clearCallHistory } = useCall();
+  const [historyActionError, setHistoryActionError] = useState("");
+
+  async function runHistoryAction(action: () => Promise<void>) {
+    setHistoryActionError("");
+    try {
+      await action();
+    } catch (caught) {
+      setHistoryActionError(caught instanceof Error ? caught.message : "Call history could not be updated.");
+    }
+  }
 
   if (callHistoryError) {
     return (
@@ -42,7 +54,10 @@ export function CallHistoryPanel({
     );
   }
 
-  if (callHistory.length === 0) {
+  if (visibleCallHistory.length === 0) {
+    if (!callHistoryVisibilityLoaded) {
+      return <div className="rail-section-panel"><CaduxLoader label="Loading call history" /></div>;
+    }
     return (
       <div className="rail-section-panel">
         <span className="rail-section-icon"><Icon name="phone" /></span>
@@ -66,8 +81,22 @@ export function CallHistoryPanel({
 
   return (
     <div className="rail-section-panel rail-section-panel--list">
+      <div className="call-history-actions">
+        <button
+          className="btn btn--danger btn--sm"
+          type="button"
+          onClick={() => {
+            if (window.confirm("Clear your call history from this account? Other participants' call histories and active calls will not be affected.")) {
+              void runHistoryAction(clearCallHistory);
+            }
+          }}
+        >
+          Clear history
+        </button>
+      </div>
+      {historyActionError && <p className="inline-error" role="alert">{historyActionError}</p>}
       <div className="call-history-list" role="list" aria-label="Call history">
-        {callHistory.map((call) => {
+        {visibleCallHistory.map((call) => {
           const peerId = call.callerId === currentUserId ? call.calleeId : call.callerId;
           const profile = profiles[peerId] ?? peerProfiles[peerId] ?? null;
           const peerName = profileNames[peerId]
@@ -98,6 +127,15 @@ export function CallHistoryPanel({
                 </span>
               </button>
               <div className="call-history-redial">
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => void runHistoryAction(() => deleteCallHistoryEntry(call.id))}
+                  aria-label={`Delete ${peerName} call from your history`}
+                  title="Delete from your history"
+                >
+                  <Icon name="close" />
+                </button>
                 <button
                   type="button"
                   className="icon-button"

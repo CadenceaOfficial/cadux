@@ -123,6 +123,15 @@ vi.mock("../../src/calls/callSignaling", () => ({
     onValue([]);
     return () => { mocks.callsCallback = null; };
   },
+  subscribeCallHistoryVisibility: (
+    _uid: string,
+    onValue: (visibility: { clearedAtMs: number | null; hiddenCallIds: Set<string>; loaded: boolean }) => void,
+  ) => {
+    onValue({ clearedAtMs: null, hiddenCallIds: new Set(), loaded: true });
+    return () => undefined;
+  },
+  hideCallHistoryEntry: vi.fn(async () => undefined),
+  clearCallHistoryForUser: vi.fn(async () => undefined),
   subscribeCallRecord: (_id: string, onValue: (call: CallRecord | null) => void) => {
     mocks.callDocCallback = onValue;
     return () => { mocks.callDocCallback = null; };

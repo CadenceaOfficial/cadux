@@ -7,12 +7,13 @@ import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client"
 import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { connectGoogleAccountForPhoto, extractGoogleProfileInfo, reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
+import { createChatLockCredential, verifyChatLockPassword } from "../domain/chatLock";
 import { AccountMenuSlot, dispatchNotificationPreferencesChanged, useAppShell } from "./AppFrame";
 import {
   changeUsername,
   checkDirectUsername,
   checkUsernameAvailability,
-  collectGroupNoteConnections,
+  collectNoteConnections,
   completeOnboarding,
   createDirectConversation,
   createGroupConversation,
@@ -25,6 +26,10 @@ import {
   publishNote,
   removeConversationNickname,
   saveConversationMuteState,
+  saveConversationLockCredential,
+  removeConversationLock,
+  deleteConversationForUser,
+  restoreConversationForUser,
   saveNotificationSettings,
   subscribeUserProfile,
   updateGoogleProfileAvatar,
@@ -575,7 +580,7 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
   );
 }
 
-function ConversationSidebar({ conversations, profiles, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
+function ConversationSidebar({ conversations, profiles, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, onLockChat, onDeleteChat, onUnlockChat, onRemoveLock, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
   conversations: ConversationItem[];
   profiles: Record<string, UserProfile>;
   profileNames: Record<string, string>;
@@ -586,6 +591,10 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
   notesError: string;
   onSaveNote: (text: string, color: NoteColorId) => Promise<void>;
   onDeleteNote: () => Promise<void>;
+  onLockChat: (conversationId: string) => Promise<void>;
+  onDeleteChat: (conversationId: string) => Promise<void>;
+  onUnlockChat: (conversationId: string) => Promise<void>;
+  onRemoveLock: (conversationId: string) => Promise<void>;
   username: string;
   profileAvatar: string;
   userId: string;
@@ -596,11 +605,28 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
 }) {
   const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, profile: shellProfile, username: shellUsername, displayName: shellDisplayName } = useAppShell();
   const [search, setSearch] = useState("");
-  const filtered = useMemo(() => conversations.filter((conversation) => conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames).toLowerCase().includes(search.toLowerCase())), [conversations, memberStates, profileNames, search, userId]);
+  const [actionMenu, setActionMenu] = useState<{ conversationId: string; left: number; top: number } | null>(null);
+  const [actionError, setActionError] = useState("");
+  const longPressTimer = useRef<number | null>(null);
+  const longPressStart = useRef<{ conversationId: string; x: number; y: number } | null>(null);
+  const suppressNavigation = useRef<string | null>(null);
+  const filtered = useMemo(() => conversations.filter((conversation) => {
+    const state = memberStates[conversation.id];
+    return state?.deletedAt == null
+      && !state?.locked
+      && conversationTitle(conversation, userId, profileNames, state?.nicknames).toLowerCase().includes(search.toLowerCase());
+  }), [conversations, memberStates, profileNames, search, userId]);
+  const lockedConversations = useMemo(
+    () => conversations.filter((conversation) => memberStates[conversation.id]?.loaded
+      && memberStates[conversation.id]?.locked
+      && memberStates[conversation.id]?.deletedAt == null),
+    [conversations, memberStates],
+  );
   const contacts = useMemo(() => {
     const entries = new Map<string, { peerId: string; conversationId: string; name: string; avatar: string; profile: UserProfile | null }>();
     for (const conversation of conversations) {
       if (conversation.kind !== "direct") continue;
+      if (memberStates[conversation.id]?.locked) continue;
       const peerId = conversation.memberIds.find((id) => id !== userId);
       if (!peerId || entries.has(peerId)) continue;
       entries.set(peerId, {
@@ -613,6 +639,70 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
     }
     return Array.from(entries.values());
   }, [conversations, memberStates, profileAvatars, profileNames, profiles, userId]);
+
+  useEffect(() => () => {
+    if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!actionMenu) return;
+    const closeMenu = (event: Event) => {
+      if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape") {
+        setActionMenu(null);
+        suppressNavigation.current = null;
+      }
+      if (event.type === "pointerdown"
+        && !(event.target instanceof Element && event.target.closest(".conversation-context-menu"))) {
+        setActionMenu(null);
+        suppressNavigation.current = null;
+      }
+    };
+    document.addEventListener("keydown", closeMenu);
+    document.addEventListener("pointerdown", closeMenu);
+    return () => {
+      document.removeEventListener("keydown", closeMenu);
+      document.removeEventListener("pointerdown", closeMenu);
+    };
+  }, [actionMenu]);
+
+  function openConversationActions(conversationId: string, clientX: number, clientY: number) {
+    setActionError("");
+    setActionMenu({
+      conversationId,
+      left: Math.max(8, Math.min(clientX, window.innerWidth - 224)),
+      top: Math.max(8, Math.min(clientY, window.innerHeight - 132)),
+    });
+  }
+
+  function cancelLongPress() {
+    if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current);
+    longPressTimer.current = null;
+    longPressStart.current = null;
+  }
+
+  async function performConversationAction(action: "lock" | "unlock" | "remove-lock" | "delete") {
+    if (!actionMenu) return;
+    const { conversationId: id } = actionMenu;
+    setActionMenu(null);
+    suppressNavigation.current = null;
+    try {
+      if (action === "delete") {
+        const conversation = conversations.find((item) => item.id === id);
+        if (!conversation) return;
+        const title = conversationTitle(conversation, userId, profileNames, memberStates[id]?.nicknames);
+        if (!window.confirm(`Delete "${title}" from your account? The other participant's messages and chat will remain unchanged.`)) return;
+        await onDeleteChat(id);
+      } else if (action === "lock") {
+        await onLockChat(id);
+      } else if (action === "remove-lock") {
+        await onRemoveLock(id);
+      } else {
+        await onUnlockChat(id);
+      }
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "The chat action could not be completed.");
+    }
+  }
 
   const resolvedUsername = username || shellUsername;
   const resolvedAvatar = profileAvatar || shellAvatar;
@@ -662,13 +752,52 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
             const unread = Boolean(conversation.lastMessageId
               && conversation.lastMessageSenderId !== userId
               && state?.lastReadMessageId !== conversation.lastMessageId);
-            const preview = conversation.lastMessageId && state?.hiddenMessageIds.includes(conversation.lastMessageId)
+            const preview = !state?.loaded
+              ? "Loading chat details…"
+              : conversation.lastMessageId && state.hiddenMessageIds.includes(conversation.lastMessageId)
               ? "Message removed"
               : conversation.lastMessageText || (conversation.kind === "group" ? `${conversation.memberIds.length} members` : "Start the conversation");
             const fallbackAvatar = conversationAvatar(conversation, userId, profileAvatars);
             const peerProfile = conversationAvatarProfile(conversation, userId, profiles);
             return (
-              <Link className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`} key={conversation.id} to={`${ROUTES.chat}/${conversation.id}`} onClick={() => { try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ } }} aria-current={active ? "page" : undefined} role="listitem">
+              <Link
+                className={`conversation-item${active ? " is-active" : ""}${unread ? " has-unread" : ""}`}
+                key={conversation.id}
+                to={`${ROUTES.chat}/${conversation.id}`}
+                onPointerDown={(event) => {
+                  if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+                  cancelLongPress();
+                  longPressStart.current = { conversationId: conversation.id, x: event.clientX, y: event.clientY };
+                  longPressTimer.current = window.setTimeout(() => {
+                    suppressNavigation.current = conversation.id;
+                    openConversationActions(conversation.id, event.clientX, event.clientY);
+                    longPressTimer.current = null;
+                  }, 600);
+                }}
+                onPointerMove={(event) => {
+                  const start = longPressStart.current;
+                  if (start && start.conversationId === conversation.id
+                    && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) cancelLongPress();
+                }}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  suppressNavigation.current = conversation.id;
+                  openConversationActions(conversation.id, event.clientX, event.clientY);
+                }}
+                onClick={(event) => {
+                  if (suppressNavigation.current === conversation.id) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    suppressNavigation.current = null;
+                    return;
+                  }
+                  try { navigator.vibrate?.(6); } catch { /* Haptics are optional. */ }
+                }}
+                aria-current={active ? "page" : undefined}
+                role="listitem"
+              >
                 <AvatarBadge
                   className={`conversation-avatar${conversation.kind === "group" ? " is-group" : ""}`}
                   profile={peerProfile}
@@ -684,6 +813,72 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
           })}
           {!filtered.length && <p className="conversation-empty">{search ? "No conversations match that search." : "Your conversations will appear here."}</p>}
         </div>
+        {actionError && <p className="inline-error" role="alert">{actionError}</p>}
+        {lockedConversations.length > 0 && (
+          <section className="locked-chats" aria-label="Locked Chats">
+            <h2>Locked Chats</h2>
+            <div className="conversation-list" role="list" aria-label="Locked conversations">
+              {lockedConversations.map((conversation) => {
+                const title = conversationTitle(conversation, userId, profileNames, memberStates[conversation.id]?.nicknames);
+                const fallbackAvatar = conversationAvatar(conversation, userId, profileAvatars);
+                return (
+                  <button
+                    key={conversation.id}
+                    className="conversation-item locked-chat-item"
+                    type="button"
+                    role="listitem"
+                    onPointerDown={(event) => {
+                      if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+                      cancelLongPress();
+                      longPressStart.current = { conversationId: conversation.id, x: event.clientX, y: event.clientY };
+                      longPressTimer.current = window.setTimeout(() => {
+                        suppressNavigation.current = conversation.id;
+                        openConversationActions(conversation.id, event.clientX, event.clientY);
+                        longPressTimer.current = null;
+                      }, 600);
+                    }}
+                    onPointerMove={(event) => {
+                      const start = longPressStart.current;
+                      if (start && start.conversationId === conversation.id
+                        && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) cancelLongPress();
+                    }}
+                    onPointerUp={cancelLongPress}
+                    onPointerCancel={cancelLongPress}
+                    onClick={(event) => {
+                      if (suppressNavigation.current === conversation.id) {
+                        event.preventDefault();
+                        suppressNavigation.current = null;
+                        return;
+                      }
+                      void onUnlockChat(conversation.id).catch((caught) => setActionError(caught instanceof Error ? caught.message : "Authentication failed."));
+                    }}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openConversationActions(conversation.id, event.clientX, event.clientY);
+                    }}
+                  >
+                    <AvatarBadge className="conversation-avatar" emoji={fallbackAvatar} />
+                    <span className="conversation-item-copy">
+                      <span className="conversation-item-row"><strong>{title}</strong></span>
+                      <span className="conversation-item-preview">Locked · authenticate to open</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        {actionMenu && (
+          <div className="conversation-context-menu" role="menu" aria-label="Chat actions" style={{ left: actionMenu.left, top: actionMenu.top }}>
+            {memberStates[actionMenu.conversationId]?.locked
+              ? <>
+                <button type="button" role="menuitem" onClick={() => void performConversationAction("unlock")}>Unlock Chat</button>
+                <button type="button" role="menuitem" onClick={() => void performConversationAction("remove-lock")}>Remove Lock</button>
+              </>
+              : <button type="button" role="menuitem" onClick={() => void performConversationAction("lock")}>Lock Chat</button>}
+            <button type="button" role="menuitem" className="is-danger" onClick={() => void performConversationAction("delete")}>Delete Chat</button>
+          </div>
+        )}
       </>}
 
       {railSection === "calls" && (
@@ -1261,6 +1456,85 @@ function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nic
   );
 }
 
+type ChatLockDialogMode = "create" | "unlock" | "remove";
+
+interface ChatLockDialogProps {
+  mode: ChatLockDialogMode;
+  conversationTitle: string;
+  legacyLocked?: boolean;
+  onCancel: () => void;
+  onSubmit: (password: string, confirmation: string) => Promise<void>;
+}
+
+function ChatLockDialog({ mode, conversationTitle: title, legacyLocked = false, onCancel, onSubmit }: ChatLockDialogProps) {
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const needsConfirmation = mode === "create";
+  const heading = mode === "create" ? "Set a chat password" : mode === "remove" ? "Remove chat lock" : "Unlock chat";
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      await onSubmit(password, confirmation);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The chat password could not be verified.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="chat-lock-backdrop" role="presentation">
+      <form className="chat-lock-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-lock-title" onSubmit={(event) => void submit(event)}>
+        <h2 id="chat-lock-title">{heading}</h2>
+        <p>{legacyLocked
+          ? `This chat has an older lock. Set a new password for “${title}” before opening it.`
+          : mode === "create"
+            ? `Create a separate password for “${title}”. It is required each time you open this chat.`
+            : mode === "remove"
+              ? `Enter this chat’s password to remove its lock.`
+              : `Enter the password for “${title}”.`}</p>
+        <label className="field-label" htmlFor="chat-lock-password">Chat password</label>
+        <input
+          autoFocus
+          className="text-input"
+          id="chat-lock-password"
+          type="password"
+          autoComplete={needsConfirmation ? "new-password" : "current-password"}
+          minLength={needsConfirmation ? 8 : undefined}
+          maxLength={128}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+        />
+        {needsConfirmation && <>
+          <label className="field-label" htmlFor="chat-lock-confirmation">Confirm password</label>
+          <input
+            className="text-input"
+            id="chat-lock-confirmation"
+            type="password"
+            autoComplete="new-password"
+            minLength={8}
+            maxLength={128}
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.target.value)}
+            required
+          />
+        </>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="chat-lock-dialog-actions">
+          <button className="btn btn--ghost" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button className="btn btn--primary" type="submit" disabled={busy}>{busy ? "Verifying…" : mode === "create" ? "Set password" : mode === "remove" ? "Remove lock" : "Unlock chat"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function ChatPage() {
   const { user } = useAuth();
   const callContext = useOptionalCall();
@@ -1289,6 +1563,9 @@ export function ChatPage() {
   const [attachNoticeOpen, setAttachNoticeOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [memberStates, setMemberStates] = useState<Record<string, ConversationViewState>>({});
+  const [authenticatedUnlockId, setAuthenticatedUnlockId] = useState<string | null>(null);
+  const [chatAccessError, setChatAccessError] = useState("");
+  const [chatLockDialog, setChatLockDialog] = useState<{ conversationId: string; mode: ChatLockDialogMode; legacyLocked: boolean } | null>(null);
   const [readReceipts, setReadReceipts] = useState<Record<string, ConversationReadReceipt>>({});
   const [notesByUser, setNotesByUser] = useState<Record<string, UserNote>>({});
   const [notesError, setNotesError] = useState("");
@@ -1323,10 +1600,10 @@ export function ChatPage() {
     [conversations],
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const groupNoteConnections = useMemo(() => (user ? collectGroupNoteConnections(user.uid, conversations) : []), [user?.uid, peerMembersKey]);
-  const groupNoteConnectionsKey = useMemo(
-    () => groupNoteConnections.map((item) => `${item.peerId}:${item.conversationId}`).sort().join("|"),
-    [groupNoteConnections],
+  const noteConnections = useMemo(() => (user ? collectNoteConnections(user.uid, conversations) : []), [user?.uid, peerMembersKey]);
+  const noteConnectionsKey = useMemo(
+    () => noteConnections.map((item) => `${item.peerId}:${item.conversationId}`).sort().join("|"),
+    [noteConnections],
   );
   const notePeers = useMemo<ConnectedNotePeer[]>(() => {
     if (!user) return [];
@@ -1361,6 +1638,36 @@ export function ChatPage() {
   }, [conversations, memberStates, profiles, user]);
 
   const selected = conversations.find((conversation) => conversation.id === conversationId);
+  const selectedViewState = selected ? memberStates[selected.id] : undefined;
+  const chatAccessRestricted = Boolean(selected && (
+    !selectedViewState?.loaded
+    || selectedViewState.deletedAt !== null
+    || (selectedViewState.locked && authenticatedUnlockId !== selected.id)
+  ));
+  const conversationIdRef = useRef(conversationId);
+  useEffect(() => {
+    const previous = conversationIdRef.current;
+    if (previous && previous !== conversationId) {
+      setAuthenticatedUnlockId((current) => current === previous ? null : current);
+    }
+    conversationIdRef.current = conversationId;
+  }, [conversationId]);
+  useEffect(() => {
+    setAuthenticatedUnlockId(null);
+    setChatLockDialog(null);
+  }, [user?.uid]);
+  useEffect(() => {
+    const relock = () => {
+      if (document.visibilityState !== "visible") setAuthenticatedUnlockId(null);
+    };
+    const onPageHide = () => setAuthenticatedUnlockId(null);
+    document.addEventListener("visibilitychange", relock);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", relock);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, []);
   const messages = useMemo(() => {
     const merged = new Map(messageQueryResults.map((message) => [message.id, message]));
     if (latestMessage?.message
@@ -1521,8 +1828,6 @@ export function ChatPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.uid, conversationIdsKey]);
 
-  const hasOwnNote = Boolean(user && notesByUser[user.uid]);
-
   useEffect(() => {
     if (!user) { setNotesByUser({}); setNotesError(""); return; }
     return subscribeConnectedNotes(user.uid, conversations, (next) => {
@@ -1537,12 +1842,12 @@ export function ChatPage() {
   }, [user?.uid, peerMembersKey]);
 
   useEffect(() => {
-    if (!user || !hasOwnNote) return;
-    void syncNoteConnections(user.uid, groupNoteConnections).catch((caught) => {
-      if (import.meta.env.DEV) console.error("[cadux] note group connection sync failed", caught);
+    if (!user || loading || !notesByUser[user.uid]) return;
+    void syncNoteConnections(user.uid, noteConnections).catch((caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] note connection sync failed", caught);
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, hasOwnNote, groupNoteConnectionsKey]);
+  }, [user?.uid, loading, noteConnectionsKey, notesByUser[user?.uid ?? ""]?.updatedAt]);
 
   useEffect(() => {
     if (!user) return;
@@ -1623,7 +1928,15 @@ export function ChatPage() {
   }, [user?.uid, conversationId, messagesConversationId, messages]);
 
   useEffect(() => {
-    if (!conversationId || !selectedId) { setMessageQueryResults([]); setMessagesConversationId(""); return; }
+    if (!conversationId || !selectedId || !selectedViewState?.loaded
+      || selectedViewState.deletedAt !== null
+      || (selectedViewState.locked && authenticatedUnlockId !== selectedId)) {
+      setMessageQueryResults([]);
+      setMessagesConversationId("");
+      setMessageLoading(Boolean(selected && !selectedViewState?.loaded));
+      setLatestMessage(null);
+      return;
+    }
     setMessageQueryResults([]); setMessagesConversationId("");
     setMessageLoading(true); setMessageError("");
     return subscribeMessages(conversationId, selectedDisappearingSeconds, (items) => { setMessageQueryResults(items); setMessagesConversationId(conversationId); setMessageLoading(false); setMessageError(""); }, (caught) => {
@@ -1631,11 +1944,11 @@ export function ChatPage() {
       setMessageError(errorText(caught, "Could not load messages. Check the Firestore indexes and try again."));
       setMessageLoading(false);
     });
-  }, [conversationId, selectedId, selectedDisappearingSeconds]);
+  }, [conversationId, selectedId, selectedViewState?.loaded, selectedViewState?.deletedAt, selectedViewState?.locked, authenticatedUnlockId, selectedDisappearingSeconds]);
 
   useEffect(() => {
     const latestMessageId = selected?.lastMessageId;
-    if (!conversationId || !selectedId || !latestMessageId
+    if (!conversationId || !selectedId || !latestMessageId || chatAccessRestricted
       || selectedDisappearingSeconds > 0 || selected?.lastMessageText === "Disappearing message") {
       setLatestMessage(null);
       setLatestMessageError("");
@@ -1658,14 +1971,14 @@ export function ChatPage() {
       active = false;
       unsubscribe();
     };
-  }, [conversationId, selectedId, selected?.lastMessageId, selected?.lastMessageText, selectedDisappearingSeconds]);
+  }, [conversationId, selectedId, selected?.lastMessageId, selected?.lastMessageText, selectedDisappearingSeconds, chatAccessRestricted]);
 
   useEffect(() => {
-    if (!conversationId || !selectedId) { setReadReceipts({}); return; }
+    if (!conversationId || !selectedId || chatAccessRestricted) { setReadReceipts({}); return; }
     return subscribeConversationReadReceipts(conversationId, setReadReceipts, (caught) => {
       if (import.meta.env.DEV) console.error("[cadux] read receipt subscription failed", caught);
     });
-  }, [conversationId, selectedId]);
+  }, [conversationId, selectedId, chatAccessRestricted]);
 
   useLayoutEffect(() => {
     if (!selected || messagesConversationId !== selected.id || messageLoading) {
@@ -2072,12 +2385,90 @@ export function ChatPage() {
 
   async function handleSaveNote(text: string, color: NoteColorId) {
     if (!user) throw new Error("Sign in to share a note.");
-    await publishNote(user.uid, text, color, groupNoteConnections);
+    await publishNote(user.uid, text, color, noteConnections);
   }
 
   async function handleDeleteNote() {
     if (!user) throw new Error("Sign in to delete your note.");
     await deleteNote(user.uid);
+  }
+
+  async function handleLockChat(id: string) {
+    if (!user) throw new Error("Sign in to lock this chat.");
+    setChatAccessError("");
+    setChatLockDialog({ conversationId: id, mode: "create", legacyLocked: false });
+  }
+
+  async function handleDeleteChat(id: string) {
+    if (!user) throw new Error("Sign in to delete this chat.");
+    await deleteConversationForUser(id, user.uid);
+  }
+
+  async function handleUnlockChat(id: string) {
+    if (!user) throw new Error("Sign in to unlock this chat.");
+    setChatAccessError("");
+    const state = memberStates[id];
+    setChatLockDialog({
+      conversationId: id,
+      mode: state?.lockSalt && state.lockVerifier ? "unlock" : "create",
+      legacyLocked: !state?.lockSalt || !state.lockVerifier,
+    });
+  }
+
+  async function handleRemoveChatLock(id: string) {
+    if (!user) throw new Error("Sign in to remove a chat lock.");
+    setChatAccessError("");
+    const state = memberStates[id];
+    if (!state?.lockSalt || !state.lockVerifier) {
+      await reauthenticateWithGoogle(user);
+      await removeConversationLock(id, user.uid);
+      return;
+    }
+    setChatLockDialog({
+      conversationId: id,
+      mode: "remove",
+      legacyLocked: false,
+    });
+  }
+
+  async function submitChatLockPassword(password: string, confirmation: string) {
+    if (!user || !chatLockDialog) throw new Error("Your account is no longer available.");
+    const { conversationId: id, mode } = chatLockDialog;
+    if (mode === "create") {
+      if (password !== confirmation) throw new Error("The passwords do not match.");
+      const credential = await createChatLockCredential(password);
+      await saveConversationLockCredential(id, user.uid, credential);
+      setChatLockDialog(null);
+      setChatAccessError("");
+      if (chatLockDialog.legacyLocked) {
+        setAuthenticatedUnlockId(id);
+        if (conversationId !== id) navigate(`${ROUTES.chat}/${id}`);
+      }
+      return;
+    }
+
+    const state = memberStates[id];
+    if (!state?.lockSalt || !state.lockVerifier) throw new Error("This chat has no valid password yet.");
+    const valid = await verifyChatLockPassword(user.uid, id, password, {
+      salt: state.lockSalt,
+      verifier: state.lockVerifier,
+    });
+    if (!valid) throw new Error("Incorrect chat password.");
+    if (mode === "remove") await removeConversationLock(id, user.uid);
+    setAuthenticatedUnlockId(id);
+    setChatLockDialog(null);
+    setChatAccessError("");
+    if (conversationId !== id) navigate(`${ROUTES.chat}/${id}`);
+  }
+
+  async function handleRestoreChat(id: string) {
+    if (!user) return;
+    setChatAccessError("");
+    try {
+      await restoreConversationForUser(id, user.uid);
+    } catch (caught) {
+      setChatAccessError(errorText(caught, "Could not restore this chat to your account."));
+    }
   }
 
   const title = selected && user ? conversationTitle(selected, user.uid, profileNames, nicknames) : "Choose a conversation";
@@ -2108,6 +2499,10 @@ export function ChatPage() {
           notesError={notesError}
           onSaveNote={handleSaveNote}
           onDeleteNote={handleDeleteNote}
+          onLockChat={handleLockChat}
+          onDeleteChat={handleDeleteChat}
+          onUnlockChat={handleUnlockChat}
+          onRemoveLock={handleRemoveChatLock}
           username={currentProfile?.username ?? ""}
           profileAvatar={currentProfile?.profileAvatar ?? "🙂"}
           userId={user.uid}
@@ -2130,6 +2525,7 @@ export function ChatPage() {
             />
             <div className="chat-header-copy"><h1>{title}</h1><p>{chatSubtitle}</p></div>
             <div className="chat-header-actions">
+              {!chatAccessRestricted && <>
               <button
                 className="icon-button"
                 type="button"
@@ -2182,6 +2578,7 @@ export function ChatPage() {
               </button>
               <button className={`icon-button${threadSearchOpen ? " is-active" : ""}`} type="button" onClick={() => { if (threadSearchOpen) { setThreadSearchOpen(false); setThreadSearch(""); } else { openThreadSearch(); } }} aria-label="Search messages" title="Search messages" aria-pressed={threadSearchOpen}><Icon name="search" /></button>
               <button ref={detailsButtonRef} className={`icon-button details-open-button${showInlineDetails || showDrawerDetails ? " is-active" : ""}`} type="button" onClick={toggleDetailsPanel} aria-label="Conversation details" title="Conversation details" aria-pressed={showInlineDetails || showDrawerDetails}><Icon name="info" /></button>
+              </>}
             </div>
           </header>
           {headerNotice && (
@@ -2190,7 +2587,7 @@ export function ChatPage() {
               <button type="button" className="icon-button" onClick={() => setHeaderNotice("")} aria-label="Dismiss notice"><Icon name="close" /></button>
             </div>
           )}
-          {threadSearchOpen && (
+          {!chatAccessRestricted && threadSearchOpen && (
             <div className="chat-thread-search" role="search" aria-label="Search in conversation">
               <Icon name="search" />
               <input ref={threadSearchInputRef} value={threadSearch} onChange={(event) => setThreadSearch(event.target.value)} placeholder="Search messages in this conversation…" aria-label="Search messages in this conversation" />
@@ -2198,6 +2595,25 @@ export function ChatPage() {
               <button type="button" className="icon-button" onClick={() => { setThreadSearch(""); setThreadSearchOpen(false); }} aria-label="Close message search"><Icon name="close" /></button>
             </div>
           )}
+          {!selectedViewState?.loaded ? (
+            <div className="chat-access-state"><CaduxLoader label="Checking chat access" /></div>
+          ) : selectedViewState.deletedAt !== null ? (
+            <div className="chat-access-state">
+              <span className="empty-chat-icon"><Icon name="message" /></span>
+              <h2>This chat is hidden from your account.</h2>
+              <p>Restoring it only changes your account; it will not affect the other participant.</p>
+              <button className="btn btn--primary" type="button" onClick={() => void handleRestoreChat(selected.id)}>Restore chat</button>
+              {chatAccessError && <p className="form-error" role="alert">{chatAccessError}</p>}
+            </div>
+          ) : selectedViewState.locked && authenticatedUnlockId !== selected.id ? (
+            <div className="chat-access-state">
+              <span className="empty-chat-icon"><Icon name="info" /></span>
+              <h2>Chat locked</h2>
+              <p>Enter this chat’s separate password to open it.</p>
+              <button className="btn btn--primary" type="button" onClick={() => void handleUnlockChat(selected.id).catch((caught) => setChatAccessError(errorText(caught, "Authentication failed.")))}>Unlock Chat</button>
+              {chatAccessError && <p className="form-error" role="alert">{chatAccessError}</p>}
+            </div>
+          ) : <>
           <div className={`chat-content-grid${showInlineDetails ? " is-details-open" : ""}`}>
             <div className="chat-thread">
               <div ref={messageListRef} className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text" onScroll={(event) => {
@@ -2462,6 +2878,7 @@ export function ChatPage() {
               onDurationChange={(seconds) => { setDurationError(""); void updateDisappearingDuration(selected.id, seconds).catch((caught) => setDurationError(errorText(caught, "Could not update message duration."))); }}
             />
           )}
+          </>}
         </> : loading ? <div className="chat-no-selection"><CaduxLoader label="Loading conversations" /></div> : <div className="chat-no-selection"><span className="empty-chat-icon"><Icon name="message" /></span><h1>Your messages live here.</h1><p>{error || "Choose a conversation or start a new one."}</p>{error && <button className="btn btn--ghost" type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
       </section>
       {actionToast && <div className="chat-action-toast" role="status">{actionToast}</div>}
@@ -2471,6 +2888,19 @@ export function ChatPage() {
         <button type="button" role="menuitem" onClick={() => void hideSelectedMessage(contextMenu.message)}><Icon name="close" />Delete from me</button>
         {contextMenu.own && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteSelectedMessage(contextMenu.message)}><Icon name="close" />Delete for everyone</button>}
       </div>, document.body)}
+      {chatLockDialog && (
+        <ChatLockDialog
+          key={`${chatLockDialog.conversationId}:${chatLockDialog.mode}`}
+          mode={chatLockDialog.mode}
+          conversationTitle={(() => {
+            const conversation = conversations.find((item) => item.id === chatLockDialog.conversationId);
+            return conversation ? conversationTitle(conversation, user?.uid ?? "", profileNames, memberStates[conversation.id]?.nicknames) : "this chat";
+          })()}
+          legacyLocked={chatLockDialog.legacyLocked}
+          onCancel={() => setChatLockDialog(null)}
+          onSubmit={submitChatLockPassword}
+        />
+      )}
     </div>
   );
 }

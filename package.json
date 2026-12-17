@@ -16,7 +16,7 @@
     "test:watch": "vitest",
     "test:rules": "firebase emulators:exec --project demo-cadux-22a5d --only firestore \"vitest run --config vitest.rules.config.ts\"",
     "test:e2e": "playwright test",
-    "test:e2e:auth": "firebase emulators:exec --project demo-cadux-22a5d --only auth,firestore \"playwright test --config playwright.auth.config.ts\"",
+    "test:e2e:auth": "npm --prefix functions run build && firebase emulators:exec --project demo-cadux-22a5d --only auth,firestore,functions \"playwright test --config playwright.auth.config.ts\"",
     "test:e2e:calls": "npm --prefix functions run build && firebase emulators:exec --project demo-cadux-22a5d --only auth,firestore,functions \"playwright test --config playwright.calls.config.ts\"",
     "test:e2e:messages": "firebase emulators:exec --project demo-cadux-22a5d --only auth,firestore \"playwright test --config playwright.messages.config.ts\"",
     "test:deletion": "npm --prefix functions run build && firebase emulators:exec --project demo-cadux-22a5d --only auth,firestore,functions \"npm --prefix functions run test:emulator\"",

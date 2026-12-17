@@ -332,7 +332,12 @@ export const sendCaduxPushNotificationsOnMessage = onDocumentCreated({
 
     const settings = settingsSnap.data() ?? {};
     const memberState = memberStateSnap.data() ?? {};
-    if (settings.notificationsEnabled === false || memberState.muted === true) return;
+    if (
+      settings.notificationsEnabled === false
+      || memberState.muted === true
+      || memberState.locked === true
+      || memberState.deletedAt != null
+    ) return;
 
     const showPreview = settings.showMessagePreview !== false;
     const rawPreview = showPreview
