@@ -196,6 +196,41 @@ function getCallCreatedMs(call: Pick<CallRecord, "createdAt"> | null | undefined
   return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
 }
 
+function measureCallStartupStage<T>(callId: string, stage: string, operation: Promise<T>): Promise<T> {
+  const startedAt = Date.now();
+  return operation.then(
+    (result) => {
+      console.info(JSON.stringify({
+        event: "call_delivery_stage",
+        stage,
+        callId,
+        wallMs: Date.now(),
+        durationMs: Date.now() - startedAt,
+      }));
+      return result;
+    },
+    (error: unknown) => {
+      const durationMs = Date.now() - startedAt;
+      recordConnectionDiagnostic({
+        stage: "webrtc-call",
+        status: "error",
+        attempt: 1,
+        durationMs,
+        code: `startup-${stage}`,
+        message: error instanceof Error ? error.message : "Unknown call startup error.",
+      });
+      console.warn(JSON.stringify({
+        event: "call_delivery_stage",
+        stage,
+        callId,
+        wallMs: Date.now(),
+        status: "error",
+      }));
+      throw error;
+    },
+  );
+}
+
 function stopMediaStreamTracks(stream: MediaStream | null | undefined): void {
   if (!stream) return;
   for (const track of stream.getTracks()) {
@@ -1155,7 +1190,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
       recordCommitted: false,
     };
     startInFlightAbortRef.current = startAttempt;
-    const isStartCancelled = () => startAttempt.aborted || activeCallRef.current?.callId !== callId;
+    const isStartCancelled = () => {
+      const current = activeCallRef.current;
+      return startAttempt.aborted
+        || !current
+        || current.callId !== callId
+        || !isOngoingCallUiState(current.uiState);
+    };
 
     const cleanupUncommittedStart = () => {
       icePublisher?.dispose();
@@ -1173,23 +1214,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
 
     try {
-      const nativePerms = await ensureAndroidCallMediaPermissions(input.callType === "video");
-      if (isStartCancelled()) {
-        cleanupUncommittedStart();
-        return;
-      }
-      if (!nativePerms.audioGranted || (input.callType === "video" && !nativePerms.videoGranted)) {
-        const mapped = mapMediaPermissionError(new DOMException("Permission denied", "NotAllowedError"), input.callType);
-        finalizeCallFailure(mapped.message, mapped.code);
-        return;
-      }
-
-      acquiredStream = await requestCallMedia(input.callType, "user");
-      if (isStartCancelled()) {
-        cleanupUncommittedStart();
-        return;
-      }
-      const { iceServers, turnConfigured } = await resolveIceServers(user);
+      const { iceServers, turnConfigured } = await measureCallStartupStage(
+        callId,
+        "ice_config",
+        resolveIceServers(user),
+      );
       if (isStartCancelled()) {
         cleanupUncommittedStart();
         return;
@@ -1206,7 +1235,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const priorIceSettled = lastIceSettledRef.current;
       activeIcePublisherRef.current = icePublisher;
       lastIceSettledRef.current = icePublisher.whenSettled();
-      createdSession = createWebRtcCallSession(input.callType, iceServers, acquiredStream, {
+      createdSession = createWebRtcCallSession(input.callType, iceServers, new MediaStream(), {
         onLocalStream: (next) => setLocalStream(new MediaStream(next.getTracks())),
         onRemoteStream: (next) => setRemoteStream(new MediaStream(next.getTracks())),
         onIceCandidate: (candidate) => icePublisher?.onIceCandidate(candidate),
@@ -1224,39 +1253,27 @@ export function CallProvider({ children }: { children: ReactNode }) {
         },
       });
 
-      const canFlip = await createdSession.canSwitchCamera();
-      if (isStartCancelled()) {
-        cleanupUncommittedStart();
-        return;
-      }
-      const routeState = await setAndroidCallAudioRoute({ route: "auto", callType: input.callType, active: true });
-      if (isStartCancelled()) {
-        cleanupUncommittedStart();
-        return;
-      }
-      applyAndroidRouteState(routeState);
-      if (!isAndroidNative()) {
-        void refreshWebAudioOutputs();
-      }
-
-      const offer = await createdSession.createInitialOffer();
-      if (isStartCancelled()) {
-        cleanupUncommittedStart();
-        return;
-      }
-      await awaitWithTimeout(priorIceSettled, 2000);
+      const offer = await measureCallStartupStage(
+        callId,
+        "create_offer",
+        createdSession.createInitialOffer(),
+      );
       if (isStartCancelled()) {
         cleanupUncommittedStart();
         return;
       }
       lastAppliedOfferSdpRef.current = offer.sdp;
-      await createCallRecord(callId, {
-        conversationId: input.conversationId,
-        callerId: user.uid,
-        calleeId: input.peerId,
-        callType: input.callType,
-        offer,
-      });
+      await measureCallStartupStage(
+        callId,
+        "publish_call_invite",
+        createCallRecord(callId, {
+          conversationId: input.conversationId,
+          callerId: user.uid,
+          calleeId: input.peerId,
+          callType: input.callType,
+          offer,
+        }),
+      );
       console.info(JSON.stringify({ event: "call_delivery_stage", stage: "firestore_record_created", callId, wallMs: Date.now(), sinceButtonMs: Date.now() - callPressedWallMs }));
       startAttempt.recordCommitted = true;
 
@@ -1273,14 +1290,48 @@ export function CallProvider({ children }: { children: ReactNode }) {
       });
 
       sessionRef.current = createdSession;
-      setLocalStream(acquiredStream);
       icePublisher.markReadyAndFlush();
 
       setActiveCallSynced((prev) => prev && prev.callId === callId
-        ? { ...prev, uiState: "ringing", canFlipCamera: canFlip, turnConfigured }
+        ? { ...prev, uiState: "ringing", turnConfigured }
         : prev);
       startCallTone("ringback");
       attachCallStateAndMediaMonitors(callId, "caller", createdSession, turnConfigured);
+
+      const routeStartedAt = Date.now();
+      void setAndroidCallAudioRoute({ route: "auto", callType: input.callType, active: true }).then((routeState) => {
+        if (activeCallRef.current?.callId !== callId) return;
+        applyAndroidRouteState(routeState);
+        console.info(JSON.stringify({
+          event: "call_delivery_stage",
+          stage: "audio_route_ready",
+          callId,
+          wallMs: Date.now(),
+          durationMs: Date.now() - routeStartedAt,
+        }));
+      }).catch((error) => {
+        recordConnectionDiagnostic({
+          stage: "webrtc-call",
+          status: "error",
+          attempt: 1,
+          durationMs: Date.now() - routeStartedAt,
+          code: "audio-route",
+          message: error instanceof Error ? error.message : "Could not configure the call audio route.",
+        });
+      });
+      void awaitWithTimeout(priorIceSettled, 2000).catch((error) => {
+        recordConnectionDiagnostic({
+          stage: "webrtc-call",
+          status: "error",
+          attempt: 1,
+          durationMs: 2000,
+          code: "previous-call-ice-cleanup",
+          message: error instanceof Error ? error.message : "Previous call ICE cleanup timed out.",
+        });
+      });
+      if (!isAndroidNative()) {
+        void refreshWebAudioOutputs();
+      }
 
       ringTimeoutRef.current = window.setTimeout(() => {
         const current = activeCallRef.current;
@@ -1297,12 +1348,79 @@ export function CallProvider({ children }: { children: ReactNode }) {
           });
         }
       }, CALL_RING_TIMEOUT_MS);
+
+      const nativePerms = await measureCallStartupStage(
+        callId,
+        "media_permissions",
+        ensureAndroidCallMediaPermissions(input.callType === "video"),
+      );
+      if (isStartCancelled()) {
+        cleanupUncommittedStart();
+        return;
+      }
+      if (!nativePerms.audioGranted || (input.callType === "video" && !nativePerms.videoGranted)) {
+        const mapped = mapMediaPermissionError(new DOMException("Permission denied", "NotAllowedError"), input.callType);
+        void endCallRecord(callId, "failed", 0, mapped.code)
+          .then(() => notifyCallStatusPush(user, callId))
+          .catch(() => undefined);
+        cleanupUncommittedStart();
+        finalizeCallFailure(mapped.message, mapped.code);
+        return;
+      }
+
+      acquiredStream = await measureCallStartupStage(
+        callId,
+        "local_media",
+        requestCallMedia(input.callType, "user"),
+      );
+      if (isStartCancelled()) {
+        cleanupUncommittedStart();
+        return;
+      }
+      await createdSession.attachLocalStream(acquiredStream);
+      if (isStartCancelled()) {
+        cleanupUncommittedStart();
+        return;
+      }
+      setLocalStream(acquiredStream);
+      const cameraEnabled = input.callType === "video"
+        && createdSession.getLocalStream().getVideoTracks().some((track) => track.enabled);
+      setActiveCallSynced((prev) => prev?.callId === callId
+        ? { ...prev, cameraEnabled }
+        : prev);
+
+      const cameraDiscoveryStartedAt = Date.now();
+      void createdSession.canSwitchCamera().then((canFlip) => {
+        if (activeCallRef.current?.callId !== callId) return;
+        setActiveCallSynced((prev) => prev?.callId === callId ? { ...prev, canFlipCamera: canFlip } : prev);
+        console.info(JSON.stringify({
+          event: "call_delivery_stage",
+          stage: "camera_switch_ready",
+          callId,
+          wallMs: Date.now(),
+          durationMs: Date.now() - cameraDiscoveryStartedAt,
+        }));
+      }).catch((error) => {
+        recordConnectionDiagnostic({
+          stage: "webrtc-call",
+          status: "error",
+          attempt: 1,
+          durationMs: Date.now() - cameraDiscoveryStartedAt,
+          code: "camera-enumeration",
+          message: error instanceof Error ? error.message : "Could not enumerate cameras.",
+        });
+      });
     } catch (error) {
       cleanupUncommittedStart();
       if (isStartCancelled()) {
         return;
       }
       const mapped = mapMediaPermissionError(error, input.callType);
+      if (startAttempt.recordCommitted) {
+        void endCallRecord(callId, "failed", 0, mapped.code)
+          .then(() => notifyCallStatusPush(user, callId))
+          .catch(() => undefined);
+      }
       finalizeCallFailure(mapped.message, mapped.code);
     } finally {
       if (startInFlightAbortRef.current === startAttempt) {

@@ -30,9 +30,20 @@ function isSafeBrokerUrl(rawUrl: string): boolean {
 async function fetchFromCustomBroker(brokerUrl: string, user: User): Promise<ResolvedIceConfig | null> {
   if (!isSafeBrokerUrl(brokerUrl)) return null;
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), ICE_FETCH_TIMEOUT_MS);
+  let timer: number | null = null;
+  let tokenTimer: number | null = null;
   try {
-    const token = await user.getIdToken();
+    const token = await Promise.race([
+      user.getIdToken(),
+      new Promise<string>((_, reject) => {
+        tokenTimer = window.setTimeout(() => reject(new Error("TURN broker authentication timed out")), ICE_FETCH_TIMEOUT_MS);
+      }),
+    ]);
+    if (tokenTimer !== null) {
+      window.clearTimeout(tokenTimer);
+      tokenTimer = null;
+    }
+    timer = window.setTimeout(() => controller.abort(), ICE_FETCH_TIMEOUT_MS);
     const response = await fetch(brokerUrl, {
       method: "POST",
       headers: {
@@ -66,7 +77,8 @@ async function fetchFromCustomBroker(brokerUrl: string, user: User): Promise<Res
     });
     return null;
   } finally {
-    window.clearTimeout(timer);
+    if (timer !== null) window.clearTimeout(timer);
+    if (tokenTimer !== null) window.clearTimeout(tokenTimer);
   }
 }
 

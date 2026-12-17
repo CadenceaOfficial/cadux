@@ -999,6 +999,7 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
                       }}
                       aria-label={activeCall.cameraEnabled ? "Turn camera off" : "Turn camera on"}
                       aria-pressed={!activeCall.cameraEnabled}
+                      disabled={!localStream}
                     >
                       <Icon name={activeCall.cameraEnabled ? "video" : "video-off"} />
                       <span>{activeCall.cameraEnabled ? "Camera" : "Cam off"}</span>

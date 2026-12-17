@@ -29,6 +29,7 @@ export interface WebRtcCallSession {
   peerConnection: RTCPeerConnection;
   getLocalStream: () => MediaStream;
   getRemoteStream: () => MediaStream;
+  attachLocalStream: (stream: MediaStream) => Promise<void>;
   createInitialOffer: () => Promise<CallSdpPayload>;
   acceptOfferAndCreateAnswer: (offer: CallSdpPayload) => Promise<CallSdpPayload>;
   applyRemoteAnswer: (answer: CallSdpPayload) => Promise<void>;
@@ -152,8 +153,9 @@ export function createWebRtcCallSession(
     iceCandidatePoolSize: 4,
   });
 
-  const localStream = initialStream;
+  let localStream = initialStream;
   const remoteStream = new MediaStream();
+  const localSenders = new Map<string, RTCRtpSender>();
   const pendingCandidates: SerializedIceCandidate[] = [];
   const seenCandidateKeys = new Set<string>();
   const attachedRemoteTrackIds = new Set<string>();
@@ -161,7 +163,8 @@ export function createWebRtcCallSession(
   let currentFacing: CameraFacingMode = "user";
   let cameraSwitchInFlight = false;
   let localMicMuted = localStream.getAudioTracks().some((track) => track.enabled === false);
-  let localCameraEnabled = callType === "video" && localStream.getVideoTracks().some((track) => track.enabled !== false);
+  let localCameraEnabled = callType === "video"
+    && (localStream.getVideoTracks().length === 0 || localStream.getVideoTracks().some((track) => track.enabled !== false));
   let currentPhase: WebRtcConnectionPhase = "new";
   let stateChannel: RTCDataChannel | null = null;
   let lastOutboundSeq = 0;
@@ -174,9 +177,17 @@ export function createWebRtcCallSession(
   let remoteAudioTrackEnded: boolean | null = null;
 
   for (const track of localStream.getTracks()) {
-    peerConnection.addTrack(track, localStream);
+    localSenders.set(track.kind, peerConnection.addTrack(track, localStream));
   }
-  callbacks.onLocalStream?.(localStream);
+  const expectedMediaKinds = callType === "video" ? ["audio", "video"] : ["audio"];
+  for (const kind of expectedMediaKinds) {
+    if (!localSenders.has(kind)) {
+      localSenders.set(kind, peerConnection.addTransceiver(kind, { direction: "sendrecv" }).sender);
+    }
+  }
+  if (localStream.getTracks().length > 0) {
+    callbacks.onLocalStream?.(localStream);
+  }
 
   function emitRemoteParticipantState() {
     if (closed) return;
@@ -414,6 +425,26 @@ export function createWebRtcCallSession(
     peerConnection,
     getLocalStream: () => localStream,
     getRemoteStream: () => remoteStream,
+    async attachLocalStream(stream: MediaStream): Promise<void> {
+      if (closed) throw new Error("Cannot attach media to a closed call.");
+      const tracks = stream.getTracks();
+      if (!tracks.some((track) => track.kind === "audio")) {
+        throw new Error("The call requires an active microphone track.");
+      }
+      await Promise.all(tracks.map(async (track) => {
+        const sender = localSenders.get(track.kind);
+        if (!sender) throw new Error(`The call did not negotiate a ${track.kind} track.`);
+        if (track.kind === "audio") track.enabled = !localMicMuted;
+        if (track.kind === "video") track.enabled = localCameraEnabled;
+        await sender.replaceTrack(track);
+      }));
+      localStream = stream;
+      localMicMuted = localStream.getAudioTracks().some((track) => track.enabled === false);
+      localCameraEnabled = callType === "video"
+        && localStream.getVideoTracks().some((track) => track.enabled !== false);
+      callbacks.onLocalStream?.(localStream);
+      sendParticipantState();
+    },
 
     async createInitialOffer(): Promise<CallSdpPayload> {
       if (!stateChannel && typeof peerConnection.createDataChannel === "function") {

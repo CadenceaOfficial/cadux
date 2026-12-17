@@ -150,6 +150,7 @@ vi.mock("../../src/calls/webrtcEngine", () => ({
     _ice: RTCIceServer[],
     stream: MediaStream,
     callbacks: {
+      onLocalStream?: (s: MediaStream) => void;
       onConnectionPhase: (p: string) => void;
       onRemoteStream?: (s: MediaStream) => void;
       onRemoteParticipantState?: (s: { micMuted: boolean | null; cameraEnabled: boolean | null; stateSynced: boolean }) => void;
@@ -158,10 +159,15 @@ vi.mock("../../src/calls/webrtcEngine", () => ({
     mocks.phaseCallback = callbacks.onConnectionPhase;
     mocks.remoteStreamCallback = callbacks.onRemoteStream ?? null;
     mocks.remoteParticipantStateCallback = callbacks.onRemoteParticipantState ?? null;
+    let localStream = stream;
     return {
       peerConnection: {} as RTCPeerConnection,
-      getLocalStream: () => stream,
-      getRemoteStream: () => stream,
+      getLocalStream: () => localStream,
+      getRemoteStream: () => localStream,
+      attachLocalStream: vi.fn(async (nextStream: MediaStream) => {
+        localStream = nextStream;
+        callbacks.onLocalStream?.(nextStream);
+      }),
       createInitialOffer: vi.fn(async () => ({ type: "offer", sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n" })),
       acceptOfferAndCreateAnswer: vi.fn(async () => ({ type: "answer", sdp: "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\n" })),
       applyRemoteAnswer: vi.fn(async () => undefined),
@@ -424,13 +430,48 @@ describe("Calling UI, permissions, controls, and history", () => {
     expect(mocks.sessionClose).toHaveBeenCalledTimes(1);
   });
 
+  it("rings before waiting for local media, camera discovery, or audio-route setup", async () => {
+    let finishLocalMedia!: (stream: MediaStream) => void;
+    let finishCameraDiscovery!: (canSwitch: boolean) => void;
+    let finishAudioRoute!: (state: null) => void;
+    mocks.requestCallMedia.mockImplementationOnce(() => new Promise((resolve) => {
+      finishLocalMedia = resolve;
+    }));
+    mocks.canSwitchCamera.mockImplementationOnce(() => new Promise((resolve) => {
+      finishCameraDiscovery = resolve;
+    }));
+    mocks.setAndroidCallAudioRoute.mockImplementationOnce(() => new Promise((resolve) => {
+      finishAudioRoute = resolve;
+    }));
+
+    render(<MemoryRouter><CallProvider><CallHarness /></CallProvider></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Start Video" }));
+
+    await waitFor(() => expect(mocks.createCallRecord).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("call-status-text")).toHaveTextContent("Ringing…");
+    expect(mocks.requestCallMedia).toHaveBeenCalledTimes(1);
+    expect(mocks.canSwitchCamera).not.toHaveBeenCalled();
+    expect(mocks.setAndroidCallAudioRoute).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishLocalMedia(createFakeStream(true));
+      finishAudioRoute(null);
+    });
+    await waitFor(() => expect(mocks.canSwitchCamera).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      finishCameraDiscovery(true);
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch camera" })).toBeEnabled());
+  });
+
   it("shows permission guidance on denial without creating a ringing call record", async () => {
     mocks.requestCallMedia.mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
     render(<MemoryRouter><CallProvider><CallHarness /></CallProvider></MemoryRouter>);
 
     fireEvent.click(screen.getByRole("button", { name: "Start Video" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/camera and microphone access/i));
-    expect(mocks.createCallRecord).not.toHaveBeenCalled();
+    expect(mocks.createCallRecord).toHaveBeenCalledTimes(1);
+    expect(mocks.endCallRecord).toHaveBeenCalledWith(expect.any(String), "failed", 0, "permission-denied");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
