@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <base href="%BASE_URL%" />
-  <title>Cadux — Messaging that minds its own business</title>
-  <meta name="description" content="Cadux is a public website and Firebase-backed web messaging application for thoughtful conversations." />
+  <title>Cadux — Conversations, without the noise</title>
+  <meta name="description" content="Cadux is a public website and Firebase-backed messaging application for web and Android, built transparently in the open." />
   <meta name="author" content="Shourya Sinha" />
   <meta name="application-name" content="Cadux" />
   <meta name="theme-color" content="#0C0C0C" />
@@ -17,19 +17,19 @@
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Cadux" />
-  <meta property="og:title" content="Cadux — Messaging that minds its own business" />
-  <meta property="og:description" content="Cadux is a public website and Firebase-backed web messaging application for thoughtful conversations." />
+  <meta property="og:title" content="Cadux — Conversations, without the noise" />
+  <meta property="og:description" content="Real-time messaging, WebRTC voice and video calls, Cadux Notes, and encrypted Google Drive backups—built transparently in the open." />
   <meta property="og:url" content="https://cadenceaofficial.github.io/cadux/" />
   <meta property="og:image" content="https://cadenceaofficial.github.io/cadux/assets/og.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Cadux web messaging, shown in its black, brown, rust and coral brand palette." />
+  <meta property="og:image:alt" content="Cadux messaging, shown in its black, brown, rust and coral brand palette." />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Cadux — Messaging that minds its own business" />
+  <meta name="twitter:title" content="Cadux — Conversations, without the noise" />
   <meta name="twitter:description" content="A private, open-source messenger for the conversations that matter." />
   <meta name="twitter:image" content="https://cadenceaofficial.github.io/cadux/assets/og.png" />
-  <meta name="twitter:image:alt" content="Cadux web messaging, shown in its black, brown, rust and coral brand palette." />
+  <meta name="twitter:image:alt" content="Cadux messaging, shown in its black, brown, rust and coral brand palette." />
   <meta name="mobile-web-app-capable" content="yes" />
 
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
@@ -37,6 +37,7 @@
   <link rel="manifest" href="site.webmanifest" />
   <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="assets/fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/instrument-serif-regular.woff2" as="font" type="font/woff2" crossorigin />
   <script src="js/head.js"></script>
   <link rel="stylesheet" href="css/style.css" />
 
@@ -45,7 +46,7 @@
     "@context": "https://schema.org",
     "@type": "WebSite",
     "name": "Cadux",
-    "description": "A messaging project and public website in development.",
+    "description": "A Firebase-backed web and Android messaging project built transparently in the open.",
     "url": "https://cadenceaofficial.github.io/cadux/"
   }
   </script>
@@ -57,6 +58,7 @@
     <div class="container header-inner">
       <a class="brand" href="./" aria-label="Cadux home">
         <img class="brand-logo-image" src="assets/cadux-logo.png" alt="Cadux logo" />
+        <span class="brand-wordmark" aria-hidden="true">Cadux</span>
       </a>
 
       <nav class="primary-nav" id="primary-nav" aria-label="Primary">
@@ -89,644 +91,634 @@
   </header>
 
   <main id="main">
+    <!-- ============================================================
+         Section 1: Hero
+         ============================================================ -->
     <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-backdrop" aria-hidden="true">
+        <svg class="hero-arch-svg" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <radialGradient id="heroWarmGlow" cx="72%" cy="46%" r="55%">
+              <stop offset="0%" stop-color="#9B3922" stop-opacity="0.28" />
+              <stop offset="52%" stop-color="#481E14" stop-opacity="0.16" />
+              <stop offset="100%" stop-color="#0C0C0C" stop-opacity="0" />
+            </radialGradient>
+            <linearGradient id="archStrokeGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#F2613F" stop-opacity="0.45" />
+              <stop offset="55%" stop-color="#9B3922" stop-opacity="0.18" />
+              <stop offset="100%" stop-color="#481E14" stop-opacity="0.04" />
+            </linearGradient>
+          </defs>
+          <rect width="1440" height="900" fill="url(#heroWarmGlow)" />
+          <path d="M480 900 A480 480 0 0 1 1440 900" stroke="url(#archStrokeGrad)" stroke-width="1.2" />
+          <path d="M620 900 A340 340 0 0 1 1300 900" stroke="url(#archStrokeGrad)" stroke-width="1" stroke-dasharray="5 9" />
+          <path d="M740 900 A220 220 0 0 1 1180 900" stroke="#F2613F" stroke-opacity="0.2" stroke-width="1" />
+          <line x1="960" y1="60" x2="960" y2="860" stroke="#F2613F" stroke-opacity="0.09" stroke-width="1" />
+          <line x1="540" y1="450" x2="1380" y2="450" stroke="#F2613F" stroke-opacity="0.09" stroke-width="1" />
+          <circle cx="718" cy="542" r="7" fill="#F2613F" fill-opacity="0.9" />
+          <circle cx="718" cy="542" r="18" stroke="#F2613F" stroke-opacity="0.28" stroke-width="1" />
+          <circle cx="1220" cy="340" r="6" fill="#FBF3F0" fill-opacity="0.82" />
+          <circle cx="1220" cy="340" r="16" stroke="#FBF3F0" stroke-opacity="0.2" stroke-width="1" />
+        </svg>
+      </div>
+
       <div class="container hero-grid">
         <div class="hero-copy reveal">
+          <div class="hero-brand-lockup">
+            <span class="hero-brand-tag">CADUX</span>
+            <span class="hero-brand-sep" aria-hidden="true"></span>
+            <span class="hero-brand-meta">WEB + ANDROID MESSENGER</span>
+          </div>
+
           <h1 id="hero-title">
             <span>Messaging that</span>
-            <span>Bring Together</span>
-            <em>INDIA</em>
+            <span>gives rooms</span>
+            <em>room to breathe.</em>
           </h1>
 
-          <p class="hero-lede">A messaging project for the conversations that matter. Cadux is being built in the open, with clear boundaries around what is ready and what is still in development.</p>
+          <p class="hero-lede">
+            Thoughtful real-time conversations, WebRTC calls, Cadux Notes, and client-encrypted Google Drive backups—crafted transparently for web and Android.
+          </p>
 
           <div class="hero-actions">
             <a class="btn btn--primary btn--lg" href="%BASE_URL%app">
               Open Web App
               <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
             </a>
-            <a class="btn btn--ghost btn--lg" href="%BASE_URL%app/login">Sign In</a>
-            <a class="btn btn--ghost btn--lg" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
-              View the source
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
+            <a class="btn btn--ghost btn--lg" href="https://github.com/CadenceaOfficial/cadux/releases/latest" target="_blank" rel="noopener">
+              Download Android
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg>
             </a>
+            <a class="btn btn--quiet btn--lg" href="#messaging">Explore Cadux</a>
           </div>
 
-          <p class="hero-note">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Web app in development
-            <span aria-hidden="true">·</span> Adult age self-declaration
+          <div class="hero-sublinks">
+            <a href="%BASE_URL%app/login">Sign In with Google</a>
+            <span aria-hidden="true">/</span>
+            <a href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">Source on GitHub</a>
+            <span aria-hidden="true">/</span>
+            <span>18+ self-declared · Open source</span>
+          </div>
+        </div>
+
+        <div class="hero-visual reveal" data-tilt>
+          <div class="hero-device-composition">
+            <div class="hero-arch-frame" aria-hidden="true">
+              <svg viewBox="0 0 520 680" fill="none">
+                <path d="M40 500 A220 220 0 0 1 480 500" stroke="#9B3922" stroke-opacity="0.48" stroke-width="1.5" />
+                <path d="M84 500 A176 176 0 0 1 436 500" stroke="#F2613F" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="4 7" />
+                <circle cx="96" cy="392" r="9" fill="#FBF3F0" />
+                <circle cx="426" cy="322" r="11" fill="#F2613F" />
+                <rect x="34" y="138" width="96" height="96" rx="48" stroke="#481E14" stroke-opacity="0.65" stroke-width="1" />
+              </svg>
+            </div>
+
+            <div class="device-stage">
+              <div class="phone-hardware phone-hardware--hero">
+                <span class="phone-btn phone-btn--vol-up" aria-hidden="true"></span>
+                <span class="phone-btn phone-btn--vol-down" aria-hidden="true"></span>
+                <span class="phone-btn phone-btn--power" aria-hidden="true"></span>
+                <div class="phone-chassis">
+                  <div class="phone-screen phone-screen--portrait-inbox">
+                    <div class="phone-island" aria-hidden="true"></div>
+                    <img
+                      class="device-screenshot"
+                      src="assets/cadux-screen-mobile-inbox.png"
+                      alt="Cadux application interface showing the navigation rail, Messages list, Design crew, Mira Chen, Weekend plans, and Mum conversations"
+                      width="270"
+                      height="523"
+                      decoding="async"
+                    />
+                    <div class="phone-home-bar" aria-hidden="true"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-caption" aria-hidden="true">
+              <span>AUTHENTIC CADUX INTERFACE</span>
+              <span>LIVE NAVIGATION + THREADS</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         Section 2: Introducing Cadux (Contrast Architectural Band)
+         ============================================================ -->
+    <section class="section intro-band" id="about" aria-labelledby="intro-title">
+      <div class="intro-clip-bg" aria-hidden="true"></div>
+      <div class="container">
+        <div class="section-meta-bar reveal">
+          <span>01 / INTRODUCING CADUX</span>
+          <span>BUILT IN THE OPEN</span>
+          <span>WEB + ANDROID</span>
+        </div>
+
+        <div class="intro-grid">
+          <div class="intro-statement reveal">
+            <h2 class="display-statement" id="intro-title">
+              Built like a quiet room, not an <em>attention feed.</em>
+            </h2>
+          </div>
+
+          <div class="intro-details reveal">
+            <div class="intro-mark-panel" aria-hidden="true">
+              <svg class="intro-arch-diagram" viewBox="0 0 360 176" fill="none">
+                <path d="M24 156 A156 156 0 0 1 336 156" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.2" />
+                <path d="M64 156 A116 116 0 0 1 296 156" stroke="#9B3922" stroke-opacity="0.55" stroke-width="1.5" />
+                <path d="M108 156 A72 72 0 0 1 252 156" stroke="#F2613F" stroke-width="2" />
+                <circle cx="88" cy="112" r="9" fill="#0C0C0C" />
+                <circle cx="272" cy="82" r="9" fill="#F2613F" />
+                <line x1="88" y1="112" x2="272" y2="82" stroke="#9B3922" stroke-opacity="0.5" stroke-dasharray="3 4" />
+              </svg>
+              <div class="intro-logo-pill">
+                <img src="assets/cadux-logo.png" alt="" />
+                <span>Cadux · Bridge Architecture</span>
+              </div>
+            </div>
+
+            <p class="intro-copy">
+              Cadux combines a clean public site with a Firebase-backed web messenger and a Capacitor Android application. Sign in with Google, reserve a unique <code>@username</code> without sharing your email address, and message across direct and group threads governed by Firestore Rules.
+            </p>
+
+            <div class="intro-links">
+              <a class="editorial-link" href="about">Read the project overview <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
+              <a class="editorial-link" href="features">Explore product pages <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         Section 3: Messaging Experience (Multi-Device Smartphone Showcase)
+         ============================================================ -->
+    <section class="section messaging-showcase" id="messaging" aria-labelledby="messaging-title">
+      <div class="container">
+        <div class="section-meta-bar reveal">
+          <span>02 / MESSAGING EXPERIENCE</span>
+          <span>REAL CADUX UI</span>
+          <span>ZERO MOCKUPS INVENTED</span>
+        </div>
+
+        <div class="section-head section-head--split reveal">
+          <div>
+            <h2 class="section-title" id="messaging-title">
+              Every column,<br /><em>exact to the pixel.</em>
+            </h2>
+          </div>
+          <p class="section-sub">
+            From your conversation rail and unread badges to the active Design crew thread and member controls—what you see on these devices is the actual Cadux application interface.
           </p>
-
-          <ul class="platform-list" aria-label="Available platforms">
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg><span>Web app in development</span></li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg><span>Mobile application coming soon</span></li>
-          </ul>
         </div>
 
-        <div class="hero-visual reveal" data-tilt aria-hidden="true">
-          <div class="device-stage">
-            <div class="phone-shell">
-              <div class="phone">
-                <div class="phone-screen">
+        <div class="device-trio" data-device-trio>
+          <!-- Left Portrait Smartphone: Navigation & Inbox -->
+          <figure class="trio-device trio-device--left reveal" data-parallax="-24">
+            <div class="phone-hardware phone-hardware--slim">
+              <div class="phone-chassis">
+                <div class="phone-screen phone-screen--portrait-inbox">
                   <div class="phone-island" aria-hidden="true"></div>
-                  <div class="phone-status" aria-hidden="true">
-                    <span class="phone-time">9:41</span>
-                    <span class="phone-system">
-                      <svg class="icon"><use href="assets/icons.svg#i-wifi"></use></svg>
-                      <span class="phone-net">5G</span>
-                      <span class="battery"><span></span></span>
-                    </span>
-                  </div>
-
-                  <header class="phone-chat-head">
-                    <div class="phone-person">
-                      <span class="avatar avatar--sm av--rose">M</span>
-                      <span class="phone-person-copy">
-                        <strong>Mira Chen</strong>
-                        <span><i class="online-dot" aria-hidden="true"></i> online now</span>
-                      </span>
-                    </div>
-                    <span class="phone-head-actions" aria-hidden="true">
-                      <svg class="icon"><use href="assets/icons.svg#i-phone"></use></svg>
-                      <svg class="icon"><use href="assets/icons.svg#i-video"></use></svg>
-                    </span>
-                  </header>
-
-                  <div class="phone-thread">
-                    <div class="thread-date"><span>Today</span></div>
-
-                    <div class="bubble-row">
-                      <div class="bubble bubble--in">Landed. The cabin is even better than the photos.</div>
-                    </div>
-                    <div class="bubble-row">
-                      <span class="tiny-time">9:38</span>
-                    </div>
-
-                    <div class="bubble-row bubble-row--out">
-                      <div class="bubble bubble--out">Told you. Save me the seat by the window.</div>
-                    </div>
-                    <div class="bubble-row bubble-row--out">
-                      <span class="bubble-meta">9:39 <svg class="icon"><use href="assets/icons.svg#i-check-check"></use></svg></span>
-                    </div>
-
-                    <div class="bubble-row">
-                      <figure class="photo-bubble">
-                        <svg viewBox="0 0 320 180" role="img" aria-label="Illustration of a cabin in the mountains at dusk">
-                          <defs>
-                            <linearGradient id="skyGradient" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0" stop-color="#481E14" />
-                              <stop offset=".55" stop-color="#9B3922" />
-                              <stop offset="1" stop-color="#F2613F" />
-                            </linearGradient>
-                            <linearGradient id="ridgeGradient" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0" stop-color="#481E14" />
-                              <stop offset="1" stop-color="#0C0C0C" />
-                            </linearGradient>
-                          </defs>
-                          <rect width="320" height="180" fill="url(#skyGradient)" />
-                          <circle cx="252" cy="48" r="17" fill="#ffd9a0" opacity=".9" />
-                          <circle cx="58" cy="34" r="1.2" fill="#fff" opacity=".7" />
-                          <circle cx="92" cy="56" r="1" fill="#fff" opacity=".5" />
-                          <circle cx="144" cy="30" r="1.3" fill="#fff" opacity=".65" />
-                          <path d="M0 132 68 74l48 44 58-62 70 64 76-44v104H0Z" fill="url(#ridgeGradient)" />
-                          <path d="M0 150 56 116l50 34 62-46 72 44 80-36v68H0Z" fill="#281813" />
-                          <path d="M0 160 82 134l78 24 70-28 90 22v28H0Z" fill="#0C0C0C" />
-                          <g>
-                            <path d="m98 112 26-18 26 18v33H98Z" fill="#481E14" />
-                            <path d="m92 114 32-23 32 23" fill="none" stroke="#e9b58e" stroke-width="2" opacity=".55" />
-                            <rect x="110" y="125" width="10" height="10" rx="1.5" fill="#ffd27d" />
-                            <rect x="130" y="125" width="8" height="20" rx="1.5" fill="#ffb763" opacity=".8" />
-                            <path d="M80 72c10-8 22-8 32 0" fill="none" stroke="#F2613F" stroke-width="1" opacity=".25" />
-                          </g>
-                        </svg>
-                        <figcaption>the view from the deck</figcaption>
-                      </figure>
-                    </div>
-
-                    <div class="bubble-row">
-                      <div class="bubble bubble--in">Coffee is sorted. See you Friday? ☕</div>
-                    </div>
-                    <div class="bubble-row">
-                      <span class="typing" role="img" aria-label="Mira is typing"><i></i><i></i><i></i></span>
-                      <span class="tiny-time">Mira is typing</span>
-                    </div>
-                  </div>
-
-                  <div class="phone-composer" aria-hidden="true">
-                    <span class="composer-plus"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span>
-                    <span class="composer-text">Message Mira</span>
-                    <svg class="icon"><use href="assets/icons.svg#i-smile"></use></svg>
-                    <span class="composer-send"><svg class="icon"><use href="assets/icons.svg#i-send"></use></svg></span>
-                  </div>
-                  <div class="phone-home" aria-hidden="true"></div>
+                  <img
+                    class="device-screenshot"
+                    src="assets/cadux-screen-mobile-inbox.png"
+                    alt="Cadux inbox screen showing Design crew, Mira Chen, Weekend plans, Mum, and availability status"
+                    width="270"
+                    height="523"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div class="phone-home-bar" aria-hidden="true"></div>
                 </div>
+              </div>
+            </div>
+            <figcaption class="device-caption">
+              <strong>01 · Conversations &amp; Rail</strong>
+              <span>Unread badges, quick search, and live presence</span>
+            </figcaption>
+          </figure>
+
+          <!-- Center Oversized Landscape Smartphone: Full Thread Experience -->
+          <figure class="trio-device trio-device--center reveal">
+            <div class="phone-hardware phone-hardware--landscape">
+              <div class="phone-chassis phone-chassis--landscape">
+                <div class="phone-screen phone-screen--landscape">
+                  <div class="phone-island phone-island--landscape" aria-hidden="true"></div>
+                  <img
+                    class="device-screenshot"
+                    src="assets/cadux-screen-desktop.png"
+                    alt="Cadux main conversation interface showing Design crew messages from Ava, Noah, and You, typing indicator, and composer"
+                    width="930"
+                    height="562"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div class="phone-home-bar phone-home-bar--landscape" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="device-caption">
+              <strong>02 · Active Thread — Design Crew</strong>
+              <span>Reactions, typing indicators, voice &amp; video triggers, and quick compose</span>
+            </figcaption>
+          </figure>
+
+          <!-- Right Portrait Smartphone: Details & Controls -->
+          <figure class="trio-device trio-device--right reveal" data-parallax="24">
+            <div class="phone-hardware phone-hardware--slim">
+              <div class="phone-chassis">
+                <div class="phone-screen phone-screen--portrait-details">
+                  <div class="phone-island" aria-hidden="true"></div>
+                  <img
+                    class="device-screenshot"
+                    src="assets/cadux-screen-mobile-details.png"
+                    alt="Cadux conversation details view with Design crew member count, notification toggle, and member-protection status"
+                    width="213"
+                    height="523"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div class="phone-home-bar" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="device-caption">
+              <strong>03 · Details &amp; Protection</strong>
+              <span>Per-chat mute controls and clear membership boundaries</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         Section 4: Desktop Experience (Scroll-Driven 3D Laptop Theatre)
+         ============================================================ -->
+    <section class="laptop-theatre" id="desktop-experience" aria-labelledby="desktop-title" data-laptop-theatre>
+      <div class="laptop-sticky-stage">
+        <div class="container laptop-theatre-hud">
+          <div class="laptop-hud-left">
+            <p class="eyebrow">03 / Desktop Experience</p>
+            <h2 class="section-title" id="desktop-title">Open the lid.<br /><em>Step into the workspace.</em></h2>
+          </div>
+          <div class="laptop-hud-right">
+            <div class="hinge-telemetry" aria-hidden="true">
+              <span class="hinge-label">LID HINGE</span>
+              <strong class="hinge-angle" data-hinge-angle>0°</strong>
+              <span class="hinge-track"><i data-hinge-bar></i></span>
+              <span class="hinge-state" data-hinge-state>CLOSED · SCROLL TO OPEN</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="laptop-stage-center">
+          <div class="laptop-ambient-glow" data-laptop-glow aria-hidden="true"></div>
+
+          <div class="laptop-perspective">
+            <div class="laptop-rig" data-laptop-rig>
+              <!-- Hinged Lid Assembly (rotates from -105deg closed to +8deg open) -->
+              <div class="laptop-lid-pivot" data-laptop-lid>
+                <!-- Outer Shell (visible when closed) -->
+                <div class="laptop-lid-face laptop-lid-outer" aria-hidden="true">
+                  <div class="lid-metal-grain"></div>
+                  <div class="lid-emblem">
+                    <svg viewBox="0 0 120 68" fill="none">
+                      <path d="M12 60 A48 48 0 0 1 108 60" stroke="#F2613F" stroke-width="11" stroke-linecap="butt" stroke-opacity="0.88" />
+                      <circle cx="30" cy="40" r="4.5" fill="#FBF3F0" />
+                      <circle cx="88" cy="30" r="4.5" fill="#FBF3F0" />
+                    </svg>
+                    <span>CADUX</span>
+                  </div>
+                  <div class="lid-sheen" data-lid-sheen></div>
+                </div>
+
+                <!-- Inner Display (revealed as lid opens) -->
+                <div class="laptop-lid-face laptop-lid-inner">
+                  <div class="laptop-bezel">
+                    <div class="laptop-camera-notch" aria-hidden="true"><span></span></div>
+                    <div class="laptop-screen-panel" data-laptop-screen>
+                      <img
+                        class="device-screenshot"
+                        src="assets/cadux-screen-desktop.png"
+                        alt="Cadux full desktop workspace inside the laptop display showing Search Cadux, left navigation rail, Messages list, Design crew conversation, and Details panel"
+                        width="930"
+                        height="562"
+                      />
+                      <div class="laptop-screen-glare" aria-hidden="true"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Keyboard Deck Base -->
+              <div class="laptop-base-deck" aria-hidden="true">
+                <div class="laptop-hinge-bar"></div>
+                <div class="laptop-keyboard-well">
+                  <div class="laptop-key-row laptop-key-row--fn">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <div class="laptop-key-row">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <div class="laptop-key-row">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <div class="laptop-key-row">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <div class="laptop-key-row laptop-key-row--space">
+                    <span></span><span></span><span></span><span class="key-space"></span><span></span><span></span><span></span>
+                  </div>
+                </div>
+                <div class="laptop-trackpad"></div>
+                <div class="laptop-front-lip"></div>
               </div>
             </div>
           </div>
         </div>
 
+        <div class="container laptop-theatre-foot">
+          <p>Four-column desktop layout: global rail, live conversations, active thread, and member details—available in any modern browser.</p>
+          <a class="btn btn--primary btn--sm" href="%BASE_URL%app">Launch Desktop Web App <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
+        </div>
       </div>
-
     </section>
 
-    <div class="ticker-band">
-      <div class="ticker-track" aria-hidden="true">
-        <div class="ticker-group">
-          <span>Privacy in progress</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Built in the open</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Web app in development</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
-        </div>
-        <div class="ticker-group">
-          <span>Privacy in progress</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Open source</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Built in the open</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Web app in development</span><span class="ticker-sep" aria-hidden="true"></span>
-          <span>Built to disappear</span><span class="ticker-sep" aria-hidden="true"></span>
-        </div>
-      </div>
-      <p class="sr-only">Cadux is an open-source project with a web messaging application in development.</p>
-    </div>
-
-    <section class="section features" id="features" aria-labelledby="features-title">
+    <!-- ============================================================
+         Section 5: Product Capabilities (Asymmetric Architectural Index)
+         ============================================================ -->
+    <section class="section capabilities" id="features" aria-labelledby="capabilities-title">
       <div class="container">
+        <div class="section-meta-bar reveal">
+          <span>04 / CAPABILITIES</span>
+          <span>VERIFIED FEATURES</span>
+          <span>WEB + ANDROID</span>
+        </div>
+
         <div class="section-head section-head--split reveal">
           <div>
-            <p class="eyebrow">Why Cadux</p>
-            <h2 class="section-title" id="features-title">Less noise.<br /><em>More you.</em></h2>
+            <h2 class="section-title" id="capabilities-title">
+              Built for real threads.<br /><em>Documented honestly.</em>
+            </h2>
           </div>
-          <p class="section-sub">Explore Cadux and open the web application when you are ready. Availability notes here describe the services that are ready today.</p>
+          <p class="section-sub">
+            Every capability listed below is implemented in this repository today—with clear distinctions between live features and infrastructure still awaiting owner deployment.
+          </p>
         </div>
 
-        <div class="bento">
-          <article class="bento-card bento-card--privacy reveal">
-            <div class="card-top">
-              <span class="card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg></span>
-              <span class="card-kicker">Privacy</span>
+        <div class="capability-ledger">
+          <article class="capability-row reveal">
+            <div class="capability-index">01</div>
+            <div class="capability-content">
+              <span class="capability-kicker">Messaging &amp; Discovery</span>
+              <h3>Deterministic chats without exposing email.</h3>
+              <p>Reserve a case-insensitive <code>@username</code>, start 1:1 or 7-member group conversations, quote-reply with jump-to-message, set private per-chat nicknames, and track Sent or Seen receipts.</p>
             </div>
-            <div class="card-copy">
-              <h3>Privacy is part of the plan.</h3>
-              <p>Cadux is designed for server-side access. Application-level encryption, independent review, and file sharing are not ready.</p>
-            </div>
-            <div class="privacy-visual" aria-hidden="true">
-              <div class="vault">
-                <span class="vault-ring vault-ring--one"></span>
-                <span class="vault-ring vault-ring--two"></span>
-                <span class="vault-ring vault-ring--three"></span>
-                <span class="vault-core"><svg class="icon"><use href="assets/icons.svg#i-lock"></use></svg></span>
-                <span class="vault-tag vault-tag--one"><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Server access</span>
-                <span class="vault-tag vault-tag--two">KMS not configured</span>
-              </div>
+            <div class="capability-graphic" aria-hidden="true">
+              <svg viewBox="0 0 260 120" fill="none">
+                <rect x="8" y="16" width="144" height="36" rx="10" fill="#241511" stroke="#9B3922" stroke-opacity="0.5" />
+                <circle cx="28" cy="34" r="9" fill="#DEC8C0" />
+                <rect x="46" y="29" width="84" height="8" rx="4" fill="#FBF3F0" fill-opacity="0.72" />
+                <rect x="106" y="66" width="146" height="38" rx="10" fill="#481E14" stroke="#F2613F" stroke-opacity="0.75" />
+                <rect x="122" y="81" width="92" height="8" rx="4" fill="#FBF3F0" fill-opacity="0.9" />
+                <path d="M224 85h10M224 89h14" stroke="#F2613F" stroke-width="2" stroke-linecap="round" />
+              </svg>
             </div>
           </article>
 
-          <article class="bento-card bento-card--speed reveal">
-            <div class="card-top">
-              <span class="card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-zap"></use></svg></span>
-              <span class="card-kicker">Velocity</span>
+          <article class="capability-row reveal">
+            <div class="capability-index">02</div>
+            <div class="capability-content">
+              <span class="capability-kicker">WebRTC Audio &amp; Video</span>
+              <h3>One-to-one calls with native Android lock-screen handling.</h3>
+              <p>Real-time WebRTC voice and video calls with live audio routing, camera toggle, call history logs, and high-priority FCM push delivery for Android devices.</p>
             </div>
-            <div class="card-copy">
-              <h3>Speed will be measured.</h3>
-              <p>Performance claims will follow testing with the live service. The messaging application is still being developed.</p>
-            </div>
-            <div class="speed-visual" aria-hidden="true">
-              <div class="quick-send">
-                <span class="quick-avatar">S</span>
-                <span class="quick-bubble">See you in five—</span>
-                <span class="quick-send-btn"><svg class="icon"><use href="assets/icons.svg#i-send"></use></svg></span>
-              </div>
-              <div class="delivery-line">
-                <span><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Preview only</span>
-                <span>sample content</span>
-              </div>
-              <div class="latency-bars">
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-            </div>
-          </article>
-
-          <article class="bento-card bento-card--calls reveal">
-            <div class="card-top">
-              <span class="card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></span>
-              <span class="card-kicker">Calls</span>
-            </div>
-            <div class="card-copy">
-              <h3>Calls are a future idea.</h3>
-              <p>Voice and video calls are not available in the current web application. This preview shows a product concept.</p>
-            </div>
-            <div class="call-visual" aria-hidden="true">
-              <div class="call-top">
-                <div class="call-ident">
-                  <div class="avatar-stack">
-                    <span class="mini-avatar av--rose">M</span>
-                    <span class="mini-avatar av--lilac">J</span>
-                    <span class="mini-avatar av--teal">A</span>
-                    <span class="mini-avatar av--amber">N</span>
-                  </div>
-                  <span class="call-label"><strong>Design sync</strong><span><i class="online-dot"></i> 4 on call</span></span>
-                </div>
-                <span class="call-timer">12:04</span>
-              </div>
-              <div class="call-wave">
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-              <div class="call-actions">
-                <span><svg class="icon"><use href="assets/icons.svg#i-mic"></use></svg></span>
-                <span><svg class="icon"><use href="assets/icons.svg#i-video"></use></svg></span>
-                <span class="call-end"><svg class="icon"><use href="assets/icons.svg#i-phone"></use></svg></span>
-              </div>
+            <div class="capability-graphic" aria-hidden="true">
+              <svg viewBox="0 0 260 120" fill="none">
+                <path d="M24 86 A106 106 0 0 1 236 86" stroke="#9B3922" stroke-opacity="0.4" stroke-width="1.2" stroke-dasharray="4 6" />
+                <rect x="44" y="54" width="6" height="22" rx="3" fill="#9B3922" />
+                <rect x="62" y="38" width="6" height="54" rx="3" fill="#F2613F" />
+                <rect x="80" y="48" width="6" height="34" rx="3" fill="#DEC8C0" />
+                <rect x="98" y="26" width="6" height="78" rx="3" fill="#F2613F" />
+                <rect x="116" y="44" width="6" height="42" rx="3" fill="#9B3922" />
+                <rect x="134" y="32" width="6" height="66" rx="3" fill="#F2613F" />
+                <rect x="152" y="50" width="6" height="30" rx="3" fill="#DEC8C0" />
+                <rect x="170" y="40" width="6" height="50" rx="3" fill="#9B3922" />
+                <rect x="188" y="56" width="6" height="18" rx="3" fill="#F2613F" />
+                <rect x="206" y="46" width="6" height="38" rx="3" fill="#9B3922" />
+              </svg>
             </div>
           </article>
 
-          <article class="bento-card bento-card--files reveal">
-            <div class="card-top">
-              <span class="card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-paperclip"></use></svg></span>
-              <span class="card-kicker">Files</span>
+          <article class="capability-row reveal">
+            <div class="capability-index">03</div>
+            <div class="capability-content">
+              <span class="capability-kicker">Cadux Notes</span>
+              <h3>Quick thoughts pinned right above your chats.</h3>
+              <p>Share short 60-character status notes across connected conversation peers in real time, styled with curated terracotta, sage, and slate bubble palettes.</p>
             </div>
-            <div class="card-copy">
-              <h3>File sharing is not ready.</h3>
-              <p>Cloud Storage is not enabled for this project, so uploads and downloads are unavailable.</p>
-            </div>
-            <div class="files-visual" aria-hidden="true">
-              <span class="files-limit"><svg class="icon"><use href="assets/icons.svg#i-info"></use></svg> Preview only</span>
-              <div class="file-row">
-                <span class="file-type">MP4</span>
-                <span class="file-meta"><strong>Sample video</strong><span>Upload unavailable</span></span>
-                <span class="file-progress"><i></i></span>
-              </div>
-              <div class="file-row file-row--shift">
-                <span class="file-type file-type--zip">ZIP</span>
-                <span class="file-meta"><strong>Sample archive</strong><span>Demo content</span></span>
-                <span class="file-done"><svg class="icon"><use href="assets/icons.svg#i-check"></use></svg></span>
-              </div>
-              <div class="file-row">
-                <span class="file-type file-type--pdf">PDF</span>
-                <span class="file-meta"><strong>Sample document</strong><span>Demo content</span></span>
-                <span class="file-done"><svg class="icon"><use href="assets/icons.svg#i-check"></use></svg></span>
-              </div>
+            <div class="capability-graphic" aria-hidden="true">
+              <svg viewBox="0 0 260 120" fill="none">
+                <rect x="18" y="20" width="114" height="42" rx="21" fill="#8A3C29" stroke="#F2613F" stroke-opacity="0.55" />
+                <rect x="38" y="37" width="74" height="7" rx="3.5" fill="#FBF3F0" fill-opacity="0.86" />
+                <circle cx="52" cy="74" r="5" fill="#8A3C29" />
+                <circle cx="44" cy="88" r="3" fill="#8A3C29" />
+                <rect x="144" y="46" width="104" height="40" rx="20" fill="#2C4F45" stroke="#DEC8C0" stroke-opacity="0.3" />
+                <rect x="164" y="62" width="64" height="7" rx="3.5" fill="#FBF3F0" fill-opacity="0.82" />
+              </svg>
             </div>
           </article>
 
-        </div>
-
-        <div class="feature-chips reveal">
-          <span class="chips-label">Ideas for later</span>
-          <ul>
-            <li>Voice notes</li>
-            <li>Read receipts</li>
-            <li>Message editing</li>
-            <li>Reactions</li>
-            <li>Disappearing messages</li>
-            <li>Custom themes</li>
-            <li>Keyboard-first</li>
-            <li>Offline drafts</li>
-            <li>Multi-device sync</li>
-            <li>Invite links</li>
-          </ul>
+          <article class="capability-row reveal">
+            <div class="capability-index">04</div>
+            <div class="capability-content">
+              <span class="capability-kicker">Google Drive Backups</span>
+              <h3>Client-encrypted chat archives in your own Drive.</h3>
+              <p>Back up accessible message history into your personal <code>CADUX Backups/</code> folder using <code>drive.file</code> scope and optional AES-256-GCM recovery keys, plus local thread restore.</p>
+            </div>
+            <div class="capability-graphic" aria-hidden="true">
+              <svg viewBox="0 0 260 120" fill="none">
+                <rect x="34" y="24" width="192" height="24" rx="6" fill="#18100E" stroke="#9B3922" stroke-opacity="0.5" />
+                <rect x="46" y="46" width="168" height="24" rx="6" fill="#241511" stroke="#F2613F" stroke-opacity="0.45" />
+                <rect x="58" y="68" width="144" height="28" rx="6" fill="#481E14" stroke="#F2613F" />
+                <circle cx="76" cy="82" r="5" fill="#F2613F" />
+                <rect x="92" y="79" width="88" height="6" rx="3" fill="#FBF3F0" fill-opacity="0.88" />
+              </svg>
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="section product" id="product" aria-labelledby="product-title">
+    <!-- ============================================================
+         Section 6: Connected Experience + Transparent Security
+         ============================================================ -->
+    <section class="section connected-section" id="security" aria-labelledby="connected-title">
       <div class="container">
-        <div class="section-head section-head--split reveal">
-          <div>
-            <p class="eyebrow">A day in Cadux</p>
-            <h2 class="section-title" id="product-title">One calm place<br />for <em>all of it.</em></h2>
-          </div>
-          <p class="section-sub">This interactive preview uses sample conversations and local-only messages. It is separate from the Firebase-backed web application.</p>
+        <div class="section-meta-bar reveal">
+          <span>05 / CONNECTED + TRANSPARENT</span>
+          <span>FIRESTORE RULES</span>
+          <span>OPEN AUDIT STATUS</span>
         </div>
 
-        <div class="product-preview reveal">
-          <div class="app-window" role="region" aria-label="Interactive preview of the Cadux desktop app">
-            <div class="app-topbar">
-              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <div class="app-search">
-                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg>
-                <span>Search Cadux</span>
-                <kbd>⌘ K</kbd>
-              </div>
-              <span class="preview-tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-sparkle"></use></svg> Interactive preview</span>
+        <div class="connected-layout">
+          <div class="connected-stage reveal">
+            <div class="connected-backdrop-shape" aria-hidden="true">
+              <svg viewBox="0 0 640 480" fill="none">
+                <path d="M40 420 A280 280 0 0 1 600 420" stroke="#F2613F" stroke-opacity="0.32" stroke-width="1.5" />
+                <path d="M110 420 A210 210 0 0 1 530 420" stroke="#9B3922" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="5 7" />
+                <circle cx="144" cy="240" r="8" fill="#F2613F" />
+                <circle cx="496" cy="204" r="8" fill="#FBF3F0" />
+                <path d="M144 240 C260 120 380 120 496 204" stroke="#F2613F" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 6" />
+              </svg>
             </div>
 
-            <div class="app-body">
-              <div class="app-rail">
-                <span class="rail-brand" aria-hidden="true">
-                  <img src="assets/cadux-logo.png" alt="" />
-                </span>
-                <div class="rail-nav">
-                  <button class="rail-btn is-active" type="button" aria-label="Messages" title="Messages"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-message"></use></svg></button>
-                  <button class="rail-btn" type="button" aria-label="Calls" title="Calls"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button>
-                  <button class="rail-btn" type="button" aria-label="Contacts" title="Contacts"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-users"></use></svg></button>
-                  <button class="rail-btn" type="button" aria-label="Files" title="Files"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-file"></use></svg></button>
+            <div class="connected-laptop-card">
+              <div class="mini-laptop-frame">
+                <div class="mini-laptop-screen">
+                  <img
+                    class="device-screenshot"
+                    src="assets/cadux-screen-desktop.png"
+                    alt="Cadux desktop application interface synced across devices"
+                    width="930"
+                    height="562"
+                    loading="lazy"
+                    decoding="async"
+                  />
                 </div>
-                <div class="rail-bottom">
-                  <button class="rail-btn" type="button" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg></button>
-                  <span class="avatar av--coral rail-avatar">S</span>
-                </div>
+                <div class="mini-laptop-lip" aria-hidden="true"></div>
               </div>
+            </div>
 
-              <div class="app-sidebar">
-                <div class="sidebar-head">
-                  <h3>Messages</h3>
-                  <button class="icon-btn icon-btn--sm" type="button" aria-label="New message"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg></button>
-                </div>
-                <div class="app-search app-search--side">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg>
-                  <span>Search conversations</span>
-                </div>
-
-                <ul class="conversation-list">
-                  <li>
-                    <button class="conversation is-active" type="button" data-chat="design" aria-pressed="true">
-                      <span class="avatar group-avatar" aria-hidden="true">DC</span>
-                      <span class="convo-copy">
-                        <span class="convo-row"><strong>Design crew</strong><span class="convo-time">10:24</span></span>
-                        <span class="convo-row"><span class="convo-preview">Ava: who's bringing snacks?</span><span class="convo-badge">2</span></span>
-                      </span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="conversation" type="button" data-chat="mira" aria-pressed="false">
-                      <span class="avatar avatar--online av--rose" aria-hidden="true">M</span>
-                      <span class="convo-copy">
-                        <span class="convo-row"><strong>Mira Chen</strong><span class="convo-time">09:41</span></span>
-                        <span class="convo-row"><span class="convo-preview">Coffee is sorted. See you Friday?</span></span>
-                      </span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="conversation" type="button" data-chat="weekend" aria-pressed="false">
-                      <span class="avatar av--teal" aria-hidden="true">WP</span>
-                      <span class="convo-copy">
-                        <span class="convo-row"><strong>Weekend plans</strong><span class="convo-time">09:12</span></span>
-                        <span class="convo-row"><span class="convo-preview">Noah: I voted for the cabin 🏔</span></span>
-                      </span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="conversation" type="button" data-chat="mum" aria-pressed="false">
-                      <span class="avatar av--amber" aria-hidden="true">M</span>
-                      <span class="convo-copy">
-                        <span class="convo-row"><strong>Mum</strong><span class="convo-time">Yesterday</span></span>
-                        <span class="convo-row"><span class="convo-preview">Call me when you land ❤️</span><span class="convo-dot" aria-label="Unread"></span></span>
-                      </span>
-                    </button>
-                  </li>
-                </ul>
-
-                <div class="sidebar-me">
-                  <span class="avatar av--coral" aria-hidden="true">S</span>
-                  <span class="me-copy"><strong>Shourya</strong><span><i class="online-dot"></i> Available</span></span>
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg>
-                </div>
-              </div>
-
-              <div class="app-chat">
-                <div class="app-mobile-tabs" aria-label="Choose a conversation">
-                  <button type="button" data-chat="design" aria-pressed="true">Design crew</button>
-                  <button type="button" data-chat="mira" aria-pressed="false">Mira</button>
-                  <button type="button" data-chat="weekend" aria-pressed="false">Weekend</button>
-                  <button type="button" data-chat="mum" aria-pressed="false">Mum</button>
-                </div>
-
-                <header class="app-chat-head">
-                  <div class="app-chat-title">
-                    <span class="avatar group-avatar" data-chat-avatar aria-hidden="true">DC</span>
-                    <span>
-                      <h3 data-chat-title>Design crew</h3>
-                      <p data-chat-subtitle>4 members · 2 online</p>
-                    </span>
+            <div class="connected-phone-overlay">
+              <div class="phone-hardware phone-hardware--compact">
+                <div class="phone-chassis">
+                  <div class="phone-screen phone-screen--portrait-inbox">
+                    <div class="phone-island" aria-hidden="true"></div>
+                    <img
+                      class="device-screenshot"
+                      src="assets/cadux-screen-mobile-inbox.png"
+                      alt="Cadux mobile conversation list synced with desktop"
+                      width="270"
+                      height="523"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div class="phone-home-bar" aria-hidden="true"></div>
                   </div>
-                  <div class="app-chat-actions">
-                    <button class="icon-btn icon-btn--sm" type="button" aria-label="Start voice call"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button>
-                    <button class="icon-btn icon-btn--sm" type="button" aria-label="Start video call"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-video"></use></svg></button>
-                    <button class="icon-btn icon-btn--sm app-search-btn" type="button" aria-label="Search conversation"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg></button>
-                    <button class="icon-btn icon-btn--sm app-info-btn" type="button" aria-label="Conversation details"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg></button>
-                  </div>
-                </header>
-
-                <div class="app-messages" data-messages role="log" aria-label="Conversation messages" tabindex="0">
-                  <div class="thread-day"><span>Today</span></div>
-
-                  <div class="app-msg">
-                    <span class="avatar avatar--xs av--rose" aria-hidden="true">A</span>
-                    <div class="app-msg-body">
-                      <span class="app-msg-name">Ava <span>10:24</span></span>
-                      <div class="app-bubble">Final pass on the new onboarding is up. The little pause animation is doing a lot of work 👀</div>
-                    </div>
-                  </div>
-
-                  <div class="app-msg">
-                    <span class="avatar avatar--xs av--teal" aria-hidden="true">N</span>
-                    <div class="app-msg-body">
-                      <span class="app-msg-name">Noah <span>10:25</span></span>
-                      <div class="app-bubble">Just looked. That transition at the end? Chef's kiss.</div>
-                      <span class="msg-reaction">🔥 2</span>
-                    </div>
-                  </div>
-
-                  <div class="app-msg app-msg--out">
-                    <div class="app-msg-body">
-                      <span class="app-msg-name app-msg-name--out">You <span>10:26</span></span>
-                      <div class="app-bubble">Shipping the build after lunch. Cadux is going to feel so good.</div>
-                    </div>
-                  </div>
-
-                  <div class="app-msg">
-                    <span class="avatar avatar--xs av--rose" aria-hidden="true">A</span>
-                    <div class="app-msg-body">
-                      <div class="app-bubble app-bubble--file">
-                        <span class="file-chip">FIG</span>
-                        <span class="file-chip-copy"><strong>onboarding-v4.fig</strong><span>18.4 MB · Figma</span></span>
-                        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="app-msg">
-                    <span class="avatar avatar--xs av--rose" aria-hidden="true">A</span>
-                    <div class="app-msg-body">
-                      <span class="app-msg-name">Ava <span>10:28</span></span>
-                      <div class="app-bubble">Also — unrelated — who's bringing snacks Friday?</div>
-                    </div>
-                  </div>
-
-                  <div class="app-msg app-msg--out">
-                    <div class="app-msg-body">
-                      <span class="app-msg-name app-msg-name--out">You <span>10:29</span></span>
-                      <div class="app-bubble">I'm on it. The good kind. <span class="msg-tick"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check-check"></use></svg></span></div>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="app-typing" aria-hidden="true">
-                  <span class="typing"><i></i><i></i><i></i></span>
-                  <span>Noah is typing</span>
-                </div>
-
-                <form class="app-composer" data-composer>
-                  <button class="icon-btn icon-btn--sm" type="button" aria-label="Attach a file"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg></button>
-                  <div class="composer-field">
-                    <input type="text" data-composer-input placeholder="Message Design crew…" aria-label="Message preview" autocomplete="off" maxlength="500" />
-                    <button class="composer-smile" type="button" aria-label="Add an emoji"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-smile"></use></svg></button>
-                  </div>
-                  <button class="composer-send" type="submit" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-send"></use></svg></button>
-                </form>
-
-              </div>
-
-              <div class="app-info">
-                <div class="info-head"><h3>Details</h3><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-more"></use></svg></div>
-                <div class="info-person">
-                  <span class="avatar avatar--lg group-avatar" data-info-avatar aria-hidden="true">DC</span>
-                  <strong data-info-name>Design crew</strong>
-                  <span data-info-subtitle>4 members · 2 online</span>
-                </div>
-                <div class="info-section">
-                  <div class="info-row"><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg> Notifications</span><span class="switch is-on" aria-hidden="true"></span></div>
-                  <div class="info-row"><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-pin"></use></svg> Pinned messages</span><span class="info-value">3</span></div>
-                  <div class="info-row"><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-image"></use></svg> Shared media</span><span class="info-value">48</span></div>
-                </div>
-                <div class="info-media" aria-hidden="true">
-                  <i class="media-tile media-tile--one"></i>
-                  <i class="media-tile media-tile--two"></i>
-                  <i class="media-tile media-tile--three"></i>
-                </div>
-                <div class="info-secure">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg>
-                  <span><strong>Member-protected conversation</strong><span>Server-side access · preview only</span></span>
                 </div>
               </div>
             </div>
           </div>
 
-          <p class="demo-hint">Switch conversations. Try sending a message — nothing leaves this page.</p>
-        </div>
-      </div>
-    </section>
+          <div class="connected-copy reveal">
+            <p class="eyebrow">One account, clear boundaries</p>
+            <h2 class="section-title" id="connected-title">
+              Desktop and Android,<br /><em>honest at every layer.</em>
+            </h2>
+            <p class="connected-lede">
+              Your Google account, <code>@username</code> reservation, conversation history, and preferences stay synchronized across web and Android via Firestore Rules—without overstating security guarantees.
+            </p>
 
+            <dl class="status-ledger">
+              <div>
+                <dt>Access control</dt>
+                <dd>Firestore Rules enforce 18+ self-declaration, hashed Terms acceptance &amp; membership</dd>
+              </div>
+              <div>
+                <dt>Message encryption</dt>
+                <dd>Google-managed at rest · E2EE and Cloud KMS are not configured</dd>
+              </div>
+              <div>
+                <dt>File uploads</dt>
+                <dd>Disabled · Cloud Storage is not enabled</dd>
+              </div>
+              <div>
+                <dt>App Check &amp; audit</dt>
+                <dd>App Check not enforced · Not independently audited</dd>
+              </div>
+            </dl>
 
-    <section class="section security" id="security" aria-labelledby="security-title">
-      <div class="container">
-        <div class="security-grid">
-          <div class="security-copy reveal">
-            <p class="eyebrow">Security, in the open</p>
-            <h2 class="section-title" id="security-title">Security, built with<br /><em>clear limits.</em></h2>
-            <p class="security-lede">Cadux is designed for server-side message access. This development build does not claim end-to-end encryption or an independent security audit.</p>
-
-            <ul class="checklist">
-              <li>
-                <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Membership checks.</strong> Firestore Rules restrict conversation and message access to eligible members.</span>
-              </li>
-              <li>
-                <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Adult eligibility.</strong> The server-side rules check the 18+ date threshold against the date a user provides.</span>
-              </li>
-              <li>
-                <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Policy records.</strong> Terms acceptance is versioned, hashed, timestamped, and immutable in Firestore.</span>
-              </li>
-              <li>
-                <span class="check-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></span>
-                <span><strong>Setup still required.</strong> App Check enforcement, Cloud Functions, and KMS are not configured yet.</span>
-              </li>
-            </ul>
-
-            <div class="security-actions">
+            <div class="connected-actions">
               <a class="btn btn--primary" href="security">
-                Read security status <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
+                Read security status
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg>
               </a>
               <a class="btn btn--ghost" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">
-                <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg> See for yourself
+                <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg>
+                Inspect source
               </a>
-            </div>
-
-            <p class="security-small"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield-check"></use></svg> Development status · Not independently audited</p>
-          </div>
-
-          <div class="security-visual reveal">
-            <div class="terminal">
-              <div class="terminal-bar">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="terminal-title">privacy-check — cadux</span>
-                <span class="terminal-lock" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-lock"></use></svg></span>
-              </div>
-              <div class="terminal-body">
-                <p class="terminal-command"><span class="terminal-prompt">$</span> cadux privacy --report</p>
-                <dl class="terminal-report">
-                  <div><dt>Encryption</dt><dd>Google-managed at rest</dd></div>
-                  <div><dt>App-level AES-GCM</dt><dd>KMS setup pending</dd></div>
-                  <div><dt>End-to-end encryption</dt><dd>Not used</dd></div>
-                  <div><dt>App Check</dt><dd>Not enforced</dd></div>
-                  <div><dt>Cloud Storage</dt><dd>Disabled</dd></div>
-                  <div><dt>Security audit</dt><dd>Not completed</dd></div>
-                </dl>
-                <p class="terminal-command terminal-command--last"><span class="terminal-prompt">$</span> <span class="terminal-cursor" aria-hidden="true"></span></p>
-                <p class="terminal-note">Status summary only. Backend services require owner setup.</p>
-              </div>
-              <div class="terminal-footer">
-                <span><i class="online-dot"></i> Development status</span>
-                <span>Not an audit</span>
-              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section download" id="download" aria-labelledby="download-title">
+    <!-- ============================================================
+         Section 7: Download & Get Started (Web + Android)
+         ============================================================ -->
+    <section class="section download-stage" id="download" aria-labelledby="download-title">
       <div class="container">
         <div class="download-panel reveal">
           <div class="download-head">
             <div>
-              <p class="eyebrow">Get Cadux</p>
-              <h2 class="section-title" id="download-title">Web and mobile,<br /><em>in progress.</em></h2>
-              <p>The web messaging application is available today. The native mobile application is coming soon.</p>
+              <p class="eyebrow">06 / Get Started</p>
+              <h2 class="section-title" id="download-title">Open on the web.<br /><em>Install on Android.</em></h2>
+              <p>Access Cadux directly in your browser today, or install the signed Android APK published through GitHub Releases.</p>
+            </div>
+            <div class="download-head-actions">
+              <a class="btn btn--ghost" href="%BASE_URL%app/login">Sign In</a>
+              <a class="btn btn--quiet" href="download">Platform status</a>
             </div>
           </div>
 
           <div class="download-grid">
-            <div class="download-card download-card--primary download-card--unavailable" aria-label="Mobile application coming soon">
-              <span class="download-top">
-                <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></span>
-              </span>
-              <span class="download-meta">
-                <span class="download-name">Mobile application</span>
-                <span class="download-sub">Mobile application coming soon.</span>
-              </span>
-              <span class="download-cta">Coming soon</span>
-            </div>
-
-            <a class="download-card" href="%BASE_URL%app">
+            <!-- Web App Entry (preserves .download-grid a.download-card selector) -->
+            <a class="download-card download-card--primary" href="%BASE_URL%app">
               <span class="download-top">
                 <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-globe"></use></svg></span>
-                <svg class="icon download-arrow" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg>
+                <span class="download-badge">WEB APP · LIVE</span>
               </span>
               <span class="download-meta">
-                <span class="download-name">Web</span>
-              <span class="download-sub">Sign-in and Firebase setup required</span>
+                <span class="download-name">Cadux for Web</span>
+                <span class="download-sub">Full four-column desktop and responsive mobile web interface. Requires Google sign-in and 18+ onboarding.</span>
               </span>
               <span class="download-cta">Open Web App <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></span>
+            </a>
+
+            <!-- Android APK Entry -->
+            <a class="download-tile download-tile--android" href="https://github.com/CadenceaOfficial/cadux/releases/latest" target="_blank" rel="noopener">
+              <span class="download-top">
+                <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></span>
+                <span class="download-badge">ANDROID · SIGNED APK</span>
+              </span>
+              <span class="download-meta">
+                <span class="download-name">Cadux for Android</span>
+                <span class="download-sub">Native Capacitor Android build with FCM call alerts, lock-screen call controls, and in-app GitHub Release updates.</span>
+              </span>
+              <span class="download-cta">Download Android APK <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-up-right"></use></svg></span>
             </a>
           </div>
 
           <div class="download-foot">
-            <p>No mobile builds are available yet. <a href="download">View download status</a></p>
-            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Development preview</p>
+            <p>All release artifacts are built in the open via GitHub Actions. <a href="download">View download details</a></p>
+            <p class="download-license"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Open source under MIT License</p>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- ============================================================
+         Section 8: FAQ
+         ============================================================ -->
     <section class="section faq" id="faq" aria-labelledby="faq-title">
       <div class="container faq-grid">
         <div class="faq-intro reveal">
-          <p class="eyebrow">Questions</p>
+          <p class="eyebrow">07 / Questions</p>
           <h2 class="section-title" id="faq-title">Good<br /><em>questions.</em></h2>
-          <p>Everything you might want to know before you move your conversations over. Can't find it here? We're one issue away.</p>
+          <p>Everything you might want to know before moving conversations over. Need something else? Open an issue directly on GitHub.</p>
           <a class="faq-contact" href="https://github.com/CadenceaOfficial/cadux/issues/new" target="_blank" rel="noopener">
             <span class="faq-contact-icon"><svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg></span>
             <span><strong>Still curious?</strong><span>Open an issue on GitHub</span></span>
@@ -736,32 +728,28 @@
 
         <div class="faq-list reveal">
           <details name="faq" open>
-            <summary><span>Is Cadux really free?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Cadux includes a public website and a Firebase-backed web messaging application. Native mobile applications are still in development.</p></div>
+            <summary><span>Is Cadux free to use?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>Yes. Cadux includes this public promotional website, a Firebase-backed web messaging app, and signed Android APK releases built openly from this repository.</p></div>
           </details>
           <details name="faq">
-            <summary><span>Which platforms can I use?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>The web app is available through Open Web App. The native mobile application is coming soon, and there are no store links yet.</p></div>
+            <summary><span>Which platforms are supported?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>You can open Cadux on any modern desktop or mobile browser through <a href="%BASE_URL%app">Open Web App</a>, or install the signed Android APK from <a href="https://github.com/CadenceaOfficial/cadux/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>.</p></div>
           </details>
           <details name="faq">
-            <summary><span>How private is it, really?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Cadux is designed for server-side message access and does not use end-to-end encryption. Application-level encryption with Cloud KMS and independent security review are not yet complete. See the <a href="security">security status</a>.</p></div>
+            <summary><span>How private is Cadux right now?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>Cadux uses server-side Firestore access governed by strict membership and eligibility rules. It does not currently use end-to-end encryption, Cloud KMS, or an independent audit. Read the full <a href="security">security status</a>.</p></div>
           </details>
           <details name="faq">
-            <summary><span>Do I need a phone number or email?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Google Sign-In is used by the web app. A profile and adult age self-declaration are required during onboarding.</p></div>
+            <summary><span>What do I need to create an account?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>Sign in with Google, pick a unique <code>@username</code> (your email is never shown to other members), and complete the 18+ age self-declaration and Terms acceptance.</p></div>
           </details>
           <details name="faq">
-            <summary><span>Is the source code public?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>Yes. The Cadux project and this website live in the open on GitHub. You can read every line, report a bug, or build the site yourself. The <a href="https://github.com/CadenceaOfficial/cadux/archive/refs/heads/main.zip" target="_blank" rel="noopener">full source is downloadable</a> as a zip, too.</p></div>
+            <summary><span>Can I back up my chats or share files?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>Text message history can be backed up to your personal Google Drive with optional client-side AES-256-GCM encryption. File and media uploads remain unavailable until Cloud Storage is configured.</p></div>
           </details>
           <details name="faq">
-            <summary><span>Where do I download the app?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p>There are no native downloadable builds yet. The native mobile application is coming soon; the web app is available through this site.</p></div>
-          </details>
-          <details name="faq">
-            <summary><span>Something's broken. How do I tell you?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
-            <div class="faq-answer"><p><a href="https://github.com/CadenceaOfficial/cadux/issues/new" target="_blank" rel="noopener">Open an issue</a> with what happened and what you expected. Screenshots help. For anything security-sensitive, please use GitHub's private vulnerability reporting instead of a public issue.</p></div>
+            <summary><span>Is the source code open?</span><span class="faq-plus" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#i-plus"></use></svg></span></summary>
+            <div class="faq-answer"><p>Yes. Every component—website, web messenger, Android project, and Firestore Rules—lives on <a href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">GitHub</a>. You can also download the <a href="https://github.com/CadenceaOfficial/cadux/archive/refs/heads/main.zip" target="_blank" rel="noopener">source archive</a>.</p></div>
           </details>
         </div>
       </div>
@@ -775,7 +763,7 @@
           <a class="brand" href="./" aria-label="Cadux home">
             <img class="brand-logo-image" src="assets/cadux-logo.png" alt="Cadux logo" />
           </a>
-          <p>A messaging project in development, with an open-source website and clear product status.</p>
+          <p>A messaging project built in the open for web and Android, with honest product boundaries.</p>
           <div class="footer-socials">
             <a class="icon-btn" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener" aria-label="Cadux on GitHub">
               <svg class="icon icon--fill" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg>
@@ -792,6 +780,8 @@
           <a href="faq">FAQ</a>
           <a href="contact">Contact</a>
           <a href="download">Download</a>
+          <a href="%BASE_URL%app">Open Web App</a>
+          <a href="%BASE_URL%app/login">Sign In</a>
         </nav>
 
         <nav class="footer-col" aria-label="Developer links">
@@ -829,18 +819,12 @@
 
       <div class="footer-bottom">
         <p>© <span data-year>2026</span> Cadux · Made by <a href="https://github.com/CadenceaOfficial" target="_blank" rel="noopener">Shourya Sinha</a></p>
-        <p class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Product features are in development.</p>
+        <p class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg> Public website and messaging app in active development.</p>
         <a class="back-top" href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow-right"></use></svg></a>
       </div>
     </div>
   </footer>
 
-  <div class="toast" role="status" aria-live="polite" aria-atomic="true">
-    <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>
-    <span>Preview only</span>
-  </div>
-
   <script src="js/main.js"></script>
-
 </body>
 </html>

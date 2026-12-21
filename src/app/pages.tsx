@@ -102,6 +102,7 @@ import {
 } from "../native/android";
 import { formatMegabytes, useAndroidUpdateInstaller } from "../hooks/useAndroidUpdateInstaller";
 import caduxLogo from "../../assets/cadux-logo.png";
+import caduxScreenDesktop from "../../assets/cadux-screen-desktop.png";
 
 function errorText(error: unknown, fallback: string): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
@@ -211,27 +212,73 @@ export function LoginPage() {
     }
   }
 
+  const showShowcase = !isAndroidNative();
+
   return (
     <main className="auth-page">
-      <div className="auth-background-mark" aria-hidden="true">C</div>
-      <section className="auth-card" aria-labelledby="login-title">
-        <div className="auth-card-top"><AuthBrand /></div>
-        <CaduxTestModeBanner />
-        <p className="eyebrow">A quieter way to stay close</p>
-        <h1 id="login-title">Welcome to <em>Cadux.</em></h1>
-        <p className="auth-lede">Sign in with Google to continue. Cadux requires adult age self-declaration and Terms acceptance before opening messages.</p>
-        {accountDeleted && <p className="success-message" role="status">Cadux confirmed that your account and personal profile were deleted. Historical conversations remain for their other members with your identity removed.</p>}
-        <button className="google-sign-in" type="button" onClick={() => void handleSignIn()} disabled={!firebaseAvailable || busy}>
-          <GoogleMark /><span>{busy ? "Opening Google sign-in…" : "Continue with Google"}</span>
-        </button>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        {accountStatus === "error" && <div className="setup-notice setup-notice--warning" role="alert"><strong>Account verification needs attention.</strong><span>{accountError}</span><div className="account-error-actions"><button className="btn btn--ghost" type="button" onClick={() => void retryAccountCheck()} disabled={!user}>Retry account check</button>{user && <button className="btn btn--ghost" type="button" onClick={() => void signOut()}>Sign out</button>}</div></div>}
-        {!firebaseAvailable && <div className="setup-notice" role="status"><strong>Firebase setup is incomplete.</strong><span>Add the registered web app values listed in <code>.env.example</code> to your local `.env.local` file. Missing values: {firebaseConfigError?.replace("Missing Firebase web configuration: ", "") ?? "project configuration"}.</span></div>}
-        <p className="auth-legal-note">By continuing, you can review the shared <Link to="/terms">Terms and Conditions</Link> and <Link to="/privacy-policy">Privacy Policy</Link>. The current legal text is a placeholder.</p>
-        {returnPath && <p className="auth-return-note">After onboarding, Cadux will open the protected page you requested.</p>}
-        <div className="auth-status-list"><span><Icon name="shield-check" /> 18+ self-declaration</span><span><Icon name="lock" /> Membership-protected chats</span></div>
-        {!isAndroidNative() && <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>}
-      </section>
+      <div className="auth-arch-backdrop" aria-hidden="true">
+        <svg viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMid slice">
+          <path d="M260 900 A460 460 0 0 1 1180 900" stroke="currentColor" strokeOpacity="0.08" strokeWidth="1.2" />
+          <path d="M400 900 A320 320 0 0 1 1040 900" stroke="#F2613F" strokeOpacity="0.16" strokeWidth="1.2" strokeDasharray="5 8" />
+          <circle cx="468" cy="560" r="6" fill="#F2613F" fillOpacity="0.65" />
+          <circle cx="964" cy="492" r="5" fill="currentColor" fillOpacity="0.35" />
+        </svg>
+      </div>
+
+      <div className={`auth-shell${showShowcase ? " has-showcase" : ""}`}>
+        {showShowcase && (
+          <aside className="auth-showcase" aria-label="Cadux preview">
+            <div className="auth-showcase-kicker">
+              <span>CADUX</span>
+              <i aria-hidden="true" />
+              <span>WEB + ANDROID</span>
+            </div>
+            <h2 className="auth-showcase-title">
+              Real conversations,<br /><em>without the noise.</em>
+            </h2>
+            <p className="auth-showcase-copy">
+              Direct and group threads, WebRTC voice and video calls, Cadux Notes, and client-encrypted Google Drive text backups.
+            </p>
+            <div className="auth-device-frame">
+              <div className="auth-device-bar" aria-hidden="true">
+                <span /><span /><span />
+              </div>
+              <img
+                src={caduxScreenDesktop}
+                alt="Cadux messaging interface showing Messages sidebar, Design crew conversation, and Details panel"
+              />
+            </div>
+            <div className="auth-showcase-meta">
+              <span>@username identity</span>
+              <span>Google Auth</span>
+              <span>Firestore Rules protected</span>
+            </div>
+          </aside>
+        )}
+
+        <section className="auth-card" aria-labelledby="login-title">
+          <div className="auth-card-accent" aria-hidden="true" />
+          <div className="auth-card-top">
+            <AuthBrand />
+            <span className="auth-card-badge">MEMBER ACCESS</span>
+          </div>
+          <CaduxTestModeBanner />
+          <p className="eyebrow">A quieter way to stay close</p>
+          <h1 id="login-title">Welcome to <em>Cadux.</em></h1>
+          <p className="auth-lede">Sign in with Google to continue. Cadux requires adult age self-declaration and Terms acceptance before opening messages.</p>
+          {accountDeleted && <p className="success-message" role="status">Cadux confirmed that your account and personal profile were deleted. Historical conversations remain for their other members with your identity removed.</p>}
+          <button className="google-sign-in" type="button" onClick={() => void handleSignIn()} disabled={!firebaseAvailable || busy}>
+            <GoogleMark /><span>{busy ? "Opening Google sign-in…" : "Continue with Google"}</span>
+          </button>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {accountStatus === "error" && <div className="setup-notice setup-notice--warning" role="alert"><strong>Account verification needs attention.</strong><span>{accountError}</span><div className="account-error-actions"><button className="btn btn--ghost" type="button" onClick={() => void retryAccountCheck()} disabled={!user}>Retry account check</button>{user && <button className="btn btn--ghost" type="button" onClick={() => void signOut()}>Sign out</button>}</div></div>}
+          {!firebaseAvailable && <div className="setup-notice" role="status"><strong>Firebase setup is incomplete.</strong><span>Add the registered web app values listed in <code>.env.example</code> to your local `.env.local` file. Missing values: {firebaseConfigError?.replace("Missing Firebase web configuration: ", "") ?? "project configuration"}.</span></div>}
+          <p className="auth-legal-note">By continuing, you can review the shared <Link to="/terms">Terms and Conditions</Link> and <Link to="/privacy-policy">Privacy Policy</Link>. The current legal text is a placeholder.</p>
+          {returnPath && <p className="auth-return-note">After onboarding, Cadux will open the protected page you requested.</p>}
+          <div className="auth-status-list"><span><Icon name="shield-check" /> 18+ self-declaration</span><span><Icon name="lock" /> Membership-protected chats</span></div>
+          {!isAndroidNative() && <Link className="auth-back-link" to={ROUTES.home}>Back to Cadux home</Link>}
+        </section>
+      </div>
     </main>
   );
 }

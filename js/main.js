@@ -7,7 +7,7 @@
   const $$ = (selector, scope = document) => Array.from(scope.querySelectorAll(selector));
 
   /* ----------------------------------------------------------
-     Theme sync (configured via Settings)
+     Theme sync (configured via system / Settings)
      ---------------------------------------------------------- */
   const themeColor = $('meta[name="theme-color"]');
 
@@ -108,61 +108,130 @@
           observer.unobserve(entry.target);
         });
       },
-      { rootMargin: "0px 0px -7% 0px", threshold: 0.06 }
+      { rootMargin: "0px 0px -6% 0px", threshold: 0.05 }
     );
     revealItems.forEach((item) => revealObserver.observe(item));
   }
 
   /* ----------------------------------------------------------
-     Toast
-     ---------------------------------------------------------- */
-  const toast = $(".toast");
-  let toastTimer = 0;
-
-  function showToast(message) {
-    if (!toast) return;
-    const label = toast.querySelector("span");
-    if (label) label.textContent = message;
-    toast.classList.add("is-visible");
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2800);
-  }
-
-  /* ----------------------------------------------------------
-     Hero tilt
+     Hero pointer tilt on oversized phone
      ---------------------------------------------------------- */
   const tiltArea = $("[data-tilt]");
-  const tiltStage = tiltArea && $(".device-stage", tiltArea);
+  const heroPhone = tiltArea && $(".phone-hardware--hero", tiltArea);
 
-  if (tiltStage && window.matchMedia("(pointer: fine)").matches && !reduceMotion.matches) {
+  if (heroPhone && window.matchMedia("(pointer: fine)").matches && !reduceMotion.matches) {
     let frame = 0;
-    let targetX = 0;
-    let targetY = 0;
+    let targetX = -8;
+    let targetY = 2;
 
-    const render = () => {
+    const renderTilt = () => {
       frame = 0;
-      tiltStage.style.setProperty("--tilt-x", `${targetY}deg`);
-      tiltStage.style.setProperty("--tilt-y", `${targetX}deg`);
+      heroPhone.style.setProperty("--tilt-x", `${targetY.toFixed(2)}deg`);
+      heroPhone.style.setProperty("--tilt-y", `${targetX.toFixed(2)}deg`);
     };
 
     tiltArea.addEventListener("pointermove", (event) => {
       const rect = tiltArea.getBoundingClientRect();
       const x = (event.clientX - rect.left) / rect.width - 0.5;
       const y = (event.clientY - rect.top) / rect.height - 0.5;
-      targetX = x * 7;
-      targetY = y * -4;
-      if (!frame) frame = window.requestAnimationFrame(render);
+      targetX = -8 + x * 11;
+      targetY = 2 + y * -6;
+      if (!frame) frame = window.requestAnimationFrame(renderTilt);
     });
 
     tiltArea.addEventListener("pointerleave", () => {
-      targetX = 0;
-      targetY = 0;
-      if (!frame) frame = window.requestAnimationFrame(render);
+      targetX = -8;
+      targetY = 2;
+      if (!frame) frame = window.requestAnimationFrame(renderTilt);
     });
   }
 
   /* ----------------------------------------------------------
-     Misc
+     Scroll-driven 3D Laptop Lid + Parallax Choreography
+     ---------------------------------------------------------- */
+  const laptopTheatre = $("[data-laptop-theatre]");
+  const hingeAngleNode = $("[data-hinge-angle]");
+  const hingeStateNode = $("[data-hinge-state]");
+  const parallaxNodes = $$("[data-parallax]");
+
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const smoothStep = (t) => t * t * (3 - 2 * t);
+
+  let currentLid = reduceMotion.matches ? 1 : 0;
+  let targetLid = currentLid;
+  let scrollFrame = 0;
+
+  function computeScrollTargets() {
+    if (reduceMotion.matches) {
+      targetLid = 1;
+      currentLid = 1;
+      if (laptopTheatre) laptopTheatre.style.setProperty("--lid-open", "1");
+      if (hingeAngleNode) hingeAngleNode.textContent = "110°";
+      if (hingeStateNode) hingeStateNode.textContent = "OPEN · DESKTOP READY";
+      return;
+    }
+
+    if (laptopTheatre) {
+      const rect = laptopTheatre.getBoundingClientRect();
+      const runway = Math.max(1, laptopTheatre.offsetHeight - window.innerHeight);
+      const raw = clamp01(-rect.top / runway);
+      // Reach full open by ~86% of the sticky scroll travel so users get a steady pause on the open app
+      const normalized = clamp01(raw / 0.86);
+      targetLid = smoothStep(normalized);
+    }
+
+    const viewportMid = window.innerHeight * 0.5;
+    parallaxNodes.forEach((node) => {
+      if (window.innerWidth <= 1120) {
+        node.style.setProperty("--parallax-y", "0px");
+        return;
+      }
+      const strength = Number(node.getAttribute("data-parallax") || 0);
+      const rect = node.getBoundingClientRect();
+      const center = rect.top + rect.height * 0.5;
+      const offsetRatio = Math.max(-1, Math.min(1, (center - viewportMid) / window.innerHeight));
+      node.style.setProperty("--parallax-y", `${(offsetRatio * strength).toFixed(1)}px`);
+    });
+  }
+
+  function stepLaptopAnimation() {
+    scrollFrame = 0;
+    const diff = targetLid - currentLid;
+    if (Math.abs(diff) < 0.001) {
+      currentLid = targetLid;
+    } else {
+      currentLid += diff * 0.24;
+      scrollFrame = window.requestAnimationFrame(stepLaptopAnimation);
+    }
+
+    if (laptopTheatre) {
+      laptopTheatre.style.setProperty("--lid-open", currentLid.toFixed(4));
+    }
+    if (hingeAngleNode) {
+      const degrees = Math.round(currentLid * 110);
+      hingeAngleNode.textContent = `${degrees}°`;
+    }
+    if (hingeStateNode) {
+      if (currentLid < 0.08) hingeStateNode.textContent = "CLOSED · SCROLL TO OPEN";
+      else if (currentLid < 0.88) hingeStateNode.textContent = "OPENING · SCRUBBED TO SCROLL";
+      else hingeStateNode.textContent = "OPEN · DESKTOP WORKSPACE";
+    }
+  }
+
+  function onScrollMotion() {
+    computeScrollTargets();
+    if (!reduceMotion.matches && !scrollFrame) {
+      scrollFrame = window.requestAnimationFrame(stepLaptopAnimation);
+    }
+  }
+
+  window.addEventListener("scroll", onScrollMotion, { passive: true });
+  window.addEventListener("resize", onScrollMotion, { passive: true });
+  computeScrollTargets();
+  stepLaptopAnimation();
+
+  /* ----------------------------------------------------------
+     Misc: Copyright year + single-open FAQ accordion
      ---------------------------------------------------------- */
   $$("[data-year]").forEach((node) => {
     node.textContent = String(new Date().getFullYear());
@@ -177,205 +246,4 @@
       });
     });
   });
-
-  /* ----------------------------------------------------------
-     Interactive chat preview
-     ---------------------------------------------------------- */
-  const appMessages = $("[data-messages]");
-  const appComposer = $("[data-composer]");
-  const appChatTitle = $("[data-chat-title]");
-  const appChatSubtitle = $("[data-chat-subtitle]");
-  const appChatAvatar = $("[data-chat-avatar]");
-  const infoName = $("[data-info-name]");
-  const infoSubtitle = $("[data-info-subtitle]");
-  const infoAvatar = $("[data-info-avatar]");
-  const typingLabel = $(".app-typing > span:last-child");
-
-  const tickIcon =
-    '<span class="msg-tick"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check-check"></use></svg></span>';
-  const downloadIcon =
-    '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-download"></use></svg>';
-
-  const CHATS = {
-    design: {
-      title: "Design crew",
-      subtitle: "4 members · 2 online",
-      avatar: "DC",
-      group: true,
-      day: "Today",
-      placeholder: "Message Design crew…",
-      typing: "Noah",
-      messages: [
-        { name: "Ava", initials: "A", tone: "av--rose", time: "10:24", text: "Final pass on the new onboarding is up. The little pause animation is doing a lot of work 👀" },
-        { name: "Noah", initials: "N", tone: "av--teal", time: "10:25", text: "Just looked. That transition at the end? Chef's kiss.", reaction: "🔥 2" },
-        { from: "you", time: "10:26", text: "Shipping the build after lunch. Cadux is going to feel so good." },
-        { name: "Ava", initials: "A", tone: "av--rose", time: "10:27", file: { label: "FIG", name: "onboarding-v4.fig", meta: "18.4 MB · Figma" } },
-        { name: "Ava", initials: "A", tone: "av--rose", time: "10:28", text: "Also — unrelated — who's bringing snacks Friday?" },
-        { from: "you", time: "10:29", text: "I'm on it. The good kind." }
-      ]
-    },
-    mira: {
-      title: "Mira Chen",
-      subtitle: "sample conversation",
-      avatar: "M",
-      tone: "av--rose",
-      day: "Today",
-      placeholder: "Message Mira…",
-      typing: "Mira",
-      messages: [
-        { name: "Mira", initials: "M", tone: "av--rose", time: "09:36", text: "Made it to the cabin. The photos did not do it justice." },
-        { from: "you", time: "09:38", text: "Told you. Save me the seat by the window." },
-        { name: "Mira", initials: "M", tone: "av--rose", time: "09:41", text: "Coffee is sorted. See you Friday? ☕", reaction: "🫶 1" }
-      ]
-    },
-    weekend: {
-      title: "Weekend plans",
-      subtitle: "5 members · 3 online",
-      avatar: "WP",
-      group: true,
-      day: "Today",
-      placeholder: "Message Weekend plans…",
-      typing: "Noah",
-      messages: [
-        { name: "Noah", initials: "N", tone: "av--teal", time: "09:04", text: "Cabin is booked. Saturday to Monday." },
-        { name: "Ava", initials: "A", tone: "av--rose", time: "09:06", text: "I voted for the one with the hot tub." },
-        { from: "you", time: "09:08", text: "Seconded. I'll bring the coffee." },
-        { name: "Noah", initials: "N", tone: "av--teal", time: "09:12", text: "It's unanimous then 🏔", reaction: "🙌 4" }
-      ]
-    },
-    mum: {
-      title: "Mum",
-      subtitle: "last seen recently",
-      avatar: "M",
-      tone: "av--amber",
-      day: "Yesterday",
-      placeholder: "Message Mum…",
-      typing: "Mum",
-      messages: [
-        { name: "Mum", initials: "M", tone: "av--amber", time: "18:02", text: "Call me when you land ❤️" },
-        { from: "you", time: "18:44", text: "Landed! All good. Calling you in ten." },
-        { name: "Mum", initials: "M", tone: "av--amber", time: "18:46", text: "No rush, sweetheart. I'll put the kettle on." }
-      ]
-    }
-  };
-
-  let currentChat = "design";
-
-  const escapeHTML = (value) =>
-    String(value).replace(/[&<>"']/g, (character) => {
-      const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-      return map[character];
-    });
-
-  function renderMessage(message) {
-    const outgoing = message.from === "you";
-    const avatar = outgoing
-      ? ""
-      : `<span class="avatar avatar--xs ${message.tone}" aria-hidden="true">${escapeHTML(message.initials)}</span>`;
-    const body = message.file
-      ? `<div class="app-bubble app-bubble--file">
-           <span class="file-chip">${escapeHTML(message.file.label)}</span>
-           <span class="file-chip-copy"><strong>${escapeHTML(message.file.name)}</strong><span>${escapeHTML(message.file.meta)}</span></span>
-           ${downloadIcon}
-         </div>`
-      : `<div class="app-bubble">${escapeHTML(message.text)}${outgoing ? tickIcon : ""}</div>`;
-    const reaction = message.reaction ? `<span class="msg-reaction">${escapeHTML(message.reaction)}</span>` : "";
-    return `<div class="app-msg${outgoing ? " app-msg--out" : ""}">
-      ${avatar}
-      <div class="app-msg-body">
-        <span class="app-msg-name${outgoing ? " app-msg-name--out" : ""}">${outgoing ? "You" : escapeHTML(message.name)} <span>${escapeHTML(message.time)}</span></span>
-        ${body}
-        ${reaction}
-      </div>
-    </div>`;
-  }
-
-  function renderChat(key) {
-    const chat = CHATS[key];
-    if (!chat || !appMessages) return;
-    currentChat = key;
-
-    if (appChatTitle) appChatTitle.textContent = chat.title;
-    if (appChatSubtitle) appChatSubtitle.textContent = chat.subtitle;
-    if (appChatAvatar) {
-      appChatAvatar.textContent = chat.avatar;
-      appChatAvatar.className = `avatar ${chat.group ? "group-avatar" : chat.tone}`;
-    }
-    if (infoName) infoName.textContent = chat.title;
-    if (infoSubtitle) infoSubtitle.textContent = chat.subtitle;
-    if (infoAvatar) {
-      infoAvatar.textContent = chat.avatar;
-      infoAvatar.className = `avatar avatar--lg ${chat.group ? "group-avatar" : chat.tone}`;
-    }
-    if (typingLabel) typingLabel.textContent = `${chat.typing} is typing`;
-
-    appMessages.innerHTML =
-      `<div class="thread-day"><span>${escapeHTML(chat.day)}</span></div>` +
-      chat.messages.map(renderMessage).join("");
-
-    $$("[data-chat]").forEach((button) => {
-      const active = button.getAttribute("data-chat") === key;
-      button.setAttribute("aria-pressed", String(active));
-      if (button.classList.contains("conversation")) {
-        button.classList.toggle("is-active", active);
-      }
-    });
-
-    if (appComposer) {
-      const field = appComposer.querySelector("[data-composer-input]");
-      if (field) {
-        field.value = "";
-        field.placeholder = chat.placeholder;
-        field.setAttribute("aria-label", `${chat.title} message preview`);
-      }
-    }
-
-    window.requestAnimationFrame(() => {
-      appMessages.scrollTop = appMessages.scrollHeight;
-    });
-  }
-
-  $$("[data-chat]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const key = button.getAttribute("data-chat");
-      if (key && CHATS[key] && key !== currentChat) renderChat(key);
-    });
-  });
-
-  function appendOwnMessage(text) {
-    if (!appMessages) return;
-    const now = new Date();
-    const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    appMessages.insertAdjacentHTML("beforeend", renderMessage({ from: "you", time, text }));
-
-    const conversation = document.querySelector(`.conversation[data-chat="${currentChat}"]`);
-    if (conversation) {
-      const preview = conversation.querySelector(".convo-preview");
-      const stamp = conversation.querySelector(".convo-time");
-      if (preview) preview.textContent = `You: ${text}`;
-      if (stamp) stamp.textContent = time;
-    }
-
-    window.requestAnimationFrame(() => {
-      appMessages.scrollTop = appMessages.scrollHeight;
-    });
-    showToast("Preview only — your message stays on this page");
-  }
-
-  if (appComposer) {
-    appComposer.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const field = appComposer.querySelector("[data-composer-input]");
-      if (!field) return;
-      const text = field.value.trim();
-      if (!text) {
-        field.focus();
-        return;
-      }
-      field.value = "";
-      appendOwnMessage(text);
-      field.focus();
-    });
-  }
-
 })();

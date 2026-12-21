@@ -5,6 +5,7 @@ import { ROUTES } from "../routes";
 import { Icon } from "../components/Icon";
 import { isAndroidNative } from "../native/android";
 import caduxLogo from "../../assets/cadux-logo.png";
+import caduxScreenDesktop from "../../assets/cadux-screen-desktop.png";
 
 const marketingNav = [
   ["About", ROUTES.about],
@@ -20,6 +21,7 @@ function Brand({ footer = false }: { footer?: boolean }) {
   return (
     <Link className="brand" to={androidApp ? ROUTES.app : "/"} aria-label={androidApp ? "Cadux app" : "Cadux home"}>
       <img className="brand-logo-image" src={caduxLogo} alt="Cadux logo" />
+      {!footer && <span className="brand-wordmark" aria-hidden="true">Cadux</span>}
       {footer && <span className="sr-only">home</span>}
     </Link>
   );
@@ -99,12 +101,13 @@ function PublicFooter() {
     <footer className="site-footer public-route-footer">
       <div className="container">
         <div className="footer-top public-footer-top">
-          <div className="footer-brand"><Brand footer /><p>A messaging project being built with care for privacy, clarity, and the people using it.</p></div>
+          <div className="footer-brand"><Brand footer /><p>A messaging project built in the open for web and Android, with honest product boundaries.</p></div>
           {!androidApp && (
             <nav className="footer-col" aria-label="Product pages">
               <h3>Cadux</h3>
               {marketingNav.map(([label, route]) => <Link key={route} to={route}>{label}</Link>)}
               <Link to={ROUTES.app}>Open Web App</Link>
+              <Link to={ROUTES.login}>Sign In</Link>
             </nav>
           )}
           <nav className="footer-col" aria-label="Legal documents">
@@ -144,15 +147,27 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
   return (
     <PublicLayout pageTitle={title}>
       {page === "about" && <>
-        <PageIntro eyebrow="About Cadux" title={<>Messaging, made with <em>care.</em></>}>Cadux is an independent messaging project. The public website and Firebase-backed web application are available here, with the product status kept clear as it evolves.</PageIntro>
-        <section className="public-content-card"><h2>Built in the open</h2><p>The promotional site and messaging application live in this repository. The web app is available when its Firebase configuration and registered domain are ready; local development uses the documented environment template.</p><Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link></section>
+        <PageIntro eyebrow="About Cadux" title={<>Messaging, made with <em>care.</em></>}>Cadux is an independent messaging project. The public website, Firebase-backed web app, and Android APK live together in one open-source repository.</PageIntro>
+        <section className="public-content-card public-split-card">
+          <div>
+            <h2>Built in the open</h2>
+            <p>The promotional site, React web application, Capacitor Android app, and Firestore Rules all live in this repository. The web app runs when Firebase configuration and authorized domains are ready; local development uses the documented environment template.</p>
+            <div className="public-action-row">
+              <Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link>
+              <a className="btn btn--ghost" href="https://github.com/CadenceaOfficial/cadux" target="_blank" rel="noopener">View on GitHub</a>
+            </div>
+          </div>
+          <div className="public-device-peek">
+            <img src={caduxScreenDesktop} alt="Cadux desktop application interface" />
+          </div>
+        </section>
       </>}
       {page === "features" && <>
-        <PageIntro eyebrow="Product" title={<>A quieter way to <em>stay close.</em></>}>The web application brings together direct conversations, groups, thoughtful controls, and clear account settings.</PageIntro>
+        <PageIntro eyebrow="Product" title={<>A quieter way to <em>stay close.</em></>}>The application brings together direct conversations, groups, WebRTC calls, Cadux Notes, and client-encrypted Google Drive backups.</PageIntro>
         <div className="public-card-grid">
-          <article className="public-content-card"><h2>One-to-one and group conversations</h2><p>Firestore-backed messaging workflows power direct and group conversations in the web application. Sign in with Google and complete the adult onboarding flow to use them.</p></article>
-          <article className="public-content-card"><h2>Message controls</h2><p>Deletion and expiring-message controls are included in the application. Physical cleanup of expired records requires a Firestore TTL policy.</p></article>
-          <article className="public-content-card"><h2>Files and mobile</h2><p>File sharing is disabled until Cloud Storage is enabled and secured. The native mobile application is coming soon.</p></article>
+          <article className="public-content-card"><h2>One-to-one &amp; group chats</h2><p>Firestore-backed messaging with unique normalized <code>@usernames</code>, quote replies, Sent/Seen read receipts, private per-chat nicknames, and personal or sender-only deletion.</p></article>
+          <article className="public-content-card"><h2>WebRTC voice &amp; video</h2><p>Real-time peer-to-peer calling inside 1:1 conversations, Call History tracking, and high-priority FCM push wake-up with lock-screen call controls on Android.</p></article>
+          <article className="public-content-card"><h2>Notes &amp; Drive backups</h2><p>Share 60-character color-themed Cadux Notes with peers, back up text history to your personal Google Drive with optional AES-256-GCM encryption, and know uploads stay disabled until Cloud Storage is configured.</p></article>
         </div>
       </>}
       {page === "security" && <>
@@ -160,10 +175,10 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
         <section className="public-content-card security-status-card">
           <h2>Current implementation limits</h2>
           <ul>
-            <li>Firestore Rules enforce signed-in eligibility, policy acceptance, and conversation membership.</li>
-            <li>Firestore's default encryption at rest is managed by Google. Application-level AES-256-GCM with Cloud KMS is not configured in this project yet.</li>
+            <li>Firestore Rules enforce signed-in eligibility, 18+ self-declaration, immutable hashed Terms acceptance, and conversation membership.</li>
+            <li>Firestore's default encryption at rest is managed by Google. Application-level AES-256-GCM with Cloud KMS is not configured for message bodies yet (Google Drive chat backups support optional client-side AES-256-GCM encryption).</li>
             <li>Firebase App Check client support is prepared, but its site key and enforcement are not configured.</li>
-            <li>Cloud Functions, Cloud Storage, automated account deletion, and physical expiry cleanup are not enabled.</li>
+            <li>Cloud Storage file uploads, deployed Cloud Functions account deletion, and physical expiry TTL cleanup are not enabled in production.</li>
           </ul>
           <p>Do not treat this development build as an independent security audit or a guarantee of protection.</p>
         </section>
@@ -174,13 +189,13 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
         </section>
       </>}
       {page === "faq" && <>
-        <PageIntro eyebrow="Questions" title={<>Good <em>questions.</em></>}>The web app is available today. These answers describe the services that are ready and the capabilities still awaiting setup.</PageIntro>
+        <PageIntro eyebrow="Questions" title={<>Good <em>questions.</em></>}>The web app and Android APK releases are available today. These answers describe the services that are ready and the capabilities still awaiting setup.</PageIntro>
         <div className="faq-list public-faq-list">
           <details open><summary><span>Can I use the messaging app now?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Yes. Open the web app, sign in with Google, and complete the required adult onboarding and Terms acceptance. Local development still needs the Firebase web configuration in `.env.local`.</p></div></details>
-          <details><summary><span>Does Cadux use end-to-end encryption?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>No. Cadux is designed for server-side message access. Application-level AES-256-GCM and Cloud KMS are not yet configured.</p></div></details>
+          <details><summary><span>Does Cadux use end-to-end encryption?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>No. Cadux is designed for server-side message access. Application-level AES-256-GCM and Cloud KMS are not yet configured for live message threads.</p></div></details>
           <details><summary><span>Who can use Cadux?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>The app requires an adult age self-declaration and Terms acceptance. The date of birth is checked against the 18+ threshold, but Cadux does not independently verify identity or age.</p></div></details>
           <details><summary><span>Can I share files?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Not yet. Cloud Storage is disabled, so the attachment control is unavailable.</p></div></details>
-          <details><summary><span>Is there a mobile app?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Mobile application coming soon. There are no store links yet.</p></div></details>
+          <details><summary><span>Where can I download Cadux for Android?</span><span className="faq-plus" aria-hidden="true"><Icon name="plus" /></span></summary><div className="faq-answer"><p>Signed Android APKs are published through <a href="https://github.com/CadenceaOfficial/cadux/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>. Store listings (Google Play / App Store) are not published yet.</p></div></details>
         </div>
       </>}
       {page === "contact" && <>
@@ -188,8 +203,27 @@ export function PublicPage({ page }: { page: "about" | "features" | "security" |
         <section className="public-content-card"><h2>Contact placeholder</h2><p>[Contact address and instructions to be provided by the Cadux owner.]</p><p>For help pages, visit <Link to="/support">Support</Link>.</p></section>
       </>}
       {page === "download" && <>
-        <PageIntro eyebrow="Get Cadux" title={<>Take Cadux <em>with you.</em></>}>The web application is available today. Native applications are not available for download yet.</PageIntro>
-        <section className="public-content-card download-coming-soon"><span className="download-icon"><Icon name="phone" /></span><h2>Mobile application coming soon.</h2><p>We will add official store links here when native apps are released.</p><Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link><Link className="btn btn--ghost" to={ROUTES.login}>Sign In</Link></section>
+        <PageIntro eyebrow="Get Cadux" title={<>Take Cadux <em>with you.</em></>}>Open the web application directly in your browser or download the signed Android APK via GitHub Releases.</PageIntro>
+        <div className="public-download-grid">
+          <section className="public-content-card download-coming-soon">
+            <span className="download-icon"><Icon name="globe" /></span>
+            <h2>Cadux for Web</h2>
+            <p>Full desktop and mobile browser interface backed by Google Sign-In and Firestore.</p>
+            <div className="public-action-row">
+              <Link className="btn btn--primary" to={ROUTES.app}>Open Web App</Link>
+              <Link className="btn btn--ghost" to={ROUTES.login}>Sign In</Link>
+            </div>
+          </section>
+          <section className="public-content-card download-coming-soon">
+            <span className="download-icon"><Icon name="phone" /></span>
+            <h2>Cadux for Android</h2>
+            <p>Signed Android APK built from the Capacitor Android project, including incoming-call alerts and in-app release checking.</p>
+            <div className="public-action-row">
+              <a className="btn btn--primary" href="https://github.com/CadenceaOfficial/cadux/releases/latest" target="_blank" rel="noopener">Download Android APK</a>
+              <a className="btn btn--ghost" href="https://github.com/CadenceaOfficial/cadux/releases" target="_blank" rel="noopener">All Releases</a>
+            </div>
+          </section>
+        </div>
       </>}
     </PublicLayout>
   );
