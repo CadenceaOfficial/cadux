@@ -191,6 +191,8 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
   const [activeMenu, setActiveMenu] = useState<"audio" | "more" | null>(null);
   const [videoFitMode, setVideoFitMode] = useState<"cover" | "contain">("cover");
   const [hudVisible, setHudVisible] = useState(true);
+  const [inWebPip, setInWebPip] = useState(false);
+  const [pipNotice, setPipNotice] = useState("");
   const [pipGeometry, setPipGeometry] = useState<PipGeometry | null>(null);
   const [pipInteracting, setPipInteracting] = useState(false);
   const dragMovedRef = useRef(false);
@@ -210,6 +212,14 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
   const isVideo = activeCall?.callType === "video";
   const isConnected = activeCall?.uiState === "connected";
   const isMinimized = Boolean(activeCall && !isTerminal && !inAndroidPip && (activeCall.minimized || publicRoute));
+  const native = isAndroidNative();
+  const webPipSupported = Boolean(
+    !native
+    && typeof document !== "undefined"
+    && document.pictureInPictureEnabled
+    && typeof HTMLVideoElement !== "undefined"
+    && typeof HTMLVideoElement.prototype.requestPictureInPicture === "function",
+  );
 
   const setRemoteAudioNode = useCallback((node: HTMLAudioElement | null) => {
     if (!node && remoteAudioRef.current) {
@@ -229,7 +239,28 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
       setPipGeometry(null);
       setVideoFitMode("cover");
     }
+    setPipNotice("");
   }, [activeCall?.callId, activeCall?.callType]);
+
+  // Keep browser Picture-in-Picture state synchronized and exit cleanly when calls end.
+  useEffect(() => {
+    const videoEl = remoteVideoRef.current;
+    if (!videoEl || native) {
+      setInWebPip(false);
+      return undefined;
+    }
+    const onEnterPip = () => setInWebPip(true);
+    const onLeavePip = () => setInWebPip(false);
+    videoEl.addEventListener("enterpictureinpicture", onEnterPip);
+    videoEl.addEventListener("leavepictureinpicture", onLeavePip);
+    if (isTerminal && typeof document !== "undefined" && document.pictureInPictureElement === videoEl) {
+      void document.exitPictureInPicture().catch(() => undefined);
+    }
+    return () => {
+      videoEl.removeEventListener("enterpictureinpicture", onEnterPip);
+      videoEl.removeEventListener("leavepictureinpicture", onLeavePip);
+    };
+  }, [activeCall?.callId, isTerminal, isVideo, native, isMinimized]);
 
   // Clamp dragged PiP position on viewport resize or HUD state changes so it stays safely on screen.
   useEffect(() => {
@@ -337,6 +368,9 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
   ]);
 
   useEffect(() => () => {
+    if (typeof document !== "undefined" && document.pictureInPictureElement && document.pictureInPictureElement === remoteVideoRef.current) {
+      void document.exitPictureInPicture().catch(() => undefined);
+    }
     if (localVideoRef.current) localVideoRef.current.srcObject = null;
     if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
     if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
@@ -399,27 +433,39 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
 
   if (typeof document === "undefined") return null;
 
+  const incomingDisplayName = incomingCaller
+    ? (incomingCaller.profile?.displayName?.trim() || incomingCaller.name)
+    : "";
+  const incomingHandle = incomingCaller?.profile?.username
+    && `@${incomingCaller.profile.username}` !== incomingDisplayName
+    ? `@${incomingCaller.profile.username}`
+    : (incomingCaller && incomingCaller.name.startsWith("@") && incomingCaller.name !== incomingDisplayName
+        ? incomingCaller.name
+        : "");
+
   const incomingBanner = !publicRoute && !activeCall && incomingCall && incomingCaller ? (
     <div className="call-incoming-banner" role="alertdialog" aria-label="Incoming call" aria-live="assertive">
-      <div className="call-incoming-peer">
-        <AvatarBadge className="call-incoming-avatar" profile={incomingCaller.profile} />
-        <div className="call-incoming-copy">
-          <strong>{incomingCaller.name}</strong>
+      <div className="call-incoming-head">
+        <span className="call-incoming-brand">CADUX</span>
+        <span className="call-incoming-type">
+          <Icon name={incomingCall.callType === "video" ? "video" : "phone"} />
           <span>{incomingCall.callType === "video" ? "Incoming video call" : "Incoming voice call"}</span>
+        </span>
+      </div>
+      <div className="call-incoming-peer">
+        <div className="call-incoming-avatar-stage">
+          <span className="call-voice-ring call-voice-ring-outer" aria-hidden="true" />
+          <span className="call-voice-ring call-voice-ring-inner" aria-hidden="true" />
+          <AvatarBadge className="call-incoming-avatar" profile={incomingCaller.profile} />
+        </div>
+        <div className="call-incoming-copy">
+          <strong>{incomingDisplayName}</strong>
+          {incomingHandle && <span className="call-incoming-handle">{incomingHandle}</span>}
+          <span className="call-incoming-status">Ringing…</span>
           {incomingError && <p className="call-inline-error" role="alert">{incomingError}</p>}
         </div>
       </div>
       <div className="call-incoming-actions">
-        <button
-          type="button"
-          className="call-action-btn is-reject"
-          onClick={() => void rejectIncomingCall(incomingCall.id)}
-          aria-label="Decline call"
-          disabled={acceptingCallId === incomingCall.id}
-        >
-          <Icon name="phone-off" />
-          <span>Decline</span>
-        </button>
         <button
           type="button"
           className="call-action-btn is-message"
@@ -427,8 +473,18 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
           aria-label="Message caller"
           disabled={acceptingCallId === incomingCall.id}
         >
-          <Icon name="message" />
-          <span>Message</span>
+          <span className="call-action-circle"><Icon name="message" /></span>
+          <span className="call-action-label">Message</span>
+        </button>
+        <button
+          type="button"
+          className="call-action-btn is-reject"
+          onClick={() => void rejectIncomingCall(incomingCall.id)}
+          aria-label="Decline call"
+          disabled={acceptingCallId === incomingCall.id}
+        >
+          <span className="call-action-circle"><Icon name="phone-off" /></span>
+          <span className="call-action-label">Decline</span>
         </button>
         <button
           type="button"
@@ -437,8 +493,8 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
           aria-label="Accept call"
           disabled={acceptingCallId === incomingCall.id}
         >
-          <Icon name={incomingCall.callType === "video" ? "video" : "phone"} />
-          <span>Accept</span>
+          <span className="call-action-circle"><Icon name={incomingCall.callType === "video" ? "video" : "phone"} /></span>
+          <span className="call-action-label">Accept</span>
         </button>
       </div>
     </div>
@@ -449,7 +505,6 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
     return createPortal(incomingBanner, document.body);
   }
 
-  const native = isAndroidNative();
   const isPulsing = (
     activeCall.uiState === "calling"
     || activeCall.uiState === "ringing"
@@ -650,18 +705,35 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
             <Icon name="minus" />
             <span>Minimize call</span>
           </button>
-          {isVideo && native && androidPipSupported && (
+          {isVideo && ((native && androidPipSupported) || (!native && webPipSupported && hasRemoteVideoTrack && remoteVideoVisible)) && (
             <button
               type="button"
               role="menuitem"
               className="call-dock-menu-item"
               onClick={() => {
                 setActiveMenu(null);
-                void enterPictureInPicture();
+                setPipNotice("");
+                if (native) {
+                  void enterPictureInPicture();
+                  return;
+                }
+                const videoEl = remoteVideoRef.current;
+                if (!videoEl || typeof document === "undefined") return;
+                if (document.pictureInPictureElement === videoEl) {
+                  void document.exitPictureInPicture().catch(() => {
+                    setPipNotice("Could not exit browser Picture in Picture.");
+                  });
+                } else if (videoEl.readyState >= 1) {
+                  void videoEl.requestPictureInPicture().catch(() => {
+                    setPipNotice("Browser Picture in Picture could not be opened right now.");
+                  });
+                } else {
+                  setPipNotice("Waiting for remote video before opening Picture in Picture.");
+                }
               }}
             >
-              <Icon name="video" />
-              <span>Picture in Picture</span>
+              <Icon name="pip" />
+              <span>{inWebPip ? "Exit Picture in Picture" : "Picture in Picture"}</span>
             </button>
           )}
           {activeCall.conversationId && (
@@ -801,9 +873,9 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
                             bumpHudActivity();
                           }}
                           aria-label={videoFitMode === "cover" ? "Fit full video in frame" : "Fill screen with video"}
-                          title={videoFitMode === "cover" ? "Contain video" : "Cover screen"}
+                          title={videoFitMode === "cover" ? "Fit video in frame" : "Fill frame"}
                         >
-                          <Icon name={videoFitMode === "cover" ? "minus" : "plus"} />
+                          <Icon name={videoFitMode === "cover" ? "minimize" : "maximize"} />
                         </button>
                         <button
                           type="button"
@@ -949,9 +1021,9 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
               </>
             )}
 
-            {!inAndroidPip && activeCall.errorMessage && (
+            {!inAndroidPip && (activeCall.errorMessage || pipNotice) && (
               <div className="call-feedback-banner" role="alert">
-                <p>{activeCall.errorMessage}</p>
+                <p>{activeCall.errorMessage || pipNotice}</p>
                 {showPermissionRetry && (
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => void retryCallPermissions()}>
                     Try again

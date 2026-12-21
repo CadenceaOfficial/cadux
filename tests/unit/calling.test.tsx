@@ -1736,4 +1736,46 @@ describe("Calling UI, permissions, controls, and history", () => {
     expect(mocks.acceptCallRecord).toHaveBeenCalledTimes(1);
     expect(mocks.clearCallNotification).toHaveBeenCalledWith("call-cold-01");
   });
+
+  it("exposes Web Picture in Picture and distinct fit/minimize icons during Web video calls", async () => {
+    mocks.androidNative = false;
+    const origPipEnabled = Object.getOwnPropertyDescriptor(document, "pictureInPictureEnabled");
+    const origRequestPip = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, "requestPictureInPicture");
+    const requestPipSpy = vi.fn(async () => ({}) as PictureInPictureWindow);
+    Object.defineProperty(document, "pictureInPictureEnabled", { configurable: true, value: true });
+    Object.defineProperty(HTMLVideoElement.prototype, "requestPictureInPicture", { configurable: true, value: requestPipSpy });
+
+    try {
+      render(<MemoryRouter><CallProvider><CallHarness /></CallProvider></MemoryRouter>);
+
+      fireEvent.click(screen.getByRole("button", { name: "Start Video" }));
+      await waitFor(() => expect(mocks.createCallRecord).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        mocks.phaseCallback?.("connected");
+        mocks.remoteStreamCallback?.(createFakeStream(true));
+      });
+
+      await waitFor(() => expect(screen.getByTestId("call-status-text")).toHaveTextContent("0:00"));
+      const fitIcon = screen.getByRole("button", { name: "Fit full video in frame" }).querySelector("use");
+      expect(fitIcon?.getAttribute("href")).toContain("#i-minimize");
+      const minIcon = screen.getByRole("button", { name: "Minimize call" }).querySelector("use");
+      expect(minIcon?.getAttribute("href")).toContain("#i-minus");
+
+      fireEvent.click(screen.getByRole("button", { name: "More call actions" }));
+      const pipItem = await screen.findByRole("menuitem", { name: "Picture in Picture" });
+      const remoteVideo = screen.getByTestId("call-remote-video") as HTMLVideoElement;
+      Object.defineProperty(remoteVideo, "readyState", { configurable: true, value: 2 });
+      fireEvent.click(pipItem);
+      await waitFor(() => expect(requestPipSpy).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      await waitFor(() => expect(mocks.endCallRecord).toHaveBeenCalledTimes(1));
+    } finally {
+      if (origPipEnabled) Object.defineProperty(document, "pictureInPictureEnabled", origPipEnabled);
+      else delete (document as unknown as Record<string, unknown>).pictureInPictureEnabled;
+      if (origRequestPip) Object.defineProperty(HTMLVideoElement.prototype, "requestPictureInPicture", origRequestPip);
+      else delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>).requestPictureInPicture;
+    }
+  });
 });

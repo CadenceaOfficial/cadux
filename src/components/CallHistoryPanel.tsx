@@ -117,12 +117,12 @@ export function CallHistoryPanel({
                 <span className="call-history-copy">
                   <span className="call-history-row">
                     <strong>{peerName}</strong>
-                    <span className="conversation-item-time">{timeText}</span>
                   </span>
                   <span className="call-history-meta">
                     <span className={`call-status-badge is-${status}`}>{directionSymbol} {statusLabels[status]}</span>
                     <span>· {call.callType === "video" ? "Video" : "Voice"}</span>
                     {durationLabel && <span>· {durationLabel}</span>}
+                    {timeText && <span className="conversation-item-time">{timeText}</span>}
                   </span>
                 </span>
               </button>

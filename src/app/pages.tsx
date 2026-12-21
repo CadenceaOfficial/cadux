@@ -652,6 +652,7 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
 }) {
   const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, profile: shellProfile, username: shellUsername, displayName: shellDisplayName } = useAppShell();
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [actionMenu, setActionMenu] = useState<{ conversationId: string; left: number; top: number } | null>(null);
   const [actionError, setActionError] = useState("");
   const longPressTimer = useRef<number | null>(null);
@@ -690,6 +691,20 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
   useEffect(() => () => {
     if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        setRailSection("messages");
+        if (collapsed) onToggle();
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [collapsed, onToggle, setRailSection]);
 
   useEffect(() => {
     if (!actionMenu) return;
@@ -778,8 +793,50 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
         </div>
       </div>
 
+      {isCompactViewport && (
+        <div className="compact-rail-tabs" role="tablist" aria-label="Workspace sections">
+          {([
+            ["messages", "Messages", "message"],
+            ["calls", "Calls", "phone"],
+            ["contacts", "Contacts", "users"],
+            ["files", "Files", "file"],
+          ] as const).map(([key, label, iconName]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={railSection === key}
+              className={`compact-rail-tab${railSection === key ? " is-active" : ""}`}
+              onClick={() => setRailSection(key)}
+            >
+              <Icon name={iconName} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {railSection === "messages" && <>
-        <label className="conversation-search"><Icon name="search" /><span className="sr-only">Search conversations</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" /></label>
+        <label className="conversation-search">
+          <Icon name="search" />
+          <span className="sr-only">Search conversations</span>
+          <input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" />
+          {search ? (
+            <button
+              type="button"
+              className="conversation-search-clear"
+              onClick={() => {
+                setSearch("");
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Clear conversation search"
+            >
+              <Icon name="close" />
+            </button>
+          ) : (
+            !isCompactViewport && <kbd className="conversation-search-kbd" aria-hidden="true">⌘K</kbd>
+          )}
+        </label>
         <CaduxNotesSection
           currentUserId={userId}
           currentUserAvatar={resolvedAvatar}
@@ -1479,11 +1536,17 @@ function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nic
           <span className="details-row-label"><Icon name="image" />Shared media</span>
           <span className="details-row-count">0</span>
         </button>
-        <div className="details-media-grid" aria-label="Shared media preview">
+        <button
+          type="button"
+          className="details-media-grid details-media-grid-btn"
+          onClick={() => setMediaExpanded((value) => !value)}
+          aria-expanded={mediaExpanded}
+          aria-label="Shared media uploads status"
+        >
           <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
           <span className="details-media-tile" aria-hidden="true"><Icon name="file" /></span>
           <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
-        </div>
+        </button>
         {mediaExpanded && <p className="small-note details-row-note">Shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>}
       </section>
 
