@@ -69,7 +69,8 @@ describe("CaduxNotesSection UI", () => {
       />,
     );
 
-    expect(screen.getByText("Cadux Notes")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Cadux Notes" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Cadux Notes" })).toBeNull();
     expect(screen.getByText("Anyone up for coffee?")).toBeInTheDocument();
 
     // View connected user's note and jump to conversation

@@ -339,7 +339,10 @@ export async function saveOrOpenDownloadedMedia(entry: {
       fileName: entry.fileName,
       mimeType: entry.mimeType,
     });
-    if (saved) return;
+    if (!saved) {
+      throw new Error("Could not save media to Downloads.");
+    }
+    return;
   }
 
   const link = document.createElement("a");

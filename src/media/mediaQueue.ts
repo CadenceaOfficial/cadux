@@ -199,6 +199,35 @@ function xhrPutChunk(params: {
   });
 }
 
+async function probeImageDimensions(file: Blob): Promise<{ width: number; height: number } | null> {
+  if (typeof window === "undefined" || typeof Image === "undefined") return null;
+  let objectUrl = "";
+  try {
+    objectUrl = URL.createObjectURL(file);
+    return await new Promise<{ width: number; height: number } | null>((resolve) => {
+      const img = new Image();
+      const timer = window.setTimeout(() => resolve(null), 2000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        } else {
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = objectUrl;
+    });
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 async function processNextUpload(): Promise<void> {
   if (uploadQueueRunning) return;
   uploadQueueRunning = true;
@@ -294,6 +323,17 @@ async function executeUploadTask(task: InternalUploadTask): Promise<void> {
     }
 
     if (!mediaId) {
+      if (
+        task.job.mediaCategory === "image"
+        && (!task.job.width || !task.job.height)
+        && task.input.file
+      ) {
+        const dims = await probeImageDimensions(task.input.file);
+        if (dims) {
+          task.job.width = dims.width;
+          task.job.height = dims.height;
+        }
+      }
       const initRes = await fetch(`${baseUrl}/api/media/upload/init`, {
         method: "POST",
         headers: {
@@ -587,7 +627,7 @@ export function enqueueMediaUpload(params: {
   const partCount = Math.max(1, Math.ceil(params.input.sizeBytes / MEDIA_LIMITS.chunkBytes));
   const previewObjectUrl = params.input.androidPreviewPath
     ? convertAndroidFileSrc(params.input.androidPreviewPath)
-    : params.input.file && valid.category === "image"
+    : params.input.file && (valid.category === "image" || valid.category === "video")
       ? URL.createObjectURL(params.input.file)
       : undefined;
 

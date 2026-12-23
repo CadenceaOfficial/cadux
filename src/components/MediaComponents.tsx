@@ -1,9 +1,10 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import {
   formatBytes,
   formatDurationMs,
+  type MediaCategory,
   type MediaDownloadJob,
   type MediaMessage,
   type MediaUploadJob,
@@ -16,32 +17,61 @@ import {
 } from "../media/mediaLocalStore";
 import { isAndroidNative } from "../native/android";
 import { ROUTES } from "../routes";
+import { AvatarBadge } from "./AvatarBadge";
 import { Icon } from "./Icon";
+
+function computeVisualBoxStyle(
+  width?: number | null,
+  height?: number | null,
+  category: MediaCategory = "image",
+): CSSProperties {
+  const maxW = 292;
+  const maxH = 340;
+  if (width && height && width > 0 && height > 0) {
+    const scale = Math.min(maxW / width, maxH / height, 1);
+    const displayW = Math.max(132, Math.round(width * scale));
+    return {
+      width: `min(${displayW}px, 70vw)`,
+      aspectRatio: `${width} / ${height}`,
+      maxHeight: `${maxH}px`,
+    };
+  }
+  return category === "video"
+    ? { width: "min(276px, 70vw)", aspectRatio: "16 / 10" }
+    : { width: "min(256px, 68vw)", aspectRatio: "4 / 3" };
+}
 
 export function MediaDeliveryStatusLabel({
   media,
   own,
+  seen = false,
 }: {
   media: MediaMessage;
   own: boolean;
+  seen?: boolean;
 }) {
   if (!own) return null;
   if (media.status === "uploading") {
-    return <span className="media-status-chip">Uploading…</span>;
-  }
-  if (media.status === "purging" || (media.status === "available" && media.pendingDeviceCount <= 0) || media.status === "purged") {
     return (
-      <span className="media-status-chip is-delivered" title="Delivered to all intended devices">
-        <Icon name="check-check" />
-        Delivered
+      <span className="msg-tick msg-clock is-pending" aria-label="Pending upload" title="Pending upload">
+        <Icon name="clock" />
       </span>
     );
   }
-  if (media.status === "available") {
+  if (media.status === "available" || media.status === "purging" || media.status === "purged") {
+    const title = seen
+      ? "Seen"
+      : media.pendingDeviceCount <= 0
+        ? "Sent · Delivered"
+        : "Sent";
     return (
-      <span className="media-status-chip" title="Uploaded to temporary storage, awaiting device download">
-        <Icon name="check" />
-        {media.pendingDeviceCount === 1 ? "Waiting for 1 device" : `Waiting for ${media.pendingDeviceCount} devices`}
+      <span
+        className={`msg-tick msg-lines ${seen ? "is-seen" : "is-sent-orange"}`}
+        aria-label={seen ? "Seen" : "Sent"}
+        title={title}
+      >
+        <span className="msg-line-bar" />
+        {seen && <span className="msg-line-bar" />}
       </span>
     );
   }
@@ -62,11 +92,14 @@ export function MediaUploadRow({
   onDismiss: (localId: string) => void;
 }) {
   const isBusy = job.status === "queued" || job.status === "hashing" || job.status === "uploading" || job.status === "completing";
+  const hasImagePreview = Boolean(job.previewObjectUrl && job.mediaCategory === "image");
+  const hasVideoPreview = Boolean(job.previewObjectUrl && job.mediaCategory === "video");
+  const isCompact = !hasImagePreview && !hasVideoPreview;
   const timeLabel = job.status === "failed"
     ? "Failed"
     : job.status === "cancelled"
       ? "Cancelled"
-      : `${job.progress}%`;
+      : "Sending…";
 
   return (
     <article className={`message-row is-own is-outbox${job.status === "failed" ? " is-failed" : ""}${grouped ? " is-grouped" : ""}`}>
@@ -75,31 +108,52 @@ export function MediaUploadRow({
           <div className="message-meta">
             <strong>You</strong>
             <time>{timeLabel}</time>
+            {isBusy && (
+              <span className="msg-tick msg-clock is-pending" aria-label="Pending upload" title="Pending upload">
+                <Icon name="clock" />
+              </span>
+            )}
           </div>
         )}
         <div className="message-bubble-wrap">
           <div className={`message-bubble media-bubble${job.status === "failed" ? " is-failed" : " is-sending"}`}>
-            {job.previewObjectUrl && job.mediaCategory === "image" && (
-              <div className="media-preview-frame">
-                <img src={job.previewObjectUrl} alt={job.fileName} className="media-preview-img" />
-              </div>
-            )}
-            <div className="media-doc-card">
-              <span className="media-doc-icon" aria-hidden="true">
-                <Icon name={job.mediaCategory === "video" ? "video" : job.mediaCategory === "audio" ? "mic" : job.mediaCategory === "image" ? "image" : "file"} />
-              </span>
-              <div className="media-doc-copy">
-                <strong title={job.fileName}>{job.fileName}</strong>
-                <span>{formatBytes(job.sizeBytes)} · {job.status === "hashing" ? "Preparing…" : job.status === "completing" ? "Finalizing…" : job.status === "uploading" ? `Uploading ${job.progress}%` : job.status === "queued" ? "Queued…" : job.status === "cancelled" ? "Cancelled" : "Upload failed"}</span>
-              </div>
+            <div className={`media-attachment-frame${isCompact ? " is-compact" : " is-media-visual"}`}>
+              {hasImagePreview ? (
+                <img
+                  src={job.previewObjectUrl}
+                  alt={job.fileName}
+                  className="media-preview-img"
+                  style={job.width && job.height ? { aspectRatio: `${job.width} / ${job.height}` } : undefined}
+                />
+              ) : hasVideoPreview ? (
+                <video
+                  src={job.previewObjectUrl}
+                  className="media-preview-video"
+                  controls
+                  playsInline
+                  preload="metadata"
+                />
+              ) : (
+                <div className="media-doc-card">
+                  <span className="media-doc-icon" aria-hidden="true">
+                    <Icon name={job.mediaCategory === "video" ? "video" : job.mediaCategory === "audio" ? "mic" : job.mediaCategory === "image" ? "image" : "file"} />
+                  </span>
+                  <div className="media-doc-copy">
+                    <strong title={job.fileName}>{job.fileName}</strong>
+                    <span>{formatBytes(job.sizeBytes)}</span>
+                  </div>
+                </div>
+              )}
             </div>
             {job.caption && <p className="media-caption">{job.caption}</p>}
             {isBusy && (
-              <div className="media-transfer-controls">
-                <div className="media-progress-track" role="progressbar" aria-valuenow={job.progress} aria-valuemin={0} aria-valuemax={100}>
-                  <div className="media-progress-fill" style={{ width: `${Math.max(4, job.progress)}%` }} />
-                </div>
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => onCancel(job.localId)}>
+              <div className="media-bubble-footer">
+                {grouped && (
+                  <span className="msg-tick msg-clock is-pending" aria-label="Pending upload" title="Pending upload">
+                    <Icon name="clock" />
+                  </span>
+                )}
+                <button type="button" className="media-inline-action" onClick={() => onCancel(job.localId)}>
                   Cancel
                 </button>
               </div>
@@ -123,6 +177,7 @@ export function MediaUploadRow({
 export function MediaMessageRow({
   media,
   own,
+  seen = false,
   senderName,
   senderAvatar,
   senderProfile,
@@ -138,6 +193,7 @@ export function MediaMessageRow({
 }: {
   media: MediaMessage;
   own: boolean;
+  seen?: boolean;
   senderName: string;
   senderAvatar: string;
   senderProfile?: UserProfile | null;
@@ -146,9 +202,9 @@ export function MediaMessageRow({
   downloadJob: MediaDownloadJob | null;
   clockLabel: string;
   isoTimestamp?: string;
-  onDownload: (media: MediaMessage) => void;
+  onDownload: (media: MediaMessage) => Promise<void> | void;
   onOpenLightbox: (entry: LocalMediaEntry, media: MediaMessage) => void;
-  onSaveOrOpen: (entry: LocalMediaEntry, mode: "open" | "save") => void;
+  onSaveOrOpen: (entry: LocalMediaEntry, mode: "open" | "save") => Promise<void> | void;
   onDeleteForEveryone: (media: MediaMessage) => void;
 }) {
   const fileName = localEntry?.fileName || media.mediaMetadata?.fileName || "Attachment";
@@ -158,23 +214,68 @@ export function MediaMessageRow({
   const sizeLabel = formatBytes(localEntry?.sizeBytes || media.plaintextSizeBytes);
   const isDeletedOrAborted = media.status === "deleted_by_sender" || media.status === "aborted";
   const isExpiredWithoutLocal = (media.status === "expired" || media.status === "purged") && !localEntry;
-  const isDownloading = Boolean(downloadJob && (downloadJob.status === "queued" || downloadJob.status === "downloading" || downloadJob.status === "verifying" || downloadJob.status === "saving"));
+  const isDownloading = Boolean(
+    downloadJob && (downloadJob.status === "queued" || downloadJob.status === "downloading" || downloadJob.status === "verifying" || downloadJob.status === "saving"),
+  );
+  const showGlassBreathing = !own && !localEntry && isDownloading;
+  const isCompactKind = media.mediaCategory === "document" || media.mediaCategory === "audio";
+  const isIncomingDownloadable = !own && !isDeletedOrAborted && !isExpiredWithoutLocal && (Boolean(localEntry) || (media.status === "available" && !isDownloading));
+
+  const [justDownloaded, setJustDownloaded] = useState(false);
+  const settleTimerRef = useRef<number | null>(null);
+  const hadLocalRef = useRef(Boolean(localEntry));
+  const wasDownloadingRef = useRef(showGlassBreathing);
+
+  function triggerSettleFeedback() {
+    setJustDownloaded(true);
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = window.setTimeout(() => {
+      setJustDownloaded(false);
+      settleTimerRef.current = null;
+    }, 480);
+  }
+
+  useEffect(() => {
+    if (!own && !hadLocalRef.current && Boolean(localEntry) && wasDownloadingRef.current) {
+      triggerSettleFeedback();
+    }
+    hadLocalRef.current = Boolean(localEntry);
+    wasDownloadingRef.current = showGlassBreathing;
+  }, [localEntry, own, showGlassBreathing]);
+
+  useEffect(() => () => {
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+  }, []);
+
+  async function handleSaveClick(entry: LocalMediaEntry, event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    try {
+      await Promise.resolve(onSaveOrOpen(entry, "save"));
+      triggerSettleFeedback();
+    } catch {
+      // Failure toast/error is surfaced by caller; never play success settle animation on failure.
+    }
+  }
+
+  const pendingBoxStyle = !localEntry && !isCompactKind
+    ? computeVisualBoxStyle(media.mediaMetadata?.width, media.mediaMetadata?.height, media.mediaCategory)
+    : undefined;
 
   return (
     <article id={`media-${media.mediaId}`} className={`message-row${own ? " is-own" : ""}${grouped ? " is-grouped" : ""}`}>
       {!own && (
-        <span className={`message-sender-avatar avatar-badge${grouped ? " is-spacer" : ""}`} aria-hidden={grouped || undefined}>
-          {!grouped ? (senderProfile?.avatarSource === "google" && senderProfile.googlePhotoUrl
-            ? <img src={senderProfile.googlePhotoUrl} alt="" />
-            : senderAvatar) : null}
-        </span>
+        <AvatarBadge
+          className={`message-sender-avatar${grouped ? " is-spacer" : ""}`}
+          profile={grouped ? null : senderProfile}
+          emoji={grouped ? "" : senderAvatar}
+        />
       )}
       <div className="message-row-body">
         {!grouped && (
           <div className="message-meta">
             <strong>{own ? "You" : senderName}</strong>
             <time dateTime={isoTimestamp}>{clockLabel || "Just now"}</time>
-            <MediaDeliveryStatusLabel media={media} own={own} />
+            <MediaDeliveryStatusLabel media={media} own={own} seen={seen} />
           </div>
         )}
         <div className="message-bubble-wrap">
@@ -189,106 +290,142 @@ export function MediaMessageRow({
                 <Icon name="clock" />
                 <span>{media.status === "purged" ? "Media already delivered and cleared from temporary storage." : "Temporary media expired before download."}</span>
               </div>
-            ) : localEntry ? (
-              <>
-                {media.mediaCategory === "image" && localEntry.previewUrl && (
-                  <button
-                    type="button"
-                    className="media-preview-btn"
-                    onClick={() => onOpenLightbox(localEntry, media)}
-                    aria-label={`View image ${fileName}`}
-                  >
-                    <img src={localEntry.previewUrl} alt={fileName} className="media-preview-img" loading="lazy" />
-                  </button>
-                )}
+            ) : (
+              <div
+                className={`media-attachment-frame${isCompactKind ? " is-compact" : " is-media-visual"}${isIncomingDownloadable ? " has-download-action" : ""}${justDownloaded ? " is-download-settled" : ""}`}
+                style={pendingBoxStyle}
+              >
+                {localEntry ? (
+                  <>
+                    {media.mediaCategory === "image" && localEntry.previewUrl && (
+                      <button
+                        type="button"
+                        className="media-preview-btn"
+                        onClick={() => onOpenLightbox(localEntry, media)}
+                        aria-label={`View image ${fileName}`}
+                      >
+                        <img
+                          src={localEntry.previewUrl}
+                          alt={fileName}
+                          className="media-preview-img"
+                          loading="lazy"
+                        />
+                      </button>
+                    )}
 
-                {media.mediaCategory === "video" && localEntry.previewUrl && (
-                  <div className="media-video-wrap">
-                    <video
-                      src={localEntry.previewUrl}
-                      className="media-preview-video"
-                      controls
-                      playsInline
-                      preload="metadata"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm media-expand-btn"
-                      onClick={() => onOpenLightbox(localEntry, media)}
-                    >
-                      <Icon name="maximize" />Full screen
-                    </button>
-                  </div>
-                )}
+                    {media.mediaCategory === "video" && localEntry.previewUrl && (
+                      <div className="media-video-wrap">
+                        <video
+                          src={localEntry.previewUrl}
+                          className="media-preview-video"
+                          controls
+                          playsInline
+                          preload="metadata"
+                        />
+                      </div>
+                    )}
 
-                {media.mediaCategory === "audio" && localEntry.previewUrl && (
-                  <div className="media-audio-card">
-                    <div className="media-audio-head">
-                      <Icon name="mic" />
-                      <strong>{fileName}</strong>
-                      <span>{durationLabel ? `${durationLabel} · ` : ""}{sizeLabel}</span>
-                    </div>
-                    <audio src={localEntry.previewUrl} className="media-preview-audio" controls preload="metadata" />
-                  </div>
-                )}
+                    {media.mediaCategory === "audio" && localEntry.previewUrl && (
+                      <div className="media-audio-card">
+                        <div className="media-audio-head">
+                          <Icon name="mic" />
+                          <strong>{fileName}</strong>
+                          <span>{durationLabel ? `${durationLabel} · ` : ""}{sizeLabel}</span>
+                        </div>
+                        <audio src={localEntry.previewUrl} className="media-preview-audio" controls preload="metadata" />
+                      </div>
+                    )}
 
-                {media.mediaCategory === "document" && (
+                    {media.mediaCategory === "document" && (
+                      <div className="media-doc-card">
+                        <span className="media-doc-icon" aria-hidden="true"><Icon name="file" /></span>
+                        <div className="media-doc-copy">
+                          <strong title={fileName}>{fileName}</strong>
+                          <span>{sizeLabel} · {mimeType}</span>
+                        </div>
+                        <div className="media-doc-actions">
+                          {(mimeType === "application/pdf" || mimeType.startsWith("text/")) && !isAndroidNative() && (
+                            <button type="button" className="btn btn--ghost btn--sm" onClick={() => onOpenLightbox(localEntry, media)}>
+                              Preview
+                            </button>
+                          )}
+                          {isAndroidNative() && (
+                            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void onSaveOrOpen(localEntry, "open")}>
+                              Open
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : isCompactKind ? (
                   <div className="media-doc-card">
-                    <span className="media-doc-icon" aria-hidden="true"><Icon name="file" /></span>
+                    <span className="media-doc-icon" aria-hidden="true">
+                      <Icon name={media.mediaCategory === "audio" ? "mic" : "file"} />
+                    </span>
                     <div className="media-doc-copy">
                       <strong title={fileName}>{fileName}</strong>
-                      <span>{sizeLabel} · {mimeType}</span>
-                    </div>
-                    <div className="media-doc-actions">
-                      {(mimeType === "application/pdf" || mimeType.startsWith("text/")) && !isAndroidNative() && (
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => onOpenLightbox(localEntry, media)}>
-                          Preview
-                        </button>
-                      )}
-                      {isAndroidNative() && (
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => onSaveOrOpen(localEntry, "open")}>
-                          Open
-                        </button>
-                      )}
-                      <button type="button" className="btn btn--primary btn--sm" onClick={() => onSaveOrOpen(localEntry, "save")}>
-                        <Icon name="download" />Save
-                      </button>
+                      <span>
+                        {sizeLabel}
+                        {durationLabel ? ` · ${durationLabel}` : ""}
+                        {downloadJob?.status === "failed"
+                          ? ` · ${downloadJob.errorMessage || "Download failed"}`
+                          : media.status === "uploading"
+                            ? " · Pending"
+                            : !isDownloading
+                              ? " · Ready"
+                              : ""}
+                      </span>
                     </div>
                   </div>
+                ) : (
+                  <div className="media-pending-surface">
+                    {!showGlassBreathing && (
+                      <>
+                        <span className="media-pending-glyph" aria-hidden="true">
+                          <Icon name={media.mediaCategory === "video" ? "video" : "image"} />
+                        </span>
+                        <span className="media-pending-meta">
+                          {fileName} · {sizeLabel}
+                          {downloadJob?.status === "failed" ? ` · ${downloadJob.errorMessage || "Tap to retry"}` : ""}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 )}
-              </>
-            ) : (
-              <div className="media-doc-card">
-                <span className="media-doc-icon" aria-hidden="true">
-                  <Icon name={media.mediaCategory === "image" ? "image" : media.mediaCategory === "video" ? "video" : media.mediaCategory === "audio" ? "mic" : "file"} />
-                </span>
-                <div className="media-doc-copy">
-                  <strong title={fileName}>{fileName}</strong>
-                  <span>
-                    {sizeLabel}
-                    {durationLabel ? ` · ${durationLabel}` : ""}
-                    {isDownloading
-                      ? ` · ${downloadJob?.status === "verifying" ? "Verifying…" : downloadJob?.status === "saving" ? "Saving…" : `Downloading ${downloadJob?.progress ?? 0}%`}`
-                      : downloadJob?.status === "failed"
-                        ? ` · ${downloadJob.errorMessage || "Download failed"}`
-                        : media.status === "uploading"
-                          ? " · Sender uploading…"
-                          : " · Ready to download"}
-                  </span>
-                </div>
-                {media.status === "available" && !isDownloading && (
-                  <button type="button" className="btn btn--primary btn--sm" onClick={() => onDownload(media)}>
-                    <Icon name="download" />{downloadJob?.status === "failed" ? "Retry" : "Download"}
+
+                {showGlassBreathing && (
+                  <div className="media-glass-breathe" role="status" aria-label={`Receiving ${fileName}`}>
+                    <span className="media-glass-wave media-glass-wave--outer" aria-hidden="true" />
+                    <span className="media-glass-wave media-glass-wave--inner" aria-hidden="true" />
+                    <span className="media-glass-core" aria-hidden="true" />
+                  </div>
+                )}
+
+                {isIncomingDownloadable && (
+                  <button
+                    type="button"
+                    className="media-download-icon-btn"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (localEntry) {
+                        void handleSaveClick(localEntry, event);
+                      } else {
+                        void onDownload(media);
+                      }
+                    }}
+                    aria-label={
+                      localEntry
+                        ? `Download ${fileName}`
+                        : downloadJob?.status === "failed"
+                          ? `Retry download ${fileName}`
+                          : `Download ${fileName}`
+                    }
+                    title={localEntry ? `Save ${fileName}` : downloadJob?.status === "failed" ? "Retry download" : `Download ${fileName}`}
+                  >
+                    <Icon name="download" />
                   </button>
                 )}
-              </div>
-            )}
-
-            {isDownloading && (
-              <div className="media-transfer-controls">
-                <div className="media-progress-track" role="progressbar" aria-valuenow={downloadJob?.progress ?? 0} aria-valuemin={0} aria-valuemax={100}>
-                  <div className="media-progress-fill" style={{ width: `${Math.max(4, downloadJob?.progress ?? 0)}%` }} />
-                </div>
               </div>
             )}
 
@@ -296,17 +433,17 @@ export function MediaMessageRow({
 
             {!isDeletedOrAborted && !isExpiredWithoutLocal && (
               <div className="media-bubble-footer">
-                {grouped && <MediaDeliveryStatusLabel media={media} own={own} />}
-                {localEntry && media.mediaCategory !== "document" && (
+                {grouped && <MediaDeliveryStatusLabel media={media} own={own} seen={seen} />}
+                {localEntry && media.mediaCategory === "video" && (
                   <button
                     type="button"
                     className="media-inline-action"
                     onClick={(event: MouseEvent<HTMLButtonElement>) => {
                       event.stopPropagation();
-                      onSaveOrOpen(localEntry, "save");
+                      onOpenLightbox(localEntry, media);
                     }}
                   >
-                    Save
+                    Full screen
                   </button>
                 )}
                 {own && (media.status === "available" || media.status === "uploading") && (

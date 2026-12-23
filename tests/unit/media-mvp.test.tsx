@@ -80,7 +80,7 @@ describe("Cadux Media MVP domain & client integration", () => {
     expect(prodMediaCfg.resolveMediaWorkerBaseUrl()).toBe("https://cadux-media-worker.cadenceaofficial-ai.workers.dev");
   });
 
-  it("renders upload progress, cancel, retry, delivery status, and delete actions cleanly", () => {
+  it("renders sender clock while uploading, single orange sent mark when unseen, double mark when seen, and recipient glass breathing without progress bars", () => {
     const onCancel = vi.fn();
     const onRetry = vi.fn();
     const onDismiss = vi.fn();
@@ -110,7 +110,8 @@ describe("Cadux Media MVP domain & client integration", () => {
       />,
     );
     expect(screen.getByText("holiday.mp4")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByLabelText("Pending upload")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalledWith("up_1");
 
@@ -141,7 +142,7 @@ describe("Cadux Media MVP domain & client integration", () => {
       ciphertextSha256: "a".repeat(64),
       plaintextSha256: "a".repeat(64),
       targetUids: ["u2"],
-      pendingDeviceCount: 0,
+      pendingDeviceCount: 1,
       status: "available",
       createdAt: null,
       expiresAt: null,
@@ -149,10 +150,11 @@ describe("Cadux Media MVP domain & client integration", () => {
     };
 
     const onDelete = vi.fn();
-    render(
+    const { rerender: rerenderMedia } = render(
       <MediaMessageRow
         media={media}
         own={true}
+        seen={false}
         senderName="You"
         senderAvatar="🙂"
         grouped={false}
@@ -177,9 +179,129 @@ describe("Cadux Media MVP domain & client integration", () => {
         onDeleteForEveryone={onDelete}
       />,
     );
-    expect(screen.getByText("Delivered")).toBeInTheDocument();
+    expect(screen.getByLabelText("Sent")).toHaveClass("is-sent-orange");
     expect(screen.getByText("invoice.pdf")).toBeInTheDocument();
+    expect(document.querySelector(".media-glass-breathe")).toBeNull();
+
+    rerenderMedia(
+      <MediaMessageRow
+        media={{ ...media, pendingDeviceCount: 0 }}
+        own={true}
+        seen={true}
+        senderName="You"
+        senderAvatar="🙂"
+        grouped={false}
+        localEntry={{
+          key: "u1:dm_1_2:med_1",
+          uid: "u1",
+          conversationId: "dm_1_2",
+          mediaId: "med_1",
+          fileName: "invoice.pdf",
+          mimeType: "application/pdf",
+          mediaCategory: "document",
+          sizeBytes: 4096,
+          sha256: "a".repeat(64),
+          savedAtMs: Date.now(),
+          previewUrl: "blob:http://localhost/invoice",
+        }}
+        downloadJob={null}
+        clockLabel="10:00"
+        onDownload={vi.fn()}
+        onOpenLightbox={vi.fn()}
+        onSaveOrOpen={vi.fn()}
+        onDeleteForEveryone={onDelete}
+      />,
+    );
+    expect(screen.getByLabelText("Seen")).toHaveClass("is-seen");
     fireEvent.click(screen.getByRole("button", { name: "Delete for everyone" }));
-    expect(onDelete).toHaveBeenCalledWith(media);
+    expect(onDelete).toHaveBeenCalledWith({ ...media, pendingDeviceCount: 0 });
+
+    const onDownload = vi.fn();
+    const incomingPhoto: MediaMessage = {
+      ...media,
+      mediaId: "med_img_1",
+      id: "med_img_1",
+      mediaCategory: "image",
+      mimeType: "image/jpeg",
+      mediaMetadata: { fileName: "portrait.jpg", mimeType: "image/jpeg", width: 900, height: 1600 },
+    };
+
+    const { rerender: rerenderRecipient } = render(
+      <MediaMessageRow
+        media={incomingPhoto}
+        own={false}
+        senderName="Alice"
+        senderAvatar="🙂"
+        grouped={false}
+        localEntry={null}
+        downloadJob={null}
+        clockLabel="10:01"
+        onDownload={onDownload}
+        onOpenLightbox={vi.fn()}
+        onSaveOrOpen={vi.fn()}
+        onDeleteForEveryone={vi.fn()}
+      />,
+    );
+    const frame = document.querySelector("#media-med_img_1 .media-attachment-frame") as HTMLElement;
+    expect(frame.style.aspectRatio).toBe("900 / 1600");
+    expect(document.querySelector("#media-med_img_1 .media-glass-breathe")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Download portrait.jpg" }));
+    expect(onDownload).toHaveBeenCalledWith(incomingPhoto);
+
+    rerenderRecipient(
+      <MediaMessageRow
+        media={incomingPhoto}
+        own={false}
+        senderName="Alice"
+        senderAvatar="🙂"
+        grouped={false}
+        localEntry={null}
+        downloadJob={{
+          key: "u2:dm_1_2:med_img_1",
+          conversationId: "dm_1_2",
+          mediaId: "med_img_1",
+          progress: 50,
+          status: "downloading",
+        }}
+        clockLabel="10:01"
+        onDownload={onDownload}
+        onOpenLightbox={vi.fn()}
+        onSaveOrOpen={vi.fn()}
+        onDeleteForEveryone={vi.fn()}
+      />,
+    );
+    expect(document.querySelector("#media-med_img_1 .media-glass-breathe")).not.toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    rerenderRecipient(
+      <MediaMessageRow
+        media={incomingPhoto}
+        own={false}
+        senderName="Alice"
+        senderAvatar="🙂"
+        grouped={false}
+        localEntry={{
+          key: "u2:dm_1_2:med_img_1",
+          uid: "u2",
+          conversationId: "dm_1_2",
+          mediaId: "med_img_1",
+          fileName: "portrait.jpg",
+          mimeType: "image/jpeg",
+          mediaCategory: "image",
+          sizeBytes: 4096,
+          sha256: "a".repeat(64),
+          savedAtMs: Date.now(),
+          previewUrl: "blob:http://localhost/portrait",
+        }}
+        downloadJob={null}
+        clockLabel="10:01"
+        onDownload={onDownload}
+        onOpenLightbox={vi.fn()}
+        onSaveOrOpen={vi.fn()}
+        onDeleteForEveryone={vi.fn()}
+      />,
+    );
+    expect(document.querySelector("#media-med_img_1 .media-glass-breathe")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download portrait.jpg" })).toBeInTheDocument();
   });
 });

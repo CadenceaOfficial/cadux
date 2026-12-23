@@ -77,7 +77,6 @@ import {
   MediaLightbox,
   MediaMessageRow,
   MediaUploadRow,
-  SharedFilesSidebarPanel,
 } from "../components/MediaComponents";
 import { StorageBackupSection } from "../components/StorageBackupSection";
 import { subscribeConversationMedia } from "../firebase/mediaFirestore";
@@ -656,7 +655,7 @@ function NewConversationForms({ userId, onCreated }: { userId: string; onCreated
   );
 }
 
-function ConversationSidebar({ conversations, profiles, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, onLockChat, onDeleteChat, onUnlockChat, onRemoveLock, username, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
+function ConversationSidebar({ conversations, profiles, profileNames, profileAvatars, memberStates, notePeers, notesByUser, notesError, onSaveNote, onDeleteNote, onLockChat, onDeleteChat, onUnlockChat, onRemoveLock, profileAvatar, userId, selectedId, onCreated, collapsed, onToggle }: {
   conversations: ConversationItem[];
   profiles: Record<string, UserProfile>;
   profileNames: Record<string, string>;
@@ -671,7 +670,6 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
   onDeleteChat: (conversationId: string) => Promise<void>;
   onUnlockChat: (conversationId: string) => Promise<void>;
   onRemoveLock: (conversationId: string) => Promise<void>;
-  username: string;
   profileAvatar: string;
   userId: string;
   selectedId?: string;
@@ -679,7 +677,7 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const { railSection, setRailSection, isCompactViewport, avatar: shellAvatar, profile: shellProfile, username: shellUsername, displayName: shellDisplayName } = useAppShell();
+  const { railSection, setRailSection, showStoryComingSoon, isCompactViewport, avatar: shellAvatar, profile: shellProfile } = useAppShell();
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [actionMenu, setActionMenu] = useState<{ conversationId: string; left: number; top: number } | null>(null);
@@ -795,16 +793,16 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
     }
   }
 
-  const resolvedUsername = username || shellUsername;
   const resolvedAvatar = profileAvatar || shellAvatar;
   const currentUserProfile = profiles[userId] ?? shellProfile;
-  const headingLabel = railSection === "calls" ? "Calls" : railSection === "contacts" ? "Contacts" : railSection === "files" ? "Files" : "Messages";
+  const headingLabel = railSection === "calls" ? "Calls" : railSection === "contacts" ? "Contacts" : "Messages";
 
   return (
     <aside className={`conversation-sidebar${selectedId ? " has-selection" : ""}`} aria-label="Conversations" inert={collapsed}>
       <div className="conversation-sidebar-head">
         <h1>{headingLabel}</h1>
         <div className="conversation-sidebar-actions">
+          {isCompactViewport && <AccountMenuSlot />}
           {isCompactViewport && (
             <button
               className={`icon-button mobile-calls-toggle${railSection === "calls" ? " is-active" : ""}`}
@@ -821,29 +819,6 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
           <NewConversationForms userId={userId} onCreated={(id) => { setRailSection("messages"); onCreated(id); }} />
         </div>
       </div>
-
-      {isCompactViewport && (
-        <div className="compact-rail-tabs" role="tablist" aria-label="Workspace sections">
-          {([
-            ["messages", "Messages", "message"],
-            ["calls", "Calls", "phone"],
-            ["contacts", "Contacts", "users"],
-            ["files", "Files", "file"],
-          ] as const).map(([key, label, iconName]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={railSection === key}
-              className={`compact-rail-tab${railSection === key ? " is-active" : ""}`}
-              onClick={() => setRailSection(key)}
-            >
-              <Icon name={iconName} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-      )}
 
       {railSection === "messages" && <>
         <label className="conversation-search">
@@ -1046,20 +1021,49 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
         </div>
       )}
 
-      {railSection === "files" && (
-        <SharedFilesSidebarPanel
-          userId={userId}
-          onBackToMessages={() => setRailSection("messages")}
-        />
+      {isCompactViewport && (
+        <nav className="sidebar-footer-nav" aria-label="Workspace navigation">
+          <button
+            type="button"
+            className={`sidebar-footer-btn${railSection === "messages" ? " is-active" : ""}`}
+            onClick={() => setRailSection("messages")}
+            aria-label="Messages"
+            aria-current={railSection === "messages" ? "page" : undefined}
+            title="Messages"
+          >
+            <Icon name="message" />
+          </button>
+          <button
+            type="button"
+            className={`sidebar-footer-btn${railSection === "calls" ? " is-active" : ""}`}
+            onClick={() => setRailSection("calls")}
+            aria-label="Calls"
+            aria-current={railSection === "calls" ? "page" : undefined}
+            title="Calls"
+          >
+            <Icon name="phone" />
+          </button>
+          <button
+            type="button"
+            className={`sidebar-footer-btn${railSection === "contacts" ? " is-active" : ""}`}
+            onClick={() => setRailSection("contacts")}
+            aria-label="Contacts"
+            aria-current={railSection === "contacts" ? "page" : undefined}
+            title="Contacts"
+          >
+            <Icon name="users" />
+          </button>
+          <button
+            type="button"
+            className="sidebar-footer-btn"
+            onClick={showStoryComingSoon}
+            aria-label="Story"
+            title="Story"
+          >
+            <Icon name="story" />
+          </button>
+        </nav>
       )}
-
-      <div className="conversation-sidebar-user">
-        {isCompactViewport ? <AccountMenuSlot /> : <AvatarBadge className="app-user-avatar" profile={currentUserProfile} emoji={resolvedAvatar} />}
-        <span className="conversation-sidebar-id">
-          <strong>{resolvedUsername ? `@${resolvedUsername}` : shellDisplayName}</strong>
-          <span className="user-availability"><i className="availability-dot" aria-hidden="true" />Available</span>
-        </span>
-      </div>
     </aside>
   );
 }
@@ -1994,14 +1998,38 @@ export function ChatPage() {
       );
     });
   }
-  const readUpdates = useRef(new Map<string, { messageId: string; promise: Promise<boolean> }>());
+  function isMediaSeenByPeer(media: MediaMessage): boolean {
+    if (
+      media.status === "uploading"
+      || media.status === "deleted_by_sender"
+      || media.status === "aborted"
+      || !media.createdAt
+      || typeof media.createdAt.toMillis !== "function"
+      || !peerReceipts.length
+    ) {
+      return false;
+    }
+    const mediaMillis = media.createdAt.toMillis();
+    return peerReceipts.some((receipt) => Boolean(
+      receipt.lastReadAt
+      && typeof receipt.lastReadAt.toMillis === "function"
+      && receipt.lastReadAt.toMillis() >= mediaMillis,
+    ));
+  }
+  const readUpdates = useRef(new Map<string, { messageId: string; marker: string; promise: Promise<boolean> }>());
   const showInlineDetails = Boolean(selected && inlineDetailsViewport && detailsDesktopOpen);
   const showDrawerDetails = Boolean(selected && !inlineDetailsViewport && detailsDrawerOpen);
 
-  function markReadOnce(conversationIdValue: string, userId: string, messageId: string): Promise<boolean> {
+  function markReadOnce(
+    conversationIdValue: string,
+    userId: string,
+    messageId: string,
+    options?: { refreshTimestamp?: boolean; marker?: string },
+  ): Promise<boolean> {
     const key = `${userId}:${conversationIdValue}`;
+    const marker = options?.marker ?? messageId;
     const existing = readUpdates.current.get(key);
-    if (existing?.messageId === messageId) return existing.promise;
+    if (existing?.messageId === messageId && existing?.marker === marker) return existing.promise;
     const loaded = loadNotifiedMessageMap(userId);
     if (loaded.map[conversationIdValue] !== messageId) {
       loaded.map[conversationIdValue] = messageId;
@@ -2012,11 +2040,11 @@ export function ChatPage() {
     }
     let promise: Promise<boolean>;
     const previousWrite = existing?.promise.catch(() => false) ?? Promise.resolve(false);
-    promise = previousWrite.then(() => markConversationRead(conversationIdValue, userId, messageId)).catch((caught) => {
+    promise = previousWrite.then(() => markConversationRead(conversationIdValue, userId, messageId, options)).catch((caught) => {
       if (readUpdates.current.get(key)?.promise === promise) readUpdates.current.delete(key);
       throw caught;
     });
-    readUpdates.current.set(key, { messageId, promise });
+    readUpdates.current.set(key, { messageId, marker, promise });
     return promise;
   }
 
@@ -2355,12 +2383,40 @@ export function ChatPage() {
     if (!user || !selected || !selected.memberIds.includes(user.uid)
       || messagesConversationId !== selected.id || messageLoading
       || !selected.lastMessageId
-      || (!messages.some((message) => message.id === selected.lastMessageId) && selected.lastMessageText !== "Message deleted")
-      || memberStates[selected.id]?.lastReadMessageId === selected.lastMessageId) return;
+      || (!messages.some((message) => message.id === selected.lastMessageId) && selected.lastMessageText !== "Message deleted")) return;
+
+    const ownReceipt = readReceipts[user.uid];
+    const ownReadMs = ownReceipt?.lastReadAt && typeof ownReceipt.lastReadAt.toMillis === "function"
+      ? ownReceipt.lastReadAt.toMillis()
+      : 0;
+    const latestIncomingMedia = mediaMessages.reduce<MediaMessage | null>((latest, item) => {
+      if (
+        item.senderId === user.uid
+        || item.status === "uploading"
+        || item.status === "deleted_by_sender"
+        || item.status === "aborted"
+        || !item.createdAt
+      ) {
+        return latest;
+      }
+      const itemMs = item.createdAt.toMillis?.() ?? 0;
+      const latestMs = latest?.createdAt?.toMillis?.() ?? 0;
+      return itemMs > latestMs ? item : latest;
+    }, null);
+    const latestIncomingMediaMs = latestIncomingMedia?.createdAt?.toMillis?.() ?? 0;
+    const needsTextMark = memberStates[selected.id]?.lastReadMessageId !== selected.lastMessageId;
+    const needsMediaTimestampRefresh = Boolean(latestIncomingMedia && latestIncomingMediaMs > ownReadMs);
+
+    if (!needsTextMark && !needsMediaTimestampRefresh) return;
 
     const markVisibleRead = () => {
       if (document.visibilityState !== "visible") return;
-      void markReadOnce(selected.id, user.uid, selected.lastMessageId!).catch((caught) => {
+      void markReadOnce(selected.id, user.uid, selected.lastMessageId!, {
+        refreshTimestamp: needsMediaTimestampRefresh,
+        marker: needsMediaTimestampRefresh
+          ? `${selected.lastMessageId}:${latestIncomingMedia?.mediaId}`
+          : selected.lastMessageId!,
+      }).catch((caught) => {
         if (import.meta.env.DEV) console.error("[cadux] conversation read-state update failed", caught);
       });
     };
@@ -2368,7 +2424,7 @@ export function ChatPage() {
     markVisibleRead();
     document.addEventListener("visibilitychange", markVisibleRead);
     return () => document.removeEventListener("visibilitychange", markVisibleRead);
-  }, [user?.uid, selected?.id, selected?.lastMessageId, selected?.lastMessageText, messagesConversationId, messageLoading, memberStates, messages]);
+  }, [user?.uid, selected?.id, selected?.lastMessageId, selected?.lastMessageText, messagesConversationId, messageLoading, memberStates, messages, mediaMessages, readReceipts]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -2999,7 +3055,6 @@ export function ChatPage() {
           onDeleteChat={handleDeleteChat}
           onUnlockChat={handleUnlockChat}
           onRemoveLock={handleRemoveChatLock}
-          username={currentProfile?.username ?? ""}
           profileAvatar={currentProfile?.profileAvatar ?? "🙂"}
           userId={user.uid}
           selectedId={conversationId}
@@ -3187,6 +3242,7 @@ export function ChatPage() {
                         <MediaMessageRow
                           media={m}
                           own={own}
+                          seen={own ? isMediaSeenByPeer(m) : false}
                           senderName={senderName}
                           senderAvatar={profiles[senderId]?.profileAvatar ?? "🙂"}
                           senderProfile={profiles[senderId] ?? null}
@@ -3195,23 +3251,31 @@ export function ChatPage() {
                           downloadJob={dlJob}
                           clockLabel={formatClock(m.createdAt)}
                           isoTimestamp={m.createdAt?.toDate?.().toISOString()}
-                          onDownload={(target) => {
-                            if (user) {
-                              void enqueueMediaDownload({ user, media: target }).catch((caught) => {
-                                setMessageError(errorText(caught, "Download failed."));
-                              });
+                          onDownload={async (target) => {
+                            if (!user) return;
+                            try {
+                              await enqueueMediaDownload({ user, media: target });
+                              setActionToast("Downloaded");
+                            } catch (caught) {
+                              const errMsg = errorText(caught, "Download failed.");
+                              setMessageError(errMsg);
+                              setActionToast(errMsg);
                             }
                           }}
                           onOpenLightbox={(entry, media) => setLightboxState({ entry, media })}
-                          onSaveOrOpen={(entry, mode) => {
-                            void saveOrOpenDownloadedMedia({
-                              ...entry,
-                              openExternally: mode === "open",
-                            }).then(() => {
+                          onSaveOrOpen={async (entry, mode) => {
+                            try {
+                              await saveOrOpenDownloadedMedia({
+                                ...entry,
+                                openExternally: mode === "open",
+                              });
                               if (mode === "save") setActionToast("Saved to device");
-                            }).catch((caught) => {
-                              setMessageError(errorText(caught, "Could not open or save file."));
-                            });
+                            } catch (caught) {
+                              const errMsg = errorText(caught, "Could not open or save file.");
+                              setMessageError(errMsg);
+                              setActionToast(errMsg);
+                              throw caught;
+                            }
                           }}
                           onDeleteForEveryone={(target) => void handleDeleteMediaItem(target)}
                         />

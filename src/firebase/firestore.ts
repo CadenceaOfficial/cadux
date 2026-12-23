@@ -712,7 +712,12 @@ export function subscribeHiddenMessageIds(
   return onSnapshot(hiddenMessages, (snapshot) => onValue(new Set(snapshot.docs.map((item) => item.id))), onError);
 }
 
-export async function markConversationRead(conversationId: string, userId: string, messageId: string): Promise<boolean> {
+export async function markConversationRead(
+  conversationId: string,
+  userId: string,
+  messageId: string,
+  options?: { refreshTimestamp?: boolean },
+): Promise<boolean> {
   if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/") || !messageId || messageId.includes("/")) {
     throw new Error("A valid conversation, account, and message are required to update read state.");
   }
@@ -725,7 +730,8 @@ export async function markConversationRead(conversationId: string, userId: strin
       transaction.get(receiptReference),
     ]);
     if (
-      existing.exists()
+      !options?.refreshTimestamp
+      && existing.exists()
       && existing.data().lastReadMessageId === messageId
       && existingReceipt.exists()
       && existingReceipt.data().lastReadMessageId === messageId

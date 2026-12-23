@@ -4,6 +4,23 @@
 .app-router-body { min-width: 320px; min-height: 100vh; }
 .app-router-body #root { min-height: 100vh; }
 
+.app-router-body *,
+.app-router-body *::before,
+.app-router-body *::after,
+.cadux-app *,
+.cadux-app *::before,
+.cadux-app *::after {
+  -webkit-tap-highlight-color: transparent;
+}
+.app-router-body button:focus:not(:focus-visible),
+.app-router-body a:focus:not(:focus-visible),
+.app-router-body summary:focus:not(:focus-visible),
+.cadux-app button:focus:not(:focus-visible),
+.cadux-app a:focus:not(:focus-visible),
+.cadux-app summary:focus:not(:focus-visible) {
+  outline: none;
+}
+
 /* ============================================================
    Promotional website (public routes)
    ============================================================ */
@@ -280,6 +297,14 @@ html.is-cadux-app #root {
   font-size: 1.1rem;
   transition: border-color 0.18s ease, transform 0.18s ease;
 }
+.app-user-avatar > span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+}
 .cadux-avatar-photo {
   display: block;
   width: 100%;
@@ -541,8 +566,20 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   position: static;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-left: auto;
+}
+.conversation-sidebar-actions .app-user-avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 0.94rem;
+}
+.conversation-sidebar-actions .account-menu-popover {
+  top: calc(100% + 10px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  width: min(272px, calc(100vw - 24px));
 }
 .conversation-sidebar-toggle { width: 36px; height: 36px; flex-basis: 36px; }
 .conversation-sidebar-toggle .icon { transition: transform 0.24s ease; }
@@ -599,38 +636,60 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
 .conversation-search-clear:hover { background: var(--surface-2); color: var(--text); }
 .conversation-search-clear .icon { width: 13px; height: 13px; }
 
-.compact-rail-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  margin-bottom: 12px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
-}
-.compact-rail-tab {
+/* Bottom compact navigation footer with subtle circular glass buttons */
+.sidebar-footer-nav {
   display: flex;
-  flex-direction: column;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 6px 2px;
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 0.66rem;
-  font-weight: 560;
-  line-height: 1.15;
-  transition: background-color 0.16s ease, color 0.16s ease;
+  gap: 16px;
+  margin-top: auto;
+  padding: 10px 8px max(6px, env(safe-area-inset-bottom, 0px));
 }
-.compact-rail-tab .icon { width: 15px; height: 15px; flex-shrink: 0; }
-.compact-rail-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact-rail-tab.is-active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+.sidebar-footer-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(251, 243, 240, 0.16);
+  border-radius: 50%;
+  background: rgba(251, 243, 240, 0.08);
+  color: var(--muted-strong);
+  backdrop-filter: blur(12px) saturate(1.25);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 18px rgba(0, 0, 0, 0.28);
+  transition: transform 0.16s var(--ease), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.sidebar-footer-btn .icon { width: 18px; height: 18px; }
+.sidebar-footer-btn:hover {
+  border-color: rgba(251, 243, 240, 0.28);
+  background: rgba(251, 243, 240, 0.13);
+  color: var(--text);
+}
+.sidebar-footer-btn:active { transform: scale(0.91); }
+.sidebar-footer-btn.is-active {
+  border-color: rgba(242, 97, 63, 0.48);
+  background: rgba(242, 97, 63, 0.22);
   color: var(--accent-text);
-  font-weight: 620;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 20px rgba(242, 97, 63, 0.18);
+}
+:root[data-theme="light"] .sidebar-footer-btn {
+  border-color: rgba(72, 30, 20, 0.16);
+  background: rgba(255, 254, 253, 0.72);
+  color: var(--muted-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), 0 6px 16px rgba(72, 30, 20, 0.10);
+}
+:root[data-theme="light"] .sidebar-footer-btn:hover {
+  border-color: rgba(72, 30, 20, 0.28);
+  background: rgba(255, 254, 253, 0.88);
+  color: var(--text);
+}
+:root[data-theme="light"] .sidebar-footer-btn.is-active {
+  border-color: rgba(155, 57, 34, 0.42);
+  background: rgba(242, 97, 63, 0.18);
+  color: var(--accent-text);
 }
 
 /* New conversation (+) button at extreme right of heading row */
@@ -1221,38 +1280,7 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
 .rail-section-panel p { color: var(--muted); font-size: 0.78rem; line-height: 1.6; }
 .rail-section-footer-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
 
-.conversation-sidebar-user {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-top: 8px;
-  padding: 12px 4px 2px;
-  border-top: 1px solid var(--line);
-}
-.conversation-sidebar-user .app-user-avatar { width: 36px; height: 36px; font-size: 1rem; }
-.conversation-sidebar-id { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.conversation-sidebar-id strong {
-  overflow: hidden;
-  font-size: 0.78rem;
-  font-weight: 560;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.user-availability {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 0.68rem;
-}
-.availability-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
+/* Conversation footer slot now holds circular glass nav on compact viewports. */
 
 /* ============================================================
    Column 3 — Main Chat Area
@@ -1487,6 +1515,13 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
 .message-meta time { font-family: var(--font-mono); font-size: 0.6rem; }
 .msg-tick { display: inline-flex; color: var(--accent-text); }
 .msg-tick .icon { width: 13px; height: 13px; }
+.msg-clock {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.msg-clock .icon { width: 12px; height: 12px; }
+.msg-clock.is-pending { opacity: 0.76; }
 .msg-lines {
   display: inline-flex;
   flex-direction: column;
@@ -1497,6 +1532,7 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   height: 11px;
   color: var(--muted);
 }
+.msg-lines.is-sent-orange { color: var(--brand-coral-orange); }
 .msg-lines.is-seen { color: var(--accent-text); }
 .msg-lines.is-pending { opacity: 0.45; }
 .msg-line-bar {
@@ -2267,6 +2303,24 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   box-shadow: 0 8px 22px rgb(0 0 0 / 0.22);
   animation: toast-rise 0.2s ease both;
 }
+.chat-action-toast.cadux-story-toast {
+  right: 16px;
+  left: 16px;
+  bottom: max(82px, calc(env(safe-area-inset-bottom, 0px) + 78px));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  margin-inline: auto;
+}
+.cadux-story-toast .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
 
 .android-update-banner {
   position: fixed;
@@ -2324,21 +2378,24 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
 .app-loading--fullscreen {
   width: 100%;
   min-height: 100dvh;
-  background: var(--bg);
+  background: var(--brand-logo-surface);
 }
 .cadux-loading-logo {
   display: block;
-  width: clamp(82px, 16vw, 108px);
+  width: clamp(128px, 32vw, 172px);
   height: auto;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--brand-logo-surface);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   object-fit: contain;
   pointer-events: none;
   user-select: none;
   animation: cadux-logo-breathe 1.8s ease-in-out infinite;
+}
+:root:not([data-theme="light"]) .app-loading:not(.app-loading--fullscreen) .cadux-loading-logo {
+  filter: drop-shadow(0 1px 10px rgba(251, 248, 246, 0.34));
 }
 @keyframes cadux-logo-breathe {
   0%, 100% { opacity: 0.84; transform: scale(0.985); }
@@ -2699,11 +2756,6 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   .cadux-app .app-rail { display: none; }
   .app-workspace { width: 100%; }
   .chat-workspace { grid-template-columns: 300px minmax(0, 1fr); }
-  .conversation-sidebar-user .account-menu-popover {
-    left: 0;
-    bottom: calc(100% + 12px);
-    width: min(290px, calc(100vw - 24px));
-  }
 }
 
 @media (max-width: 1020px) {
@@ -2810,9 +2862,8 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   .app-main { padding: 12px; }
   .app-main--chat { padding: 0; }
   .conversation-sidebar { padding: 14px 10px 10px; }
-  .compact-rail-tabs { gap: 3px; padding: 3px; margin-bottom: 10px; }
-  .compact-rail-tab { gap: 2px; min-height: 40px; padding: 5px 2px; font-size: 0.62rem; }
-  .compact-rail-tab .icon { width: 14px; height: 14px; }
+  .sidebar-footer-nav { gap: 12px; padding-block: 8px max(6px, env(safe-area-inset-bottom, 0px)); }
+  .sidebar-footer-btn { width: 40px; height: 40px; }
   .conversation-item { gap: 8px; padding-inline: 7px; }
   .chat-header { gap: 6px; padding-inline: 8px; }
   .chat-header-actions { gap: 2px; }
@@ -2836,6 +2887,7 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   .emoji-selector { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
   .message-context-menu { width: min(210px, calc(100vw - 16px)); }
   .chat-action-toast { right: 10px; bottom: max(12px, env(safe-area-inset-bottom)); }
+  .chat-action-toast.cadux-story-toast { right: 12px; left: 12px; bottom: max(82px, calc(env(safe-area-inset-bottom, 0px) + 76px)); }
 }
 
 .mobile-calls-toggle.is-active { background: var(--surface-3); color: var(--accent-text); }
@@ -3810,8 +3862,8 @@ body.cadux-lockscreen-call-only .message-context-menu {
   .conversation-create-panel.is-closing, .note-tile, .note-cloud, .note-modal,
   .call-incoming-banner, .call-incoming-avatar-stage .call-voice-ring, .call-action-btn, .call-action-circle,
   .call-ctrl-btn, .call-remote-video, .call-voice-ring, .call-stage-head, .call-secondary-ctrl,
-  .compact-rail-tab, .conversation-search-clear, .details-media-grid-btn .details-media-tile,
-  .google-sign-in, .app-rail-brand { animation: none !important; transition: none !important; transform: none !important; }
+  .sidebar-footer-btn, .conversation-search-clear, .details-media-grid-btn .details-media-tile,
+  .google-sign-in, .app-rail-brand, .media-attachment-frame, .media-glass-core, .media-glass-wave, .media-download-icon-btn { animation: none !important; transition: none !important; transform: none !important; }
 }
 
 /* Media Sharing MVP */
@@ -3924,44 +3976,271 @@ body.cadux-lockscreen-call-only .message-context-menu {
   flex-basis: 26px;
 }
 
-.media-bubble {
+.message-bubble.media-bubble,
+.message-bubble.media-bubble:hover,
+.message-bubble.media-bubble:focus,
+.message-bubble.media-bubble:active,
+.message-row.is-own .message-bubble.media-bubble,
+.message-row.is-own .message-bubble.media-bubble:hover,
+.message-row.is-own .message-bubble.media-bubble:focus,
+.message-row.is-own .message-bubble.media-bubble:active {
   display: grid;
-  gap: 8px;
-  max-width: min(360px, 78vw);
+  gap: 6px;
+  max-width: min(340px, 78vw);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.message-bubble.media-bubble.is-failed {
+  padding: 8px;
+  border: 1px solid #E35336;
+  border-radius: 15px;
+  background: color-mix(in srgb, #E35336 16%, var(--surface));
+}
+
+.media-attachment-frame {
+  position: relative;
+  overflow: hidden;
+  border: 2.5px solid #6E3421;
+  border-radius: 15px 15px 15px 5px;
+  background: var(--surface-2);
+  transition: transform 0.28s var(--ease), border-color 0.2s ease;
+}
+
+.message-row.is-own .media-attachment-frame {
+  border-radius: 15px 15px 5px 15px;
+}
+
+:root[data-theme="light"] .media-attachment-frame {
+  border-color: #5B2818;
+}
+
+.media-attachment-frame.is-media-visual {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.media-attachment-frame.is-compact {
+  min-width: min(232px, 68vw);
+  max-width: min(316px, 74vw);
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--surface) 88%, #481E14);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .media-attachment-frame.is-compact {
+  background: color-mix(in srgb, var(--surface) 95%, #6E321F);
+}
+
+.media-attachment-frame.is-compact.has-download-action {
+  padding-right: 52px;
+}
+
+.media-attachment-frame.is-compact.has-download-action .media-download-icon-btn {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.media-attachment-frame.is-compact.has-download-action .media-download-icon-btn:active {
+  transform: translateY(-50%) scale(0.91);
+}
+
+.media-attachment-frame.is-download-settled {
+  animation: cadux-media-settle 0.44s var(--ease);
+}
+
+@keyframes cadux-media-settle {
+  0% { transform: scale(1); }
+  40% { transform: translateY(-2px) scale(1.015); }
+  100% { transform: translateY(0) scale(1); }
 }
 
 .media-preview-btn {
   display: block;
   padding: 0;
-  border-radius: 10px;
+  border: 0;
+  border-radius: 0;
   overflow: hidden;
+  background: transparent;
   cursor: zoom-in;
 }
 
 .media-preview-img {
   display: block;
-  max-width: 100%;
-  max-height: 320px;
-  width: 100%;
-  border-radius: 10px;
-  object-fit: cover;
-  background: var(--surface-2);
+  width: auto;
+  max-width: min(292px, 70vw);
+  max-height: 360px;
+  height: auto;
+  border-radius: 0;
+  object-fit: contain;
+  background: transparent;
 }
 
 .media-video-wrap {
-  display: grid;
-  gap: 6px;
+  display: block;
 }
 
 .media-preview-video {
-  max-width: 100%;
-  max-height: 320px;
-  border-radius: 10px;
+  display: block;
+  width: 100%;
+  max-width: min(292px, 70vw);
+  max-height: 340px;
+  border-radius: 0;
   background: #000;
 }
 
-.media-expand-btn {
-  justify-self: end;
+.media-pending-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 112px;
+  padding: 16px;
+  text-align: center;
+  color: #FBF3F0;
+  background: radial-gradient(circle at 50% 45%, rgba(242, 97, 63, 0.11), rgba(36, 21, 17, 0.92) 74%);
+}
+
+:root[data-theme="light"] .media-pending-surface {
+  color: #201411;
+  background: radial-gradient(circle at 50% 45%, rgba(155, 57, 34, 0.08), rgba(238, 223, 217, 0.92) 74%);
+}
+
+.media-pending-glyph {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(251, 243, 240, 0.1);
+  color: var(--accent-text);
+}
+
+.media-pending-glyph .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.media-pending-meta {
+  max-width: 100%;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  opacity: 0.86;
+  overflow-wrap: anywhere;
+}
+
+.media-glass-breathe {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(155deg, rgba(251, 243, 240, 0.12), rgba(72, 30, 20, 0.20));
+  backdrop-filter: blur(8px) saturate(1.12);
+  -webkit-backdrop-filter: blur(8px) saturate(1.12);
+}
+
+:root[data-theme="light"] .media-glass-breathe {
+  background: linear-gradient(155deg, rgba(255, 254, 253, 0.34), rgba(110, 50, 31, 0.12));
+}
+
+.media-glass-core {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(135%, 240px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(251, 243, 240, 0.24) 0%, rgba(242, 97, 63, 0.08) 44%, transparent 72%);
+  transform-origin: center;
+  animation: cadux-glass-core-breathe 2.8s ease-in-out infinite;
+}
+
+.media-glass-wave {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(160%, 300px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, transparent 28%, rgba(251, 243, 240, 0.20) 48%, rgba(242, 97, 63, 0.08) 62%, transparent 76%);
+  transform-origin: center;
+  animation: cadux-glass-wave-expand 3.0s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+.media-glass-wave--inner {
+  animation-delay: 0s;
+}
+
+.media-glass-wave--outer {
+  animation-delay: 1.5s;
+}
+
+@keyframes cadux-glass-core-breathe {
+  0%, 100% {
+    opacity: 0.40;
+    transform: translate(-50%, -50%) scale(0.72);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1.02);
+  }
+}
+
+@keyframes cadux-glass-wave-expand {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.22);
+  }
+  30% {
+    opacity: 0.54;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.38);
+  }
+}
+
+.media-download-icon-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(251, 243, 240, 0.34);
+  border-radius: 50%;
+  background: rgba(20, 11, 9, 0.58);
+  color: #FBF3F0;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+  transition: transform 0.16s var(--ease), background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.media-download-icon-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.media-download-icon-btn:hover {
+  background: rgba(20, 11, 9, 0.8);
+  border-color: rgba(242, 97, 63, 0.75);
+}
+
+.media-download-icon-btn:active {
+  transform: scale(0.91);
 }
 
 .media-audio-card {
@@ -4021,7 +4300,9 @@ body.cadux-lockscreen-call-only .message-context-menu {
 }
 
 .media-doc-copy strong {
+  color: var(--text);
   font-size: 0.82rem;
+  font-weight: 580;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4064,9 +4345,20 @@ body.cadux-lockscreen-call-only .message-context-menu {
 
 .media-caption {
   margin: 0;
-  font-size: 0.86rem;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.84rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.message-row.is-own .media-caption {
+  border-color: #52170B;
+  background: #52170B;
+  color: #fff;
 }
 
 .media-status-chip {

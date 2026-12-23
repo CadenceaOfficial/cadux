@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
+import { extractGoogleProfileInfo } from "../firebase/auth";
+import { isValidGooglePhotoUrl } from "../domain/avatars";
 import { Icon } from "../components/Icon";
 import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
@@ -44,7 +46,7 @@ import {
 } from "../notifications/messageNotifications";
 import caduxLogo from "../../assets/cadux-logo.png";
 
-export type RailSection = "messages" | "calls" | "contacts" | "files";
+export type RailSection = "messages" | "calls" | "contacts";
 
 interface InAppNotificationBanner {
   id: string;
@@ -58,6 +60,7 @@ interface InAppNotificationBanner {
 interface AppShellContextValue {
   railSection: RailSection;
   setRailSection: (section: RailSection) => void;
+  showStoryComingSoon: () => void;
   isCompactViewport: boolean;
   avatar: string;
   profile: UserProfile | null;
@@ -99,6 +102,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [menuError, setMenuError] = useState("");
   const [switching, setSwitching] = useState(false);
   const [banners, setBanners] = useState<InAppNotificationBanner[]>([]);
+  const [storyNotice, setStoryNotice] = useState(false);
+  const storyNoticeTimer = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchingFromUid = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
@@ -562,9 +567,23 @@ export function AppFrame({ children }: { children: ReactNode }) {
     if (!isChatRoute) navigate(ROUTES.chat);
   }
 
+  function showStoryComingSoon() {
+    setStoryNotice(true);
+    if (storyNoticeTimer.current !== null) window.clearTimeout(storyNoticeTimer.current);
+    storyNoticeTimer.current = window.setTimeout(() => setStoryNotice(false), 3200);
+  }
+
+  useEffect(() => () => {
+    if (storyNoticeTimer.current !== null) window.clearTimeout(storyNoticeTimer.current);
+  }, []);
+
   const username = profile?.username ? `@${profile.username}` : "Choose username in Settings";
   const displayName = profile?.displayName || user?.displayName || "Cadux account";
   const avatar = profile?.accountStatus === "deleted" ? "⚪" : profile?.profileAvatar ?? "🙂";
+  const googlePhotoUrl = isValidGooglePhotoUrl(profile?.googlePhotoUrl)
+    ? profile.googlePhotoUrl
+    : extractGoogleProfileInfo(user).photoUrl ?? "";
+  const preferGoogleHeaderPhoto = Boolean(googlePhotoUrl) && profile?.accountStatus !== "deleted";
 
   const renderAccountMenu = () => (
     <div className="account-control" ref={menuRef}>
@@ -577,7 +596,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
         title="Account menu"
         aria-label="Open account menu"
       >
-        <AvatarBadge profile={profile} emoji={avatar} />
+        <AvatarBadge
+          profile={preferGoogleHeaderPhoto ? null : profile}
+          avatarSource={preferGoogleHeaderPhoto ? "google" : undefined}
+          googlePhotoUrl={preferGoogleHeaderPhoto ? googlePhotoUrl : undefined}
+          emoji={avatar}
+        />
       </button>
       {menuOpen && (
         <div className="account-menu-popover" role="menu" aria-label="Account menu">
@@ -604,6 +628,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const shellValue = useMemo<AppShellContextValue>(() => ({
     railSection,
     setRailSection,
+    showStoryComingSoon,
     isCompactViewport,
     avatar,
     profile,
@@ -661,14 +686,13 @@ export function AppFrame({ children }: { children: ReactNode }) {
               </button>
               <button
                 type="button"
-                className={`app-rail-link${isChatRoute && railSection === "files" ? " is-active" : ""}`}
-                onClick={() => selectRailSection("files")}
-                aria-label="Files"
-                aria-current={isChatRoute && railSection === "files" ? "page" : undefined}
-                title="Files"
-                data-tooltip="Files"
+                className="app-rail-link"
+                onClick={showStoryComingSoon}
+                aria-label="Story"
+                title="Story"
+                data-tooltip="Story"
               >
-                <Icon name="file" />
+                <Icon name="story" />
               </button>
             </nav>
             <div className="app-rail-bottom">
@@ -719,6 +743,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+            {storyNotice && (
+              <div className="chat-action-toast cadux-story-toast" role="status" aria-live="polite">
+                <Icon name="story" />
+                <span>Stories are coming in a future update.</span>
               </div>
             )}
           </div>

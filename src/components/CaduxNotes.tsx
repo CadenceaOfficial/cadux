@@ -133,10 +133,6 @@ export function CaduxNotesSection({
 
   return (
     <section className="cadux-notes" aria-label="Cadux Notes">
-      <div className="cadux-notes-head">
-        <h2>Cadux Notes</h2>
-      </div>
-
       {notesError && <p className="inline-error cadux-notes-error" role="alert">{notesError}</p>}
 
       <div className="cadux-notes-strip" role="list" aria-label="Connected notes">
