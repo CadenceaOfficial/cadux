@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { updateProfile } from "firebase/auth";
 import { Timestamp } from "firebase/firestore";
-import { accountDeletionEnabled, firebaseConfigError } from "../firebase/client";
+import { accountDeletionEnabled, activeFirebaseProjectId, firebaseConfigError } from "../firebase/client";
 import { CaduxTestModeBanner } from "../components/CaduxTestModeBanner";
 import { connectGoogleAccountForPhoto, extractGoogleProfileInfo, reauthenticateWithGoogle } from "../firebase/auth";
 import { deleteCaduxAccount } from "../firebase/account-deletion";
@@ -72,7 +72,32 @@ import { CaduxLoader } from "../components/CaduxLoader";
 import { CaduxNotesSection, type ConnectedNotePeer } from "../components/CaduxNotes";
 import { CallHistoryPanel } from "../components/CallHistoryPanel";
 import { EmojiPicker } from "../components/EmojiPicker";
+import {
+  DetailsSharedMediaSection,
+  MediaLightbox,
+  MediaMessageRow,
+  MediaUploadRow,
+  SharedFilesSidebarPanel,
+} from "../components/MediaComponents";
 import { StorageBackupSection } from "../components/StorageBackupSection";
+import { subscribeConversationMedia } from "../firebase/mediaFirestore";
+import { formatBytes, inferMediaCategoryFromMime, validateClientMediaFile, type MediaDownloadJob, type MediaMessage, type MediaUploadJob } from "../domain/media";
+import { resolveMediaWorkerBaseUrl } from "../media/mediaConfig";
+import { ensureMediaDeviceRegistered } from "../media/mediaDevice";
+import { deleteLocalMediaEntry, getLocalMediaEntry, saveOrOpenDownloadedMedia, type LocalMediaEntry } from "../media/mediaLocalStore";
+import {
+  cancelMediaUpload,
+  deleteMediaForEveryone,
+  dismissMediaUpload,
+  enqueueMediaDownload,
+  enqueueMediaUpload,
+  reconcilePendingConversationMedia,
+  retryMediaUpload,
+  subscribeDownloadJobs,
+  subscribeLocalMediaUpdates,
+  subscribeUploadJobs,
+  type QueuedMediaInput,
+} from "../media/mediaQueue";
 import { getArchivedMessagesForConversation } from "../backup/archiveStore";
 import type { BackedUpMessageRecord } from "../backup/backupTypes";
 import { useMediaMatches } from "../hooks/useMediaMatches";
@@ -89,6 +114,8 @@ import {
 } from "../notifications/messageNotifications";
 import {
   checkAndroidUpdate,
+  convertAndroidFileSrc,
+  enqueueAndroidBackgroundMediaSync,
   getAndroidAppInfo,
   getAndroidIncomingCallPermissionStatus,
   getAndroidBackgroundOperationStatus,
@@ -97,6 +124,8 @@ import {
   openAndroidFullScreenIntentSettings,
   openAndroidNotificationSettings,
   openAndroidBackgroundOperationSettings,
+  pickAndroidMedia,
+  syncAndroidMediaWorkerConfig,
   type AndroidIncomingCallPermissionStatus,
   type AndroidUpdateInfo,
 } from "../native/android";
@@ -1018,12 +1047,10 @@ function ConversationSidebar({ conversations, profiles, profileNames, profileAva
       )}
 
       {railSection === "files" && (
-        <div className="rail-section-panel">
-          <span className="rail-section-icon"><Icon name="file" /></span>
-          <h2>Shared files</h2>
-          <p>File attachments and shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>
-          <button className="btn btn--primary btn--sm" type="button" onClick={() => setRailSection("messages")}>Open Messages</button>
-        </div>
+        <SharedFilesSidebarPanel
+          userId={userId}
+          onBackToMessages={() => setRailSection("messages")}
+        />
       )}
 
       <div className="conversation-sidebar-user">
@@ -1357,7 +1384,7 @@ function NicknameEditor({ conversationId, memberId, value, onSave, onRemove }: {
   return <form className="nickname-editor" onSubmit={(event) => void save(event)}><label className="field-label" htmlFor={`nickname-${conversationId}-${memberId}`}>Your name for this member</label><div className="nickname-editor-row"><input id={`nickname-${conversationId}-${memberId}`} className="text-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={100} placeholder="Use their Cadux name" /><button className="btn btn--primary btn--sm" type="submit" disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save"}</button>{value && <button className="btn btn--ghost btn--sm" type="button" onClick={() => void remove()} disabled={busy}>Remove</button>}</div>{status && <p className="small-note" role="status">{status}</p>}</form>;
 }
 
-function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nicknames, conversationMuted, userId, open, isDrawer, onClose, onSearchThread, onDurationChange, onSaveNickname, onRemoveNickname }: {
+function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nicknames, conversationMuted, userId, open, isDrawer, mediaMessages, localMediaByKey, onOpenLightbox, onDownloadMedia, onClose, onSearchThread, onDurationChange, onSaveNickname, onRemoveNickname }: {
   conversation: ConversationItem;
   profiles: Record<string, UserProfile>;
   profileNames: Record<string, string>;
@@ -1367,6 +1394,10 @@ function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nic
   userId: string;
   open: boolean;
   isDrawer: boolean;
+  mediaMessages: MediaMessage[];
+  localMediaByKey: Record<string, LocalMediaEntry>;
+  onOpenLightbox: (entry: LocalMediaEntry, media: MediaMessage) => void;
+  onDownloadMedia: (media: MediaMessage) => void;
   onClose: () => void;
   onSearchThread: () => void;
   onDurationChange: (seconds: number) => void;
@@ -1532,28 +1563,21 @@ function ChatDetails({ conversation, profiles, profileNames, profileAvatars, nic
         </button>
         {pinnedExpanded && <p className="small-note details-row-note">No pinned messages in this conversation yet.</p>}
 
-        <button type="button" className="details-row details-row-btn" onClick={() => setMediaExpanded((value) => !value)} aria-expanded={mediaExpanded}>
-          <span className="details-row-label"><Icon name="image" />Shared media</span>
-          <span className="details-row-count">0</span>
-        </button>
-        <button
-          type="button"
-          className="details-media-grid details-media-grid-btn"
-          onClick={() => setMediaExpanded((value) => !value)}
-          aria-expanded={mediaExpanded}
-          aria-label="Shared media uploads status"
-        >
-          <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
-          <span className="details-media-tile" aria-hidden="true"><Icon name="file" /></span>
-          <span className="details-media-tile" aria-hidden="true"><Icon name="image" /></span>
-        </button>
-        {mediaExpanded && <p className="small-note details-row-note">Shared media uploads are unavailable until Cloud Storage is enabled and secured.</p>}
+        <DetailsSharedMediaSection
+          mediaMessages={mediaMessages}
+          localMediaByKey={localMediaByKey}
+          userId={userId}
+          mediaExpanded={mediaExpanded}
+          onToggleExpanded={() => setMediaExpanded((value) => !value)}
+          onOpenLightbox={onOpenLightbox}
+          onDownloadMedia={onDownloadMedia}
+        />
       </section>
 
       <section className="details-section"><h4>Members</h4><ul className="details-members">{members.map((member) => <li className="details-member" key={member.id}><AvatarBadge className="details-member-avatar" profile={member.profile} emoji={member.avatar} />{member.name}</li>)}</ul></section>
       <section className="details-section" ref={personalNamesRef}><h4>Personal names</h4><p className="small-note">Only you can see these names. They do not change anyone’s username or profile.</p>{conversation.memberIds.filter((id) => id !== userId).map((id) => <NicknameEditor key={id} conversationId={conversation.id} memberId={id} value={nicknames[id] ?? ""} onSave={onSaveNickname} onRemove={onRemoveNickname} />)}</section>
       <section className="details-section"><label htmlFor="disappearing-duration">Disappearing messages</label><select ref={disappearingRef} id="disappearing-duration" value={conversation.disappearingAfterSeconds} onChange={(event) => onDurationChange(Number(event.target.value))}><option value={0}>Off</option><option value={60}>After 1 minute</option><option value={3600}>After 1 hour</option><option value={86400}>After 24 hours</option><option value={604800}>After 7 days</option></select><p className="small-note">Expiry is enforced for direct reads, but expiring message history and sending are unavailable until a trusted expiry-aware reader is deployed. Physical removal requires a Firestore TTL policy and can be delayed.</p></section>
-      <div className="encryption-note"><Icon name="lock" /><span><strong>Member-protected conversation</strong><small>Server-side access via Firestore Rules. No end-to-end encryption; AES-256-GCM and Cloud KMS are not configured.</small></span></div>
+      <div className="encryption-note"><Icon name="lock" /><span><strong>Relay &amp; transport protection</strong><small>HTTPS transport and Backblaze SSE-B2 at rest with device-scoped media delivery. End-to-end encryption is planned for a future phase.</small></span></div>
     </aside>
   );
 
@@ -1670,7 +1694,25 @@ export function ChatPage() {
   const [headerNotice, setHeaderNotice] = useState("");
   const [threadSearchOpen, setThreadSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
-  const [attachNoticeOpen, setAttachNoticeOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [stagedAttachments, setStagedAttachments] = useState<Array<{
+    id: string;
+    input: QueuedMediaInput;
+    mediaCategory: "image" | "video" | "audio" | "document";
+    previewUrl?: string;
+    objectUrlToRevoke?: string;
+  }>>([]);
+  const [mediaMessages, setMediaMessages] = useState<MediaMessage[]>([]);
+  const [uploadJobs, setUploadJobs] = useState<MediaUploadJob[]>([]);
+  const [downloadJobs, setDownloadJobs] = useState<MediaDownloadJob[]>([]);
+  const [localMediaByKey, setLocalMediaByKey] = useState<Record<string, LocalMediaEntry>>({});
+  const [localCacheRevision, setLocalCacheRevision] = useState(0);
+  const [lightboxState, setLightboxState] = useState<{ entry: LocalMediaEntry; media: MediaMessage } | null>(null);
+  const [isDragOverThread, setIsDragOverThread] = useState(false);
+  const attachMenuWrapRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const stagedAttachmentsRef = useRef(stagedAttachments);
+  stagedAttachmentsRef.current = stagedAttachments;
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [memberStates, setMemberStates] = useState<Record<string, ConversationViewState>>({});
   const [authenticatedUnlockId, setAuthenticatedUnlockId] = useState<string | null>(null);
@@ -1868,6 +1910,66 @@ export function ChatPage() {
     if (!threadSearchOpen || !term) return mergedThreadMessages;
     return mergedThreadMessages.filter((message) => message.text.toLowerCase().includes(term));
   }, [threadSearch, threadSearchOpen, mergedThreadMessages]);
+  const displayedMediaMessages = useMemo(() => {
+    const activeUploadMediaIds = new Set(
+      uploadJobs
+        .filter((j) => j.conversationId === conversationId && j.mediaId && j.status !== "failed" && j.status !== "cancelled")
+        .map((j) => j.mediaId as string),
+    );
+    const term = threadSearch.trim().toLowerCase();
+    return mediaMessages.filter((media) => {
+      if (media.status === "uploading" && activeUploadMediaIds.has(media.mediaId)) {
+        return false;
+      }
+      if (!threadSearchOpen || !term) return true;
+      const name = (media.mediaMetadata?.fileName || "").toLowerCase();
+      const cap = (media.mediaMetadata?.caption || "").toLowerCase();
+      return name.includes(term) || cap.includes(term);
+    });
+  }, [mediaMessages, uploadJobs, conversationId, threadSearch, threadSearchOpen]);
+
+  const conversationUploadJobs = useMemo(() => {
+    if (!conversationId) return [];
+    const terminalMediaIds = new Set(
+      mediaMessages
+        .filter((m) => m.status !== "uploading")
+        .map((m) => m.mediaId),
+    );
+    const term = threadSearch.trim().toLowerCase();
+    return uploadJobs.filter((job) => {
+      if (job.conversationId !== conversationId) return false;
+      if (job.mediaId && terminalMediaIds.has(job.mediaId)) return false;
+      if (!threadSearchOpen || !term) return true;
+      return job.fileName.toLowerCase().includes(term) || (job.caption || "").toLowerCase().includes(term);
+    });
+  }, [uploadJobs, mediaMessages, conversationId, threadSearch, threadSearchOpen]);
+
+  const timelineItems = useMemo(() => {
+    type TimelineItem =
+      | { kind: "text"; sortMs: number; tieId: string; senderId: string; createdAt: Timestamp | null; message: ChatMessage }
+      | { kind: "media"; sortMs: number; tieId: string; senderId: string; createdAt: Timestamp | null; media: MediaMessage };
+
+    const items: TimelineItem[] = [
+      ...displayedMessages.map((message) => ({
+        kind: "text" as const,
+        sortMs: message.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER,
+        tieId: `msg:${message.id}`,
+        senderId: message.senderId,
+        createdAt: message.createdAt,
+        message,
+      })),
+      ...displayedMediaMessages.map((media) => ({
+        kind: "media" as const,
+        sortMs: media.createdAt?.toMillis?.() ?? Date.now(),
+        tieId: `media:${media.mediaId}`,
+        senderId: media.senderId,
+        createdAt: media.createdAt,
+        media,
+      })),
+    ];
+    return items.sort((a, b) => a.sortMs - b.sortMs || a.tieId.localeCompare(b.tieId));
+  }, [displayedMessages, displayedMediaMessages]);
+
   const displayedOutbox = useMemo(() => {
     const term = threadSearch.trim().toLowerCase();
     if (!threadSearchOpen || !term) return outboxForConversation;
@@ -1996,13 +2098,54 @@ export function ChatPage() {
     setHeaderNotice("");
     setThreadSearchOpen(false);
     setThreadSearch("");
-    setAttachNoticeOpen(false);
+    setAttachMenuOpen(false);
+    setLightboxState(null);
     setEmojiPickerOpen(false);
     setDetailsDrawerOpen(false);
     setReplyTarget(null);
     setHighlightedMessageId(null);
     setShowArchivedHistory(false);
   }, [conversationId]);
+
+  useEffect(() => () => {
+    for (const item of stagedAttachmentsRef.current) {
+      if (item.objectUrlToRevoke) URL.revokeObjectURL(item.objectUrlToRevoke);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setUploadJobs([]);
+      setDownloadJobs([]);
+      setLocalMediaByKey({});
+      return;
+    }
+    const unsubUp = subscribeUploadJobs(setUploadJobs);
+    const unsubDown = subscribeDownloadJobs(setDownloadJobs);
+    const unsubLocal = subscribeLocalMediaUpdates(() => setLocalCacheRevision((n) => n + 1));
+
+    if (resolveMediaWorkerBaseUrl()) {
+      void ensureMediaDeviceRegistered(user)
+        .then(({ deviceId }) => {
+          if (isAndroidNative()) {
+            return syncAndroidMediaWorkerConfig({
+              mediaWorkerUrl: resolveMediaWorkerBaseUrl(),
+              firebaseProjectId: activeFirebaseProjectId,
+              uid: user.uid,
+              deviceId,
+            });
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      unsubUp();
+      unsubDown();
+      unsubLocal();
+    };
+  }, [user]);
 
   const selectedId = selected?.id ?? "";
   const selectedDisappearingSeconds = selected?.disappearingAfterSeconds ?? 0;
@@ -2090,13 +2233,92 @@ export function ChatPage() {
     });
   }, [conversationId, selectedId, chatAccessRestricted]);
 
+  useEffect(() => {
+    if (!conversationId || !selectedId || chatAccessRestricted) {
+      setMediaMessages([]);
+      return;
+    }
+    return subscribeConversationMedia(conversationId, setMediaMessages, (caught) => {
+      if (import.meta.env.DEV) console.error("[cadux] media subscription failed", caught);
+    });
+  }, [conversationId, selectedId, chatAccessRestricted]);
+
+  useEffect(() => {
+    if (!user || !conversationId || !mediaMessages.length) {
+      if (!conversationId) setLocalMediaByKey({});
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const updates: Record<string, LocalMediaEntry> = {};
+      for (const media of mediaMessages) {
+        const key = `${user.uid}:${media.conversationId}:${media.mediaId}`;
+        if (media.status === "deleted_by_sender" || media.status === "aborted") {
+          await deleteLocalMediaEntry(user.uid, media.conversationId, media.mediaId);
+          continue;
+        }
+        const entry = await getLocalMediaEntry(user.uid, media.conversationId, media.mediaId);
+        if (entry) {
+          updates[key] = entry;
+        }
+      }
+      if (active) {
+        setLocalMediaByKey((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+    return () => { active = false; };
+  }, [user, conversationId, mediaMessages, localCacheRevision]);
+
+  useEffect(() => {
+    if (!user || !conversationId || chatAccessRestricted) return;
+    const runReconcile = () => {
+      if (mediaMessages.length) {
+        void reconcilePendingConversationMedia({ user, mediaItems: mediaMessages });
+      }
+      if (isAndroidNative()) {
+        void enqueueAndroidBackgroundMediaSync({ conversationId });
+      }
+    };
+    runReconcile();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") runReconcile();
+    };
+    window.addEventListener("online", runReconcile);
+    window.addEventListener("cadux:app-resume", runReconcile);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", runReconcile);
+      window.removeEventListener("cadux:app-resume", runReconcile);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, conversationId, chatAccessRestricted, mediaMessages]);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const close = (event: Event) => {
+      if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape") setAttachMenuOpen(false);
+      if (event.type === "pointerdown" && !attachMenuWrapRef.current?.contains(event.target as Node)) setAttachMenuOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", close);
+    };
+  }, [attachMenuOpen]);
+
   useLayoutEffect(() => {
     if (!selected || messagesConversationId !== selected.id || messageLoading) {
       if (!selected) lastRenderedMessage.current = { conversationId: "", messageId: null };
       return;
     }
-    const latest = displayedOutbox.at(-1)?.messageId ?? visibleMessages.at(-1)?.id ?? null;
-    const latestSenderId = displayedOutbox.length ? user?.uid : visibleMessages.at(-1)?.senderId;
+    const latest = displayedOutbox.at(-1)?.messageId
+      ?? conversationUploadJobs.at(-1)?.localId
+      ?? timelineItems.at(-1)?.tieId
+      ?? null;
+    const latestSenderId = displayedOutbox.length || conversationUploadJobs.length
+      ? user?.uid
+      : timelineItems.at(-1)?.senderId;
     const previous = lastRenderedMessage.current;
     const conversationChanged = previous.conversationId !== selected.id;
     if (conversationChanged) {
@@ -2127,7 +2349,7 @@ export function ChatPage() {
     }
     if (confirmedSentMessageAtLatest) pendingSendScroll.current = false;
     lastRenderedMessage.current = { conversationId: selected.id, messageId: latest };
-  }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, displayedOutbox, user?.uid]);
+  }, [selected?.id, messagesConversationId, messageLoading, visibleMessages, timelineItems, conversationUploadJobs, displayedOutbox, user?.uid]);
 
   useEffect(() => {
     if (!user || !selected || !selected.memberIds.includes(user.uid)
@@ -2348,9 +2570,173 @@ export function ChatPage() {
     if (user?.uid) removeOutboxMessage(user.uid, messageId);
   }
 
+  function stageWebFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    if (selected && selected.disappearingAfterSeconds > 0) {
+      setMessageError("Media cannot be sent while disappearing messages are enabled.");
+      return;
+    }
+    const nextItems: typeof stagedAttachments = [];
+    for (const file of files) {
+      const check = validateClientMediaFile({ name: file.name, type: file.type, size: file.size });
+      if (!check.ok) {
+        setMessageError(check.error);
+        continue;
+      }
+      const objectUrl = check.category === "image" || check.category === "video"
+        ? URL.createObjectURL(file)
+        : undefined;
+      nextItems.push({
+        id: `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        input: {
+          file,
+          fileName: file.name,
+          mimeType: check.mimeType,
+          sizeBytes: file.size,
+        },
+        mediaCategory: check.category,
+        previewUrl: objectUrl,
+        objectUrlToRevoke: objectUrl,
+      });
+    }
+    if (nextItems.length) {
+      setMessageError("");
+      setStagedAttachments((current) => [...current, ...nextItems].slice(0, 6));
+      composerRef.current?.focus({ preventScroll: true });
+    }
+  }
+
+  async function handleChooseMediaCategory(category: "all" | "image" | "video" | "audio" | "document") {
+    setAttachMenuOpen(false);
+    if (selected && selected.disappearingAfterSeconds > 0) {
+      setMessageError("Media cannot be sent while disappearing messages are enabled.");
+      return;
+    }
+    if (isAndroidNative()) {
+      try {
+        const picked = await pickAndroidMedia(category);
+        if (!picked || picked.cancelled || !picked.tempKey) return;
+        const sizeBytes = picked.sizeBytes ?? 0;
+        const fileName = picked.fileName || "attachment.bin";
+        const check = validateClientMediaFile({
+          name: fileName,
+          type: picked.mimeType || "application/octet-stream",
+          size: sizeBytes,
+        });
+        if (!check.ok) {
+          setMessageError(check.error);
+          return;
+        }
+        setMessageError("");
+        setStagedAttachments((current) => [
+          ...current,
+          {
+            id: `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+            input: {
+              fileName,
+              mimeType: check.mimeType,
+              sizeBytes,
+              sha256: picked.sha256,
+              width: picked.width ?? null,
+              height: picked.height ?? null,
+              durationMs: picked.durationMs ?? null,
+              androidTempKey: picked.tempKey,
+              androidPreviewPath: picked.filePath,
+            },
+            mediaCategory: inferMediaCategoryFromMime(check.mimeType, fileName),
+            previewUrl: picked.filePath ? convertAndroidFileSrc(picked.filePath) : undefined,
+          },
+        ].slice(0, 6));
+      } catch (caught) {
+        setMessageError(errorText(caught, "Could not select media."));
+      }
+      return;
+    }
+
+    const input = fileInputRef.current;
+    if (!input) return;
+    if (category === "image") input.accept = "image/*";
+    else if (category === "video") input.accept = "video/*";
+    else if (category === "audio") input.accept = "audio/*";
+    else if (category === "document") input.accept = ".pdf,.txt,.csv,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,text/plain";
+    else input.accept = "image/*,video/*,audio/*,.pdf,.txt,.csv,.json,.zip,.doc,.docx";
+    input.value = "";
+    input.click();
+  }
+
+  function removeStagedAttachment(id: string) {
+    setStagedAttachments((current) => {
+      const target = current.find((item) => item.id === id);
+      if (target?.objectUrlToRevoke) URL.revokeObjectURL(target.objectUrlToRevoke);
+      return current.filter((item) => item.id !== id);
+    });
+  }
+
+  function handleThreadDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!selected || chatAccessRestricted) return;
+    if (Array.from(event.dataTransfer.types).includes("Files")) {
+      event.preventDefault();
+      setIsDragOverThread(true);
+    }
+  }
+
+  function handleThreadDrop(event: DragEvent<HTMLDivElement>) {
+    setIsDragOverThread(false);
+    if (!selected || chatAccessRestricted) return;
+    const files = event.dataTransfer.files;
+    if (files?.length) {
+      event.preventDefault();
+      stageWebFiles(files);
+    }
+  }
+
+  async function handleDeleteMediaItem(media: MediaMessage) {
+    if (!user || !selected || media.senderId !== user.uid) return;
+    if (!window.confirm("Delete this media for everyone in the conversation?")) return;
+    try {
+      await deleteMediaForEveryone({ user, conversationId: media.conversationId, mediaId: media.mediaId });
+      await deleteLocalMediaEntry(user.uid, media.conversationId, media.mediaId);
+      setActionToast("Media deleted for everyone");
+    } catch (caught) {
+      setMessageError(errorText(caught, "Media could not be deleted."));
+    }
+  }
+
   function send(event?: FormEvent<HTMLFormElement>, forceKeepFocus = false) {
     event?.preventDefault();
-    if (!user || !conversationId || !draft.trim()) return;
+    if (!user || !conversationId) return;
+    if (stagedAttachments.length > 0) {
+      if (selected && selected.disappearingAfterSeconds > 0) {
+        setMessageError("Media cannot be sent while disappearing messages are enabled.");
+        return;
+      }
+      if (!resolveMediaWorkerBaseUrl()) {
+        setMessageError("Media upload service URL is not configured for this environment.");
+        return;
+      }
+      const captionText = draft.trim();
+      const pendingBatch = stagedAttachments;
+      setStagedAttachments([]);
+      setDraft("");
+      setAttachMenuOpen(false);
+      setMessageError("");
+      if (composerRef.current) composerRef.current.style.height = "";
+      pendingSendScroll.current = true;
+      pendingBatch.forEach((item, index) => {
+        if (item.objectUrlToRevoke) URL.revokeObjectURL(item.objectUrlToRevoke);
+        enqueueMediaUpload({
+          user,
+          conversationId,
+          input: {
+            ...item.input,
+            caption: index === 0 && captionText ? captionText : undefined,
+          },
+        });
+      });
+      return;
+    }
+    if (!draft.trim()) return;
     const submittedText = draft.trim();
     const submittedReply = replyTarget;
     const targetConversationId = conversationId;
@@ -2725,7 +3111,12 @@ export function ChatPage() {
             </div>
           ) : <>
           <div className={`chat-content-grid${showInlineDetails ? " is-details-open" : ""}`}>
-            <div className="chat-thread">
+            <div
+              className={`chat-thread${isDragOverThread ? " is-drag-over" : ""}`}
+              onDragOver={handleThreadDragOver}
+              onDragLeave={() => setIsDragOverThread(false)}
+              onDrop={handleThreadDrop}
+            >
               <div ref={messageListRef} className="message-list" role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions text" onScroll={(event) => {
                 const list = event.currentTarget;
                 const previousTop = lastMessageScrollTop.current;
@@ -2758,30 +3149,81 @@ export function ChatPage() {
                     </button>
                   </div>
                 )}
-                {!messageLoading && !displayedMessages.length && !displayedOutbox.length && (
+                {!messageLoading && !timelineItems.length && !conversationUploadJobs.length && !displayedOutbox.length && (
                   <div className="chat-empty">
                     <span className="empty-chat-icon"><Icon name="message" /></span>
                     <h2>{threadSearch.trim() ? "No matching messages." : "Start your conversation."}</h2>
-                    <p>{threadSearch.trim() ? "Try another search term or clear the filter." : "Messages are stored in Firebase and visible to conversation members."}</p>
+                    <p>{threadSearch.trim() ? "Try another search term or clear the filter." : "Messages and attachments are synced for conversation members."}</p>
                   </div>
                 )}
-                {displayedMessages.map((message, index) => {
-                  const previous = displayedMessages[index - 1];
-                  const next = displayedMessages[index + 1];
-                  const day = formatDayLabel(message.createdAt);
+                {timelineItems.map((item, index) => {
+                  const previous = timelineItems[index - 1];
+                  const next = timelineItems[index + 1];
+                  const day = formatDayLabel(item.createdAt);
                   const prevDay = previous ? formatDayLabel(previous.createdAt) : null;
                   const nextDay = next ? formatDayLabel(next.createdAt) : null;
                   const showDay = !previous || day.key !== prevDay?.key;
-                  const grouped = Boolean(!showDay && previous && previous.kind !== "system" && message.kind !== "system" && previous.senderId === message.senderId);
-                  const isLastInGroup = !next || next.kind === "system" || next.senderId !== message.senderId || nextDay?.key !== day.key;
-                  const senderId = message.senderId;
+                  const grouped = Boolean(
+                    !showDay
+                    && previous
+                    && previous.senderId === item.senderId
+                    && !(previous.kind === "text" && previous.message.kind === "system")
+                    && !(item.kind === "text" && item.message.kind === "system"),
+                  );
+                  const senderId = item.senderId;
                   const own = senderId === user?.uid;
-                  const seen = own ? isMessageSeenByPeer(message) : false;
                   const senderName = senderId === "deleted-account"
                     ? "Deleted Account"
                     : nicknames[senderId] || (profiles[senderId]?.username ? `@${profiles[senderId].username}` : profiles[senderId]?.displayName ?? archivedSenderNames[senderId] ?? peerNames[0] ?? "Cadux member");
+
+                  if (item.kind === "media") {
+                    const m = item.media;
+                    const localKey = `${user?.uid ?? ""}:${m.conversationId}:${m.mediaId}`;
+                    const dlKey = localKey;
+                    const dlJob = downloadJobs.find((j) => j.key === dlKey) ?? null;
+                    return (
+                      <div key={item.tieId} className="message-group-item">
+                        {showDay && <div className="thread-day"><span>{day.label}</span></div>}
+                        <MediaMessageRow
+                          media={m}
+                          own={own}
+                          senderName={senderName}
+                          senderAvatar={profiles[senderId]?.profileAvatar ?? "🙂"}
+                          senderProfile={profiles[senderId] ?? null}
+                          grouped={grouped}
+                          localEntry={localMediaByKey[localKey] ?? null}
+                          downloadJob={dlJob}
+                          clockLabel={formatClock(m.createdAt)}
+                          isoTimestamp={m.createdAt?.toDate?.().toISOString()}
+                          onDownload={(target) => {
+                            if (user) {
+                              void enqueueMediaDownload({ user, media: target }).catch((caught) => {
+                                setMessageError(errorText(caught, "Download failed."));
+                              });
+                            }
+                          }}
+                          onOpenLightbox={(entry, media) => setLightboxState({ entry, media })}
+                          onSaveOrOpen={(entry, mode) => {
+                            void saveOrOpenDownloadedMedia({
+                              ...entry,
+                              openExternally: mode === "open",
+                            }).then(() => {
+                              if (mode === "save") setActionToast("Saved to device");
+                            }).catch((caught) => {
+                              setMessageError(errorText(caught, "Could not open or save file."));
+                            });
+                          }}
+                          onDeleteForEveryone={(target) => void handleDeleteMediaItem(target)}
+                        />
+                      </div>
+                    );
+                  }
+
+                  const message = item.message;
+                  const isLastInGroup = !next || next.kind !== "text" || next.message.kind === "system" || next.senderId !== message.senderId || nextDay?.key !== day.key;
+                  const seen = own ? isMessageSeenByPeer(message) : false;
                   return (
-                    <div key={message.id} className="message-group-item">
+                    <div key={item.tieId} className="message-group-item">
                       {showDay && <div className="thread-day"><span>{day.label}</span></div>}
                       <MessageRow
                         message={message}
@@ -2801,6 +3243,17 @@ export function ChatPage() {
                     </div>
                   );
                 })}
+                {conversationUploadJobs.map((job) => (
+                  <div key={`upload-${job.localId}`} className="message-group-item">
+                    <MediaUploadRow
+                      job={job}
+                      grouped={false}
+                      onCancel={(localId) => cancelMediaUpload(localId)}
+                      onRetry={(localId) => retryMediaUpload(localId)}
+                      onDismiss={(localId) => dismissMediaUpload(localId)}
+                    />
+                  </div>
+                ))}
                 {displayedOutbox.map((item) => (
                   <div key={`outbox-${item.messageId}`} className="message-group-item">
                     <article id={`msg-${item.messageId}`} className={`message-row is-own is-outbox${item.status === "failed" ? " is-failed" : ""}`}>
@@ -2840,10 +3293,31 @@ export function ChatPage() {
               {messageError && <p className="inline-error chat-inline-feedback" role="alert">{messageError}</p>}
               {latestMessageError && <p className="inline-error chat-inline-feedback" role="alert">{latestMessageError}</p>}
               {durationError && <p className="inline-error chat-inline-feedback" role="alert">{durationError}</p>}
-              {attachNoticeOpen && (
-                <div className="file-sharing-status" role="status">
-                  <span>File sharing is unavailable until Cloud Storage is enabled and secured.</span>
-                  <button type="button" className="icon-button" onClick={() => setAttachNoticeOpen(false)} aria-label="Dismiss attachment notice"><Icon name="close" /></button>
+              {stagedAttachments.length > 0 && (
+                <div className="composer-media-tray" role="region" aria-label="Selected attachments">
+                  {stagedAttachments.map((item) => (
+                    <div key={item.id} className="composer-media-chip">
+                      {item.previewUrl && item.mediaCategory === "image" ? (
+                        <img src={item.previewUrl} alt={item.input.fileName} className="composer-media-thumb" />
+                      ) : (
+                        <span className="composer-media-icon">
+                          <Icon name={item.mediaCategory === "video" ? "video" : item.mediaCategory === "audio" ? "mic" : "file"} />
+                        </span>
+                      )}
+                      <div className="composer-media-copy">
+                        <strong>{item.input.fileName}</strong>
+                        <span>{formatBytes(item.input.sizeBytes)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-button composer-media-remove"
+                        onClick={() => removeStagedAttachment(item.id)}
+                        aria-label={`Remove ${item.input.fileName}`}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
               {replyTarget && (
@@ -2867,17 +3341,44 @@ export function ChatPage() {
                   </button>
                 </div>
               )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="sr-only"
+                onChange={(event) => {
+                  if (event.target.files?.length) stageWebFiles(event.target.files);
+                }}
+              />
               <form className="message-composer" onSubmit={(event) => void send(event)}>
-                <button
-                  className={`icon-button composer-attach${attachNoticeOpen ? " is-active" : ""}`}
-                  type="button"
-                  onClick={() => setAttachNoticeOpen((value) => !value)}
-                  aria-label="Attach file"
-                  title="Attach file"
-                  aria-expanded={attachNoticeOpen}
-                >
-                  <Icon name="plus" />
-                </button>
+                <div className="composer-attach-wrap" ref={attachMenuWrapRef}>
+                  {attachMenuOpen && (
+                    <div className="composer-attach-popover" role="menu" aria-label="Attach media">
+                      <button type="button" role="menuitem" onClick={() => void handleChooseMediaCategory("image")}>
+                        <Icon name="image" />Photos
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => void handleChooseMediaCategory("video")}>
+                        <Icon name="video" />Videos
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => void handleChooseMediaCategory("audio")}>
+                        <Icon name="mic" />Audio
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => void handleChooseMediaCategory("document")}>
+                        <Icon name="file" />Documents
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    className={`icon-button composer-attach${attachMenuOpen ? " is-active" : ""}`}
+                    type="button"
+                    onClick={() => setAttachMenuOpen((value) => !value)}
+                    aria-label="Attach file"
+                    title="Attach file"
+                    aria-expanded={attachMenuOpen}
+                  >
+                    <Icon name="plus" />
+                  </button>
+                </div>
                 <div className="composer-field" ref={emojiWrapRef}>
                   {emojiPickerOpen && (
                     <EmojiPicker userId={user?.uid ?? ""} onSelect={insertEmoji} />
@@ -2934,7 +3435,7 @@ export function ChatPage() {
                   ref={sendButtonRef}
                   className="send-message-button"
                   type="submit"
-                  disabled={!draft.trim() || selected.disappearingAfterSeconds > 0}
+                  disabled={(!draft.trim() && stagedAttachments.length === 0) || selected.disappearingAfterSeconds > 0}
                   onMouseDown={(event) => {
                     if (composerFocusedRef.current || document.activeElement === composerRef.current) {
                       preserveFocusOnSendRef.current = true;
@@ -2962,6 +3463,16 @@ export function ChatPage() {
                 userId={user?.uid ?? ""}
                 open={true}
                 isDrawer={false}
+                mediaMessages={mediaMessages}
+                localMediaByKey={localMediaByKey}
+                onOpenLightbox={(entry, media) => setLightboxState({ entry, media })}
+                onDownloadMedia={(media) => {
+                  if (user) {
+                    void enqueueMediaDownload({ user, media }).catch((caught) => {
+                      setMessageError(errorText(caught, "Download failed."));
+                    });
+                  }
+                }}
                 onClose={() => setDetailsDesktopOpen(false)}
                 onSearchThread={openThreadSearch}
                 onSaveNickname={saveNickname}
@@ -2981,6 +3492,16 @@ export function ChatPage() {
               userId={user?.uid ?? ""}
               open={true}
               isDrawer={true}
+              mediaMessages={mediaMessages}
+              localMediaByKey={localMediaByKey}
+              onOpenLightbox={(entry, media) => setLightboxState({ entry, media })}
+              onDownloadMedia={(media) => {
+                if (user) {
+                  void enqueueMediaDownload({ user, media }).catch((caught) => {
+                    setMessageError(errorText(caught, "Download failed."));
+                  });
+                }
+              }}
               onClose={() => setDetailsDrawerOpen(false)}
               onSearchThread={openThreadSearch}
               onSaveNickname={saveNickname}
@@ -2991,6 +3512,21 @@ export function ChatPage() {
           </>}
         </> : loading ? <div className="chat-no-selection"><CaduxLoader label="Loading conversations" /></div> : <div className="chat-no-selection"><span className="empty-chat-icon"><Icon name="message" /></span><h1>Your messages live here.</h1><p>{error || "Choose a conversation or start a new one."}</p>{error && <button className="btn btn--ghost" type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
       </section>
+      {lightboxState && (
+        <MediaLightbox
+          entry={lightboxState.entry}
+          onClose={() => setLightboxState(null)}
+          onSave={() => {
+            void saveOrOpenDownloadedMedia({ ...lightboxState.entry, openExternally: false })
+              .then(() => setActionToast("Saved to device"))
+              .catch((caught) => setMessageError(errorText(caught, "Could not save media.")));
+          }}
+          onOpenExternal={() => {
+            void saveOrOpenDownloadedMedia({ ...lightboxState.entry, openExternally: true })
+              .catch((caught) => setMessageError(errorText(caught, "Could not open media.")));
+          }}
+        />
+      )}
       {actionToast && <div className="chat-action-toast" role="status">{actionToast}</div>}
       {contextMenu && createPortal(<div className="message-context-menu" role="menu" aria-label="Message actions" style={{ left: contextMenu.left, top: contextMenu.top }}>
         <button type="button" role="menuitem" onClick={() => startReply(contextMenu.message)}><Icon name="reply" />Reply</button>

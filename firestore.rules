@@ -678,6 +678,92 @@ service cloud.firestore {
           ]);
         allow delete: if false;
       }
+
+      // Cadux Media messages: shared non-E2EE MVP (`cadux-media-transport-v1`, `mediaMetadata`)
+      // and future E2EE (`cadux-media-e2ee-v1`, `encryptedMetadata`) media metadata.
+      // Only cadux-media-worker (via Service Account REST API) creates,
+      // transitions, or purges mediaMessages and updates conversation.lastMedia.
+      // Assumed Data Model (conversations/{conversationId}/mediaMessages/{mediaId}):
+      //   - mediaId: string (required, immutable)
+      //   - conversationId: string (required, immutable)
+      //   - senderId: string (required, immutable)
+      //   - mediaCategory: string (required, 'image' | 'video' | 'audio' | 'document')
+      //   - mimeType: optional string (set in transport MVP)
+      //   - mediaMetadata: map or optional ({ fileName, mimeType, caption?, durationMs?, width?, height? })
+      //   - encryptedMetadata: map or null ({ ivB64: string, ciphertextB64: string })
+      //   - plaintextSizeBytes: int (required)
+      //   - encryptedSizeBytes: int (required)
+      //   - chunkSizeBytes: int (required)
+      //   - partCount: int (required)
+      //   - ciphertextSha256: string (required)
+      //   - plaintextSha256: string (required)
+      //   - encryptionHeader: map ({ version, payloadCipher, keyWrapAlg, baseNonceB64 })
+      //   - targetUids: list<string> (required)
+      //   - pendingDeviceCount: int (required)
+      //   - status: string (required, 'uploading' | 'available' | 'purging' | 'deleted_by_sender' | 'purged' | 'expired' | 'aborted')
+      //   - createdAt: timestamp (required, immutable)
+      //   - expiresAt: timestamp (required)
+      //   - purgedAt: timestamp or null
+      match /mediaMessages/{mediaId} {
+        allow get: if signedIn()
+          && isEligible(request.auth.uid)
+          && isConversationMember(conversationId);
+        allow list: if signedIn()
+          && isEligible(request.auth.uid)
+          && isConversationMember(conversationId)
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create, update, delete: if false;
+
+        // Per-device / recovery / awaiting-key wrapped FEK delivery records.
+        // Strictly scoped to the recipient UID so conversation members cannot
+        // read peers' wrapped keys or probe whether a peer has a specific deviceId.
+        // Assumed Data Model (conversations/{conversationId}/mediaMessages/{mediaId}/deviceDeliveries/{targetKey}):
+        //   - targetKey: string (required, immutable, '<uid>:<deviceIdOrMarker>')
+        //   - targetHandle: string or null
+        //   - uid: string (required, immutable)
+        //   - deviceId: string (required, immutable)
+        //   - platform: string (required)
+        //   - isSenderSyncCopy: bool (required)
+        //   - isRecoveryTarget: bool (required)
+        //   - status: string (required)
+        //   - wrappedKey: map or null (cleared to null on ack/purge/expiry)
+        //   - createdAt: timestamp (required, immutable)
+        //   - ackedAt: timestamp or null
+        //   - prunedReason: string or null
+        //   - updatedAt: timestamp (required)
+        match /deviceDeliveries/{targetKey} {
+          allow get: if signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId)
+            && ((resource != null && resource.data.uid == request.auth.uid)
+              || (resource == null
+                && targetKey.size() > request.auth.uid.size()
+                && targetKey[0:request.auth.uid.size() + 1] == request.auth.uid + ':'));
+          allow list: if signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId)
+            && resource.data.uid == request.auth.uid
+            && request.query.limit is int
+            && request.query.limit > 0
+            && request.query.limit <= 100;
+          allow create, update, delete: if false;
+        }
+      }
+    }
+
+    // Collection-group read for authenticated offline-sync startup queries
+    // across conversations. Scoped strictly to documents owned by request.auth.uid.
+    match /{path=**}/deviceDeliveries/{targetKey} {
+      allow get: if false;
+      allow list: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.uid == request.auth.uid
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 100;
+      allow write: if false;
     }
 
     // Cadux Notes: short status notes readable by authenticated accounts while
@@ -864,6 +950,41 @@ service cloud.firestore {
         && tokenId.matches('^[a-f0-9]{16,64}$')
         && isValidNotificationToken(request.resource.data);
       allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Per-user registered media E2EE devices, strictly managed by cadux-media-worker.
+    // Assumed Data Model (users/{userId}/devices/{deviceId}):
+    //   - deviceId, targetHandle, uid, platform, deviceLabel, fcmTokenHash,
+    //     publicKeyAlgorithm, publicKeySpkiB64, identityKeyAlgorithm,
+    //     identityKeySpkiB64, identityKeyFingerprint, peerCertificate,
+    //     keySignatureB64, keyVersion, status, createdAt, lastActiveAt, updatedAt
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if signedIn()
+        && isEligible(userId)
+        && !deviceId.matches('(?s)^__.*__$');
+      allow list: if signedIn()
+        && isEligible(userId)
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 50;
+      allow create, update, delete: if false;
+    }
+
+    // Per-user media recovery public key metadata, strictly managed by cadux-media-worker.
+    // Assumed Data Model (users/{userId}/mediaRecovery/{docId}):
+    //   - uid, keyVersion, recoveryPublicKeySpkiB64, identityKeySpkiB64,
+    //     identityKeyFingerprint, peerCertificate, keySignatureB64,
+    //     authorizingDeviceId, updatedAt
+    match /users/{userId}/mediaRecovery/{docId} {
+      allow get: if signedIn()
+        && isEligible(userId)
+        && docId == 'current';
+      allow list, create, update, delete: if false;
+    }
+
+    // Ephemeral cryptographic registration/recovery challenges; strictly Worker-only.
+    match /users/{userId}/mediaChallenges/{challengeId} {
+      allow read, write: if false;
     }
 
     // 1:1 WebRTC calling signalling and immutable call-history records.
@@ -1156,6 +1277,41 @@ service cloud.firestore {
           && resource.data.callId == callId;
         allow delete: if false;
       }
+    }
+
+    // Internal Worker-only media state, target-handle lookup, lifecycle queues,
+    // dead-letter diagnostics, cron checkpoints, and account-deletion jobs.
+    // Direct client access is strictly denied; accessed only via Service Account REST API.
+    match /media_internal_state/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_target_handles/{targetHandle} {
+      allow read, write: if false;
+    }
+
+    match /media_expiry_queue/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_upload_timeouts/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_purge_jobs/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_dead_letter/{docId} {
+      allow read, write: if false;
+    }
+
+    match /media_cron_checkpoints/{docId} {
+      allow read, write: if false;
+    }
+
+    match /account_deletion_jobs/{userId} {
+      allow read, write: if false;
     }
 
     // Storage uploads and account-deletion requests require services that have

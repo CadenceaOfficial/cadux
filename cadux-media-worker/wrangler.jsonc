@@ -1,0 +1,188 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cadux-media-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "alias": {
+    "@aws-sdk/xml-builder": "./src/awsXmlBuilder.ts"
+  },
+  "workers_dev": true,
+  "placement": {
+    "mode": "smart"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
+  "secrets": {
+    "required": [
+      "B2_APPLICATION_KEY_ID",
+      "B2_APPLICATION_KEY",
+      "FIREBASE_SERVICE_ACCOUNT_JSON"
+    ]
+  },
+  "vars": {
+    "B2_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+    "B2_BUCKET": "cadux-media-temp",
+    "B2_REGION": "us-east-005",
+    "B2_PREFIX": "tmp/",
+    "FIREBASE_PROJECT_ID": "cadux-22a5d",
+    "ALLOWED_ORIGINS": "https://cadenceaofficial.github.io,https://cadux-22a5d.web.app,https://cadux-22a5d.firebaseapp.com,https://localhost,capacitor://localhost",
+    "MEDIA_MAX_FILE_BYTES": "52428800",
+    "MEDIA_CHUNK_BYTES": "5242880",
+    "MEDIA_RETENTION_SECONDS": "604800",
+    "MEDIA_UPLOAD_ABANDON_SECONDS": "86400",
+    "MEDIA_DEVICE_STALE_SECONDS": "2592000",
+    "MEDIA_PRESIGN_UPLOAD_TTL_SECONDS": "900",
+    "MEDIA_PRESIGN_DOWNLOAD_TTL_SECONDS": "300"
+  },
+  "env": {
+    "development": {
+      "name": "cadux-media-worker-dev",
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        }
+      },
+      "triggers": {
+        "crons": []
+      },
+      "secrets": {
+        "required": [
+          "B2_APPLICATION_KEY_ID",
+          "B2_APPLICATION_KEY",
+          "FIREBASE_SERVICE_ACCOUNT_JSON"
+        ]
+      },
+      "vars": {
+        "B2_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+        "B2_BUCKET": "cadux-media-dev",
+        "B2_REGION": "us-east-005",
+        "B2_PREFIX": "tmp/",
+        "FIREBASE_PROJECT_ID": "demo-cadux-22a5d",
+        "ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173,https://localhost,capacitor://localhost",
+        "ALLOW_LOCALHOST_ORIGINS": "true",
+        "ENFORCE_AUTH_REVOCATION_CHECK": "false",
+        "MEDIA_MAX_FILE_BYTES": "52428800",
+        "MEDIA_CHUNK_BYTES": "5242880",
+        "MEDIA_RETENTION_SECONDS": "604800",
+        "MEDIA_UPLOAD_ABANDON_SECONDS": "86400",
+        "MEDIA_DEVICE_STALE_SECONDS": "2592000",
+        "MEDIA_PRESIGN_UPLOAD_TTL_SECONDS": "900",
+        "MEDIA_PRESIGN_DOWNLOAD_TTL_SECONDS": "300",
+        "MEDIA_CRON_MAX_ITEMS_PER_PHASE": "10",
+        "MEDIA_CRON_SUBREQUEST_BUDGET": "40"
+      }
+    },
+    "staging": {
+      "name": "cadux-media-worker-staging",
+      "placement": {
+        "mode": "smart"
+      },
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        }
+      },
+      "triggers": {
+        "crons": ["*/15 * * * *"]
+      },
+      "secrets": {
+        "required": [
+          "B2_APPLICATION_KEY_ID",
+          "B2_APPLICATION_KEY",
+          "FIREBASE_SERVICE_ACCOUNT_JSON"
+        ]
+      },
+      "vars": {
+        "B2_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+        "B2_BUCKET": "cadux-media-staging",
+        "B2_REGION": "us-east-005",
+        "B2_PREFIX": "tmp/",
+        "FIREBASE_PROJECT_ID": "cadux-staging",
+        "ALLOWED_ORIGINS": "https://cadux-staging.web.app,https://cadux-staging.firebaseapp.com,https://localhost,capacitor://localhost",
+        "ALLOW_LOCALHOST_ORIGINS": "true",
+        "ENFORCE_AUTH_REVOCATION_CHECK": "true",
+        "MEDIA_MAX_FILE_BYTES": "52428800",
+        "MEDIA_CHUNK_BYTES": "5242880",
+        "MEDIA_RETENTION_SECONDS": "604800",
+        "MEDIA_UPLOAD_ABANDON_SECONDS": "86400",
+        "MEDIA_DEVICE_STALE_SECONDS": "2592000",
+        "MEDIA_PRESIGN_UPLOAD_TTL_SECONDS": "900",
+        "MEDIA_PRESIGN_DOWNLOAD_TTL_SECONDS": "300",
+        // Conservative default fits Cloudflare Workers Free (50 subrequests). Increase to 50 / 800 on Workers Paid.
+        "MEDIA_CRON_MAX_ITEMS_PER_PHASE": "10",
+        "MEDIA_CRON_SUBREQUEST_BUDGET": "40"
+      }
+    },
+    "production": {
+      "name": "cadux-media-worker",
+      "placement": {
+        "mode": "smart"
+      },
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
+      },
+      "triggers": {
+        "crons": ["*/15 * * * *"]
+      },
+      "secrets": {
+        "required": [
+          "B2_APPLICATION_KEY_ID",
+          "B2_APPLICATION_KEY",
+          "FIREBASE_SERVICE_ACCOUNT_JSON"
+        ]
+      },
+      "vars": {
+        "B2_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+        "B2_BUCKET": "cadux-media-temp",
+        "B2_REGION": "us-east-005",
+        "B2_PREFIX": "tmp/",
+        "FIREBASE_PROJECT_ID": "cadux-22a5d",
+        "ALLOWED_ORIGINS": "https://cadenceaofficial.github.io,https://cadux-22a5d.web.app,https://cadux-22a5d.firebaseapp.com,https://localhost,capacitor://localhost",
+        "ENFORCE_AUTH_REVOCATION_CHECK": "true",
+        "MEDIA_MAX_FILE_BYTES": "52428800",
+        "MEDIA_CHUNK_BYTES": "5242880",
+        "MEDIA_RETENTION_SECONDS": "604800",
+        "MEDIA_UPLOAD_ABANDON_SECONDS": "86400",
+        "MEDIA_DEVICE_STALE_SECONDS": "2592000",
+        "MEDIA_PRESIGN_UPLOAD_TTL_SECONDS": "900",
+        "MEDIA_PRESIGN_DOWNLOAD_TTL_SECONDS": "300",
+        // Conservative default fits Cloudflare Workers Free (50 subrequests). Increase to 50 / 800 on Workers Paid.
+        "MEDIA_CRON_MAX_ITEMS_PER_PHASE": "10",
+        "MEDIA_CRON_SUBREQUEST_BUDGET": "40"
+      }
+    }
+  }
+}

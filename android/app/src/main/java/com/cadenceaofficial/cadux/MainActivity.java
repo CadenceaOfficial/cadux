@@ -132,6 +132,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CaduxNotificationsPlugin.class);
         registerPlugin(CaduxCallsPlugin.class);
         registerPlugin(CaduxDrivePlugin.class);
+        registerPlugin(CaduxMediaPlugin.class);
         webRtcPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestMultiplePermissions(),
             ignored -> resolvePendingWebRtcPermissionRequest()

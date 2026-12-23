@@ -54,13 +54,21 @@ export const firebaseConfigMissing = emulatorRequested || emulatorConflictError
   ? []
   : productionConfigFields.filter(([, value]) => !value).map(([name]) => name);
 
+const isAllowedFirebaseProjectId = (projectId: string): boolean => {
+  if (projectId === "cadux-22a5d") return true;
+  if (projectId === "cadux-staging" && !isProductionReleaseTarget && !isHostedProductionHostname) {
+    return true;
+  }
+  return false;
+};
+
 export const firebaseConfigError = emulatorConflictError
   ? emulatorConflictError
   : emulatorRequested
     ? null
     : firebaseConfigMissing.length > 0
       ? `Missing Firebase web configuration: ${firebaseConfigMissing.join(", ")}`
-      : productionConfig.projectId !== "cadux-22a5d"
+      : !isAllowedFirebaseProjectId(productionConfig.projectId)
         ? "Firebase initialization refused: this app is configured only for the supplied cadux-22a5d project."
         : null;
 

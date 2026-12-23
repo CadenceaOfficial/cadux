@@ -1,0 +1,30 @@
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": [
+        "https://cadenceaofficial.github.io",
+        "https://cadux-22a5d.web.app",
+        "https://cadux-22a5d.firebaseapp.com",
+        "https://localhost"
+      ],
+      "AllowedMethods": ["GET", "HEAD", "PUT"],
+      "AllowedHeaders": [
+        "content-type",
+        "content-length",
+        "x-amz-server-side-encryption",
+        "x-amz-date",
+        "x-amz-content-sha256",
+        "authorization"
+      ],
+      "ExposeHeaders": [
+        "ETag",
+        "Content-Length",
+        "Content-Range",
+        "x-amz-version-id",
+        "x-amz-server-side-encryption",
+        "x-amz-request-id"
+      ],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}

@@ -82,6 +82,11 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
             return;
         }
 
+        if ("media_available".equals(type)) {
+            handleMediaAvailablePush(context, prefs, data);
+            return;
+        }
+
         handleMessagePush(context, prefs, data);
     }
 
@@ -212,6 +217,52 @@ public class CaduxFirebaseMessagingService extends FirebaseMessagingService {
             conversationId,
             senderName.isEmpty() ? "Cadux" : senderName,
             conversationTitle.isEmpty() ? senderName : conversationTitle,
+            body,
+            isGroup
+        );
+    }
+
+    private static void handleMediaAvailablePush(Context context, SharedPreferences prefs, Map<String, String> data) {
+        String recipientUid = safe(data.get("recipientUid"));
+        String signedInUid = safe(prefs.getString("uid", ""));
+        if (signedInUid.isEmpty() || (!recipientUid.isEmpty() && !signedInUid.equals(recipientUid))) {
+            return;
+        }
+
+        String conversationId = safe(data.get("conversationId"));
+        String mediaId = safe(data.get("mediaId"));
+        String senderId = safe(data.get("senderId"));
+        String mediaCategory = safe(data.get("mediaCategory"));
+        String conversationTitle = safe(data.get("conversationTitle"));
+        boolean isGroup = "true".equals(data.get("isGroup"));
+
+        if (!conversationId.isEmpty() && isConversationMuted(prefs, conversationId)) {
+            return;
+        }
+
+        // Always wake WorkManager to reconcile pending media deliveries even when push metadata is redacted.
+        CaduxMediaPlugin.scheduleBackgroundSync(context, conversationId, mediaId);
+
+        if (conversationId.isEmpty() || (!senderId.isEmpty() && signedInUid.equals(senderId))) {
+            return;
+        }
+        if (!mediaId.isEmpty()) {
+            String prev = prefs.getString("notified_media_" + conversationId, "");
+            if (mediaId.equals(prev)) {
+                return;
+            }
+            prefs.edit().putString("notified_media_" + conversationId, mediaId).apply();
+        }
+
+        boolean allowPreview = prefs.getBoolean("showMessagePreview", true)
+            && !"false".equals(data.get("showPreview"));
+        String body = CaduxMediaStore.formatMediaNotificationBody("", mediaCategory, allowPreview);
+        String senderLabel = !conversationTitle.isEmpty() ? conversationTitle : "Cadux";
+        CaduxNotificationsPlugin.postMessageNotification(
+            context,
+            conversationId,
+            senderLabel,
+            conversationTitle.isEmpty() ? senderLabel : conversationTitle,
             body,
             isGroup
         );

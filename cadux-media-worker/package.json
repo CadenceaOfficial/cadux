@@ -1,0 +1,27 @@
+{
+  "name": "cadux-media-worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --env development",
+    "dev:staging": "wrangler dev --env staging",
+    "deploy:dev:dry-run": "wrangler deploy --dry-run --env development",
+    "deploy:dry-run": "wrangler deploy --dry-run --env staging",
+    "deploy:prod:dry-run": "wrangler deploy --dry-run --env production",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:staging": "vitest run --config vitest.staging.config.ts",
+    "test:rules:staging": "npx --prefix .. firebase-tools emulators:exec --config firebase.staging.json --project demo-cadux-staging --only firestore \"vitest run --config vitest.staging.rules.config.ts\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.0.0",
+    "@aws-sdk/s3-request-presigner": "^3.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "wrangler": "^4.115.0",
+    "vitest": "^5.1.2"
+  }
+}

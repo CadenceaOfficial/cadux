@@ -15,6 +15,8 @@ public class CaduxUpdaterTest {
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.0", "V0.9") > 0);
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.0", "V0.10") > 0);
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.4", "1.3") > 0);
+        assertTrue(CaduxUpdaterPlugin.compareVersions("v1.8", "1.7") > 0);
+        assertTrue(CaduxUpdaterPlugin.compareVersions("v1.8", "V0.9") > 0);
         assertEquals(0, CaduxUpdaterPlugin.compareVersions("v1.0", "1.0"));
         assertEquals(0, CaduxUpdaterPlugin.compareVersions("V0.5", "v0.5"));
         assertTrue(CaduxUpdaterPlugin.compareVersions("V0.3", "V0.5") < 0);

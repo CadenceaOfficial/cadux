@@ -16,6 +16,8 @@ crypto-mls/target/
 crypto-signal/target/
 cloudflare-worker/.wrangler/
 cloudflare-worker/node_modules/
+cadux-media-worker/.wrangler/
+cadux-media-worker/node_modules/
 node_modules/
 .venv/
 *.log
@@ -28,6 +30,10 @@ cloudflare-worker/.env
 cloudflare-worker/.env.*
 cloudflare-worker/.dev.vars
 cloudflare-worker/.dev.vars.*
+cadux-media-worker/.env
+cadux-media-worker/.env.*
+cadux-media-worker/.dev.vars
+cadux-media-worker/.dev.vars.*
 *firebase-adminsdk*.json
 *service-account*.json
 !.env.example
@@ -45,6 +51,7 @@ desktop.ini
 *.aab
 *.jks
 *.keystore
+release-artifacts/
 keystore.properties
 google-services.json
 android/app/google-services.json

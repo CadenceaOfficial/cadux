@@ -124,12 +124,16 @@ jobs:
           printf '%s' "$CADUX_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 -d > android/app/google-services.json
           node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("android/app/google-services.json","utf8")); if(c.project_info?.project_id!=="cadux-22a5d" || !c.client?.some(x=>x.client_info?.android_client_info?.package_name==="com.cadenceaofficial.cadux")){process.exit(2)}'
           npm run android:sync
-          if grep -rqE "demo-cadux-22a5d|cadux-emulator|127\.0\.0\.1:9099|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
-            echo "::error::Production APK bundle unexpectedly retained emulator code or TEST MODE text."
+          if grep -rqE "demo-cadux-22a5d|cadux-emulator|cadux-staging\.firebaseapp\.com|cadux-staging\.web\.app|cadux-media-worker-staging|127\.0\.0\.1:9099|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
+            echo "::error::Production APK bundle unexpectedly retained emulator or staging references."
             exit 1
           fi
           if ! grep -rq "cadux-22a5d" android/app/src/main/assets/public/assets/*.js; then
             echo "::error::Production APK bundle does not reference production project cadux-22a5d."
+            exit 1
+          fi
+          if ! grep -rq "cadux-media-worker\.cadenceaofficial-ai\.workers\.dev" android/app/src/main/assets/public/assets/*.js; then
+            echo "::error::Production APK bundle does not reference production Media Worker."
             exit 1
           fi
         env:
@@ -144,6 +148,7 @@ jobs:
           VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
           VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
           VITE_PUSH_WORKER_URL: ${{ vars.VITE_PUSH_WORKER_URL }}
+          VITE_MEDIA_WORKER_URL: ${{ vars.VITE_MEDIA_WORKER_URL || 'https://cadux-media-worker.cadenceaofficial-ai.workers.dev' }}
           VITE_ACCOUNT_DELETION_ENABLED: ${{ vars.VITE_ACCOUNT_DELETION_ENABLED || 'false' }}
           CADUX_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.CADUX_GOOGLE_SERVICES_JSON_BASE64 }}
 

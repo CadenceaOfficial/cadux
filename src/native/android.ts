@@ -220,12 +220,127 @@ interface CaduxDrivePlugin {
   }): Promise<void>;
 }
 
+export interface AndroidPickedMediaFile {
+  cancelled?: boolean;
+  tempKey?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  filePath?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+}
+
+export interface AndroidLocalMediaInfo {
+  exists: boolean;
+  filePath?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  mediaCategory?: string;
+}
+
+export interface AndroidMediaTransferProgress {
+  transferId: string;
+  bytesTransferred: number;
+  totalBytes: number;
+}
+
+interface CaduxMediaPlugin {
+  pickMedia(options: { category: "all" | "image" | "video" | "audio" | "document" }): Promise<AndroidPickedMediaFile>;
+  saveUploadedTempToLocalStore(options: {
+    uid: string;
+    conversationId: string;
+    mediaId: string;
+    tempKey: string;
+    fileName: string;
+    mimeType: string;
+    mediaCategory: string;
+    sha256: string;
+  }): Promise<{ filePath: string; sizeBytes: number }>;
+  saveBase64ToLocalStore(options: {
+    uid: string;
+    conversationId: string;
+    mediaId: string;
+    base64Data: string;
+    fileName: string;
+    mimeType: string;
+    mediaCategory: string;
+    sha256: string;
+  }): Promise<{ filePath: string; sizeBytes: number }>;
+  getLocalMediaInfo(options: { uid: string; conversationId: string; mediaId: string }): Promise<AndroidLocalMediaInfo>;
+  listLocalMedia(options: { uid: string }): Promise<{
+    entries: Array<{
+      uid: string;
+      conversationId: string;
+      mediaId: string;
+      filePath: string;
+      fileName: string;
+      mimeType: string;
+      mediaCategory: string;
+      sizeBytes: number;
+      sha256: string;
+      savedAtMs: number;
+    }>;
+  }>;
+  uploadPresignedPart(options: {
+    transferId: string;
+    tempKey: string;
+    url: string;
+    offset: number;
+    length: number;
+    headers?: Record<string, string>;
+  }): Promise<{ eTag: string; status: number }>;
+  downloadPresignedToLocal(options: {
+    transferId: string;
+    uid: string;
+    conversationId: string;
+    mediaId: string;
+    url: string;
+    expectedSha256: string;
+    expectedSizeBytes: number;
+    fileName: string;
+    mimeType: string;
+    mediaCategory: string;
+  }): Promise<{ filePath: string; sizeBytes: number }>;
+  cancelTransfer(options: { transferId: string }): Promise<void>;
+  openMediaExternally(options: {
+    uid: string;
+    conversationId: string;
+    mediaId: string;
+    fileName: string;
+    mimeType: string;
+  }): Promise<void>;
+  saveMediaToDownloads(options: {
+    uid: string;
+    conversationId: string;
+    mediaId: string;
+    fileName: string;
+    mimeType: string;
+  }): Promise<{ saved: boolean }>;
+  deleteLocalMedia(options: { uid: string; conversationId: string; mediaId: string }): Promise<void>;
+  syncMediaWorkerConfig(options: {
+    mediaWorkerUrl: string;
+    firebaseProjectId: string;
+    uid: string;
+    deviceId: string;
+  }): Promise<void>;
+  enqueueBackgroundMediaSync(options?: { conversationId?: string; mediaId?: string }): Promise<void>;
+  addListener(
+    eventName: "mediaTransferProgress",
+    listenerFunc: (data: AndroidMediaTransferProgress) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
 const CaduxAuth = registerPlugin<CaduxAuthPlugin>("CaduxAuth");
 const CaduxNative = registerPlugin<CaduxNativePlugin>("CaduxNative");
 const CaduxUpdater = registerPlugin<CaduxUpdaterPlugin>("CaduxUpdater");
 const CaduxNotifications = registerPlugin<CaduxNotificationsPlugin>("CaduxNotifications");
 const CaduxCalls = registerPlugin<CaduxCallsPlugin>("CaduxCalls");
 const CaduxDrive = registerPlugin<CaduxDrivePlugin>("CaduxDrive");
+const CaduxMedia = registerPlugin<CaduxMediaPlugin>("CaduxMedia");
 
 declare global {
   interface Window {
@@ -697,4 +812,162 @@ export async function syncAndroidBackupSchedule(options: {
 }): Promise<void> {
   if (!isAndroidNative() || typeof CaduxDrive.syncBackupSchedule !== "function") return;
   await CaduxDrive.syncBackupSchedule(options).catch(() => undefined);
+}
+
+export function convertAndroidFileSrc(filePath: string): string {
+  try {
+    return Capacitor.convertFileSrc(filePath);
+  } catch {
+    return filePath;
+  }
+}
+
+export async function pickAndroidMedia(
+  category: "all" | "image" | "video" | "audio" | "document",
+): Promise<AndroidPickedMediaFile | null> {
+  if (!isAndroidNative() || typeof CaduxMedia.pickMedia !== "function") return null;
+  return CaduxMedia.pickMedia({ category });
+}
+
+export async function saveAndroidUploadedTempToLocalStore(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+  tempKey: string;
+  fileName: string;
+  mimeType: string;
+  mediaCategory: string;
+  sha256: string;
+}): Promise<{ filePath: string; sizeBytes: number } | null> {
+  if (!isAndroidNative() || typeof CaduxMedia.saveUploadedTempToLocalStore !== "function") return null;
+  return CaduxMedia.saveUploadedTempToLocalStore(options);
+}
+
+export async function saveAndroidBase64ToLocalStore(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+  base64Data: string;
+  fileName: string;
+  mimeType: string;
+  mediaCategory: string;
+  sha256: string;
+}): Promise<{ filePath: string; sizeBytes: number } | null> {
+  if (!isAndroidNative() || typeof CaduxMedia.saveBase64ToLocalStore !== "function") return null;
+  return CaduxMedia.saveBase64ToLocalStore(options);
+}
+
+export async function getAndroidLocalMediaInfo(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+}): Promise<AndroidLocalMediaInfo | null> {
+  if (!isAndroidNative() || typeof CaduxMedia.getLocalMediaInfo !== "function") return null;
+  try {
+    return await CaduxMedia.getLocalMediaInfo(options);
+  } catch {
+    return { exists: false };
+  }
+}
+
+export async function listAndroidLocalMedia(uid: string) {
+  if (!isAndroidNative() || typeof CaduxMedia.listLocalMedia !== "function") return [];
+  try {
+    const res = await CaduxMedia.listLocalMedia({ uid });
+    return Array.isArray(res?.entries) ? res.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function uploadAndroidPresignedPart(options: {
+  transferId: string;
+  tempKey: string;
+  url: string;
+  offset: number;
+  length: number;
+  headers?: Record<string, string>;
+}): Promise<{ eTag: string; status: number }> {
+  return CaduxMedia.uploadPresignedPart(options);
+}
+
+export async function downloadAndroidPresignedToLocal(options: {
+  transferId: string;
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+  url: string;
+  expectedSha256: string;
+  expectedSizeBytes: number;
+  fileName: string;
+  mimeType: string;
+  mediaCategory: string;
+}): Promise<{ filePath: string; sizeBytes: number }> {
+  return CaduxMedia.downloadPresignedToLocal(options);
+}
+
+export async function cancelAndroidMediaTransfer(transferId: string): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxMedia.cancelTransfer !== "function") return;
+  await CaduxMedia.cancelTransfer({ transferId }).catch(() => undefined);
+}
+
+export async function openAndroidMediaExternally(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+  fileName: string;
+  mimeType: string;
+}): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxMedia.openMediaExternally !== "function") return;
+  await CaduxMedia.openMediaExternally(options);
+}
+
+export async function saveAndroidMediaToDownloads(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+  fileName: string;
+  mimeType: string;
+}): Promise<boolean> {
+  if (!isAndroidNative() || typeof CaduxMedia.saveMediaToDownloads !== "function") return false;
+  const res = await CaduxMedia.saveMediaToDownloads(options);
+  return Boolean(res?.saved);
+}
+
+export async function deleteAndroidLocalMedia(options: {
+  uid: string;
+  conversationId: string;
+  mediaId: string;
+}): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxMedia.deleteLocalMedia !== "function") return;
+  await CaduxMedia.deleteLocalMedia(options).catch(() => undefined);
+}
+
+export async function syncAndroidMediaWorkerConfig(options: {
+  mediaWorkerUrl: string;
+  firebaseProjectId: string;
+  uid: string;
+  deviceId: string;
+}): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxMedia.syncMediaWorkerConfig !== "function") return;
+  await CaduxMedia.syncMediaWorkerConfig(options).catch(() => undefined);
+}
+
+export async function enqueueAndroidBackgroundMediaSync(options?: {
+  conversationId?: string;
+  mediaId?: string;
+}): Promise<void> {
+  if (!isAndroidNative() || typeof CaduxMedia.enqueueBackgroundMediaSync !== "function") return;
+  await CaduxMedia.enqueueBackgroundMediaSync(options ?? {}).catch(() => undefined);
+}
+
+export async function addAndroidMediaTransferProgressListener(
+  listener: (payload: AndroidMediaTransferProgress) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAndroidNative() || typeof CaduxMedia.addListener !== "function") return null;
+  try {
+    return await CaduxMedia.addListener("mediaTransferProgress", listener);
+  } catch {
+    return null;
+  }
 }

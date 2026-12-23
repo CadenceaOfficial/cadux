@@ -1,0 +1,12 @@
+{
+  "firestore": {
+    "rules": "firestore.staging.rules",
+    "indexes": "firestore.staging.indexes.json"
+  },
+  "emulators": {
+    "auth": { "port": 9099 },
+    "firestore": { "port": 8080 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

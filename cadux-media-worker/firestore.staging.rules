@@ -1,0 +1,1323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdultBirthDate(dateOfBirth) {
+      return dateOfBirth is timestamp
+        && (dateOfBirth.year() < request.time.year() - 18
+          || (dateOfBirth.year() == request.time.year() - 18
+            && (dateOfBirth.month() < request.time.month()
+              || (dateOfBirth.month() == request.time.month()
+                && dateOfBirth.day() <= request.time.day()))));
+    }
+
+    function termsAcceptancePath(userId) {
+      return /databases/$(database)/documents/user_policy_acceptances/$(userId + '_terms_terms-draft-1');
+    }
+
+    function privateUserPath(userId) {
+      return /databases/$(database)/documents/user_private/$(userId);
+    }
+
+    function profilePath(userId) {
+      return /databases/$(database)/documents/profiles/$(userId);
+    }
+
+    function accountDeletionJobPath(userId) {
+      return /databases/$(database)/documents/account_deletion_jobs/$(userId);
+    }
+
+    function usernamePath(username) {
+      return /databases/$(database)/documents/usernames/$(username);
+    }
+
+    function isReservedUsername(username) {
+      return username in [
+        'admin', 'administrator', 'cadux', 'deletedaccount', 'deleted_account',
+        'cadencea', 'help', 'moderator', 'official', 'security', 'staff', 'support', 'system'
+      ] || username.matches('^(admin|administrator|cadencea|cadux|deletedaccount|deleted_account|moderator|official|security|staff|support|system)([a-z0-9_@].*)?$');
+    }
+
+    function validUsername(username) {
+      return username is string
+        && username.size() >= 3
+        && username.size() <= 20
+        && username.matches('^[a-z0-9][a-z0-9_@]{1,18}[a-z0-9]$')
+        && !isReservedUsername(username);
+    }
+
+    function accountMayUseCadux(userId) {
+      let deletionJob = get(accountDeletionJobPath(userId));
+      let profile = get(profilePath(userId));
+      return deletionJob == null
+        && (profile == null
+          || !('accountStatus' in profile.data.keys())
+          || profile.data.accountStatus == 'active');
+    }
+
+    function avatarIsAllowed(avatar) {
+      return avatar in [
+        '🙂', '😀', '😎', '🥳', '😊', '🤓', '🤗', '😺', '🐼', '🦊', '🐸', '🐙',
+        '🦋', '🌻', '🌙', '⭐', '🍀', '🌈', '🎨', '🎧', '📚', '☕', '🍓', '⚽',
+        '🤩', '😇', '🤠', '👾', '🤖', '🐱', '🐶', '🦁', '🐯', '🐨', '🦉', '🦄',
+        '🐝', '🐬', '🌸', '🌵', '🔥', '⚡', '💎', '🎮', '🎸', '🚀', '🌍', '🍕'
+      ];
+    }
+
+    function hasCurrentTermsAcceptance(userId) {
+      let acceptance = get(termsAcceptancePath(userId));
+      return acceptance != null
+        && acceptance.data.accepted == true
+        && acceptance.data.policyVersion == 'terms-draft-1'
+        && acceptance.data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
+    }
+
+    function isEligible(userId) {
+      let privateUser = get(privateUserPath(userId));
+      return signedIn()
+        && request.auth.uid == userId
+        && accountMayUseCadux(userId)
+        && privateUser != null
+        && privateUser.data.adultSelfDeclaration == true
+        && isAdultBirthDate(privateUser.data.dateOfBirth)
+        && hasCurrentTermsAcceptance(userId);
+    }
+
+    function usernameReservationAfterMatches(userId, username) {
+      return validUsername(username)
+        && existsAfter(usernamePath(username))
+        && getAfter(usernamePath(username)).data.uid == userId;
+    }
+
+    function isConversationMember(conversationId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds.hasAny([request.auth.uid]);
+    }
+
+    function profileCanJoinConversation(userId) {
+      let path = profilePath(userId);
+      return exists(path)
+        && (!('accountStatus' in get(path).data.keys()) || get(path).data.accountStatus == 'active');
+    }
+
+    function directParticipantIsEligible(userId) {
+      // Active profiles are created only by the atomic DOB + current-Terms
+      // onboarding batch and their status is client-immutable. The deletion
+      // job check blocks accounts as soon as trusted deletion starts.
+      return profileCanJoinConversation(userId)
+        && !exists(accountDeletionJobPath(userId));
+    }
+
+    function hasGroupMemberProfile(memberIds, memberIndex) {
+      return memberIds.size() <= memberIndex || profileCanJoinConversation(memberIds[memberIndex]);
+    }
+
+    function groupMemberProfilesExist(memberIds) {
+      return memberIds.size() <= 7
+        && hasGroupMemberProfile(memberIds, 0)
+        && hasGroupMemberProfile(memberIds, 1)
+        && hasGroupMemberProfile(memberIds, 2)
+        && hasGroupMemberProfile(memberIds, 3)
+        && hasGroupMemberProfile(memberIds, 4)
+        && hasGroupMemberProfile(memberIds, 5)
+        && hasGroupMemberProfile(memberIds, 6);
+    }
+
+    function currentAcceptanceIsValid(userId, data, acceptanceId) {
+      return data.keys().hasOnly([
+          'userId', 'policyType', 'policyVersion', 'policyHash', 'accepted',
+          'acceptedAt', 'consentMethod', 'source', 'sessionReference', 'acceptanceId'
+        ])
+        && data.userId == userId
+        && data.policyType == 'terms'
+        && data.policyVersion == 'terms-draft-1'
+        && data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa'
+        && data.accepted == true
+        && data.acceptedAt == request.time
+        && data.consentMethod == 'explicit_checkbox'
+        && data.source == 'web_onboarding'
+        && data.sessionReference == request.auth.token.auth_time
+        && data.acceptanceId == acceptanceId
+        && acceptanceId == userId + '_terms_terms-draft-1';
+    }
+
+    function privateAdultRecordIsValid(data, userId) {
+      return data.keys().hasOnly(['userId', 'dateOfBirth', 'adultSelfDeclaration', 'createdAt'])
+        && data.userId == userId
+        && data.adultSelfDeclaration == true
+        && isAdultBirthDate(data.dateOfBirth)
+        && data.createdAt == request.time;
+    }
+
+    function acceptedTermsAfter(userId) {
+      return existsAfter(termsAcceptancePath(userId))
+        && getAfter(termsAcceptancePath(userId)).data.accepted == true
+        && getAfter(termsAcceptancePath(userId)).data.policyVersion == 'terms-draft-1'
+        && getAfter(termsAcceptancePath(userId)).data.policyHash == '7be090b99578b97bcbe2acecea7d318be81def50677e111eaedb47bdd88d9aaa';
+    }
+
+    function eligibleAfter(userId) {
+      return existsAfter(privateUserPath(userId))
+        && getAfter(privateUserPath(userId)).data.adultSelfDeclaration == true
+        && isAdultBirthDate(getAfter(privateUserPath(userId)).data.dateOfBirth)
+        && acceptedTermsAfter(userId);
+    }
+
+    function messageIsVisible(data) {
+      return data.neverExpires == true
+        || (data.neverExpires == false && data.expiresAt is timestamp && data.expiresAt > request.time);
+    }
+
+    function latestMessageWriteIsValid(conversationId, data) {
+      let messagePath = /databases/$(database)/documents/conversations/$(conversationId)/messages/$(data.lastMessageId);
+      return data.lastMessageId is string
+        && data.lastMessageSenderId == request.auth.uid
+        && data.lastMessageAt == request.time
+        && ((!exists(messagePath)
+              && existsAfter(messagePath)
+              && getAfter(messagePath).data.senderId == request.auth.uid
+              && ((getAfter(messagePath).data.neverExpires == true
+                    && data.lastMessageText == getAfter(messagePath).data.text)
+                || (getAfter(messagePath).data.neverExpires == false
+                    && data.lastMessageText == 'Disappearing message')))
+          || (exists(messagePath)
+              && !existsAfter(messagePath)
+              && resource.data.lastMessageId == data.lastMessageId
+              && resource.data.lastMessageSenderId == request.auth.uid
+              && get(messagePath).data.senderId == request.auth.uid
+              && data.lastMessageText == 'Message deleted'));
+    }
+
+    function latestMessageDeletionIsConsistent(conversationId, messageId) {
+      let conversationPath = /databases/$(database)/documents/conversations/$(conversationId);
+      return get(conversationPath).data.lastMessageId != messageId
+        || (getAfter(conversationPath).data.lastMessageId == messageId
+          && getAfter(conversationPath).data.lastMessageText == 'Message deleted'
+          && getAfter(conversationPath).data.lastMessageSenderId == request.auth.uid
+          && getAfter(conversationPath).data.lastMessageAt == request.time);
+    }
+
+    function isValidNoteConversationId(conversationId) {
+      return conversationId is string
+        && conversationId.size() >= 1
+        && conversationId.size() <= 128
+        && conversationId.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function directConversationIdFor(a, b) {
+      let pair = a < b ? a + ':' + b : b + ':' + a;
+      return 'dm_' + hashing.sha256(pair).toHexString().lower();
+    }
+
+    function isConversationMemberPair(conversationId, userA, userB) {
+      let conversation = isValidNoteConversationId(conversationId)
+        ? get(/databases/$(database)/documents/conversations/$(conversationId))
+        : null;
+      return conversation != null
+        && conversation.data.memberIds.hasAll([userA, userB]);
+    }
+
+    match /user_private/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId && accountMayUseCadux(userId);
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && privateAdultRecordIsValid(request.resource.data, userId)
+        && acceptedTermsAfter(userId);
+      allow update, delete: if false;
+    }
+
+    match /user_policy_acceptances/{acceptanceId} {
+      // The auth gate reads this deterministic path before the record exists.
+      // Authorize by UID and document path instead of resource.data so a new
+      // account receives an empty snapshot rather than permission-denied.
+      allow get: if signedIn()
+        && acceptanceId == request.auth.uid + '_terms_terms-draft-1'
+        && accountMayUseCadux(request.auth.uid);
+      allow list: if false;
+      allow create: if signedIn()
+        && currentAcceptanceIsValid(request.auth.uid, request.resource.data, acceptanceId)
+        && existsAfter(privateUserPath(request.auth.uid))
+        && getAfter(privateUserPath(request.auth.uid)).data.adultSelfDeclaration == true
+        && isAdultBirthDate(getAfter(privateUserPath(request.auth.uid)).data.dateOfBirth);
+      allow update, delete: if false;
+    }
+
+    match /profiles/{userId} {
+      function isValidGooglePhotoUrl(url) {
+        return url is string
+          && url.size() >= 1
+          && url.size() <= 512
+          && url.matches('^https://[A-Za-z0-9-]+\\.googleusercontent\\.com/[^\\s"<>]+$');
+      }
+
+      function profileOptionalAvatarFieldsAreValid(data) {
+        return (!('avatarSource' in data.keys())
+            || data.avatarSource in ['emoji', 'google'])
+          && (!('googlePhotoUrl' in data.keys())
+            || data.googlePhotoUrl == ''
+            || isValidGooglePhotoUrl(data.googlePhotoUrl))
+          && (data.get('avatarSource', 'emoji') != 'google'
+            || ('googlePhotoUrl' in data.keys()
+              && isValidGooglePhotoUrl(data.googlePhotoUrl)));
+      }
+
+      allow get: if isEligible(request.auth.uid);
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && eligibleAfter(userId)
+        && request.resource.data.keys().hasAll([
+          'displayName', 'username', 'profileAvatar', 'accountStatus', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'username', 'profileAvatar', 'avatarSource', 'googlePhotoUrl',
+          'accountStatus', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 80
+        && validUsername(request.resource.data.username)
+        && usernameReservationAfterMatches(userId, request.resource.data.username)
+        && avatarIsAllowed(request.resource.data.profileAvatar)
+        && profileOptionalAvatarFieldsAreValid(request.resource.data)
+        && request.resource.data.accountStatus == 'active'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isEligible(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'username', 'profileAvatar', 'avatarSource', 'googlePhotoUrl', 'updatedAt'
+        ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 80
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['username'])
+          || usernameReservationAfterMatches(userId, request.resource.data.username))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['profileAvatar'])
+          || avatarIsAllowed(request.resource.data.profileAvatar))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['avatarSource'])
+          || request.resource.data.avatarSource in ['emoji', 'google'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['googlePhotoUrl'])
+          || (request.resource.data.get('avatarSource', 'emoji') == 'google'
+            ? isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl)
+            : (request.resource.data.googlePhotoUrl == ''
+              || isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl))))
+        && (request.resource.data.get('avatarSource', 'emoji') != 'google'
+          || ('googlePhotoUrl' in request.resource.data.keys()
+            && isValidGooglePhotoUrl(request.resource.data.googlePhotoUrl)))
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /usernames/{username} {
+      // A single document lookup supports username availability/search. It
+      // contains only the Firebase UID and reservation time, never email.
+      allow get: if signedIn() && accountMayUseCadux(request.auth.uid);
+      allow list: if false;
+      allow create: if signedIn()
+        && validUsername(username)
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && existsAfter(profilePath(request.auth.uid))
+        && getAfter(profilePath(request.auth.uid)).data.username == username
+        && (isEligible(request.auth.uid) || eligibleAfter(request.auth.uid));
+      allow update: if false;
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && existsAfter(profilePath(request.auth.uid))
+        && getAfter(profilePath(request.auth.uid)).data.username is string
+        && getAfter(profilePath(request.auth.uid)).data.username != username
+        && existsAfter(usernamePath(getAfter(profilePath(request.auth.uid)).data.username))
+        && getAfter(usernamePath(getAfter(profilePath(request.auth.uid)).data.username)).data.uid == request.auth.uid;
+    }
+
+    match /user_settings/{userId} {
+      function isValidUserSettings(data) {
+        return data.keys().hasAll(['theme', 'createdAt', 'updatedAt'])
+          && data.keys().hasOnly([
+            'theme', 'notificationsEnabled', 'inAppNotifications', 'showMessagePreview',
+            'createdAt', 'updatedAt'
+          ])
+          && data.theme in ['light', 'dark']
+          && (!('notificationsEnabled' in data.keys()) || data.notificationsEnabled is bool)
+          && (!('inAppNotifications' in data.keys()) || data.inAppNotifications is bool)
+          && (!('showMessagePreview' in data.keys()) || data.showMessagePreview is bool)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if isEligible(userId);
+      allow list: if false;
+      allow create: if eligibleAfter(userId)
+        && request.auth.uid == userId
+        && isValidUserSettings(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isEligible(userId)
+        && request.auth.uid == userId
+        && isValidUserSettings(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'theme', 'notificationsEnabled', 'inAppNotifications', 'showMessagePreview', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /conversations/{conversationId} {
+      // A deterministic DM id is probed with getDoc/transaction.get before it
+      // exists. Dereferencing resource.data on a missing document errors and
+      // Firestore denies the read, which previously made every first Start
+      // Chat fail before creation was attempted. Allow the empty snapshot;
+      // existing documents still require membership.
+      allow get: if isEligible(request.auth.uid)
+        && (!exists(/databases/$(database)/documents/conversations/$(conversationId))
+          || resource.data.memberIds.hasAny([request.auth.uid]));
+      allow list: if isEligible(request.auth.uid)
+        && resource.data.memberIds.hasAny([request.auth.uid])
+        && request.query.limit <= 50;
+      allow create: if isEligible(request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'kind', 'title', 'memberIds', 'createdBy', 'createdAt', 'updatedAt',
+          'lastMessageText', 'lastMessageId', 'lastMessageSenderId', 'lastMessageAt', 'disappearingAfterSeconds'
+        ])
+        && request.resource.data.kind in ['direct', 'group']
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() >= 2
+        && request.resource.data.memberIds.size() <= 20
+        && request.resource.data.memberIds.toSet().size() == request.resource.data.memberIds.size()
+        && request.resource.data.memberIds.hasAny([request.auth.uid])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastMessageText == ''
+        && request.resource.data.lastMessageId == null
+        && request.resource.data.lastMessageSenderId == ''
+        && request.resource.data.lastMessageAt == null
+        && request.resource.data.disappearingAfterSeconds in [0, 60, 3600, 86400, 604800]
+        && ((request.resource.data.kind == 'direct'
+              && request.resource.data.memberIds.size() == 2
+              && request.resource.data.title == ''
+              && directParticipantIsEligible(request.resource.data.memberIds[0])
+              && directParticipantIsEligible(request.resource.data.memberIds[1]))
+          || (request.resource.data.kind == 'group'
+              && request.resource.data.title is string
+              && request.resource.data.title.size() >= 1
+              && request.resource.data.title.size() <= 80
+              && groupMemberProfilesExist(request.resource.data.memberIds)));
+      allow update: if isEligible(request.auth.uid)
+        && resource.data.memberIds.hasAny([request.auth.uid])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'memberIds', 'updatedAt', 'lastMessageText', 'lastMessageId',
+          'lastMessageSenderId', 'lastMessageAt', 'disappearingAfterSeconds'
+        ])
+        && request.resource.data.updatedAt == request.time
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title'])
+          || (resource.data.kind == 'group' && resource.data.createdBy == request.auth.uid
+            && request.resource.data.title is string
+            && request.resource.data.title.size() >= 1
+            && request.resource.data.title.size() <= 80))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disappearingAfterSeconds'])
+          || request.resource.data.disappearingAfterSeconds in [0, 60, 3600, 86400, 604800])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'lastMessageText', 'lastMessageId', 'lastMessageSenderId', 'lastMessageAt'
+          ])
+          || latestMessageWriteIsValid(conversationId, request.resource.data));
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function canAccessConversation() {
+          return isEligible(request.auth.uid) && isConversationMember(conversationId);
+        }
+
+        function expiryIsValid(data) {
+          let durationSeconds = get(/databases/$(database)/documents/conversations/$(conversationId)).data.disappearingAfterSeconds;
+          let allowedExpiry = request.time + duration.value(durationSeconds, 's');
+          return (durationSeconds == 0 && data.neverExpires == true && data.expiresAt == null)
+            || (durationSeconds > 0 && data.neverExpires == false && data.expiresAt is timestamp
+              && data.expiresAt >= allowedExpiry - duration.value(120, 's')
+              && data.expiresAt <= allowedExpiry + duration.value(120, 's'));
+        }
+
+        function replyMetadataIsValid(data) {
+          return (!('replyTo' in data.keys()) || 'parentMessageId' in data.keys())
+            && (!('parentMessageId' in data.keys())
+              || (data.parentMessageId is string
+                && data.parentMessageId.size() >= 1
+                && data.parentMessageId.size() <= 128
+                && data.parentMessageId.matches('^[A-Za-z0-9_-]+$')
+                && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(data.parentMessageId))))
+            && (!('replyTo' in data.keys())
+              || (data.replyTo is map
+                && data.replyTo.keys().hasAll(['messageId', 'senderId', 'senderName', 'textPreview'])
+                && data.replyTo.keys().hasOnly(['messageId', 'senderId', 'senderName', 'textPreview'])
+                && data.replyTo.messageId == data.parentMessageId
+                && data.replyTo.senderId is string
+                && data.replyTo.senderId.size() >= 1
+                && data.replyTo.senderId.size() <= 128
+                && data.replyTo.senderName is string
+                && data.replyTo.senderName.size() <= 80
+                && data.replyTo.textPreview is string
+                && data.replyTo.textPreview.size() <= 240));
+        }
+
+        allow get: if canAccessConversation()
+          && (!exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId))
+            || messageIsVisible(resource.data));
+        allow list: if canAccessConversation()
+          && request.query.limit <= 100
+          && messageIsVisible(resource.data);
+        allow create: if canAccessConversation()
+          && request.resource.data.keys().hasAll([
+            'senderId', 'text', 'createdAt', 'neverExpires', 'expiresAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'senderId', 'text', 'createdAt', 'neverExpires', 'expiresAt',
+            'parentMessageId', 'replyTo'
+          ])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time
+          && expiryIsValid(request.resource.data)
+          && replyMetadataIsValid(request.resource.data);
+        allow update: if false;
+        allow delete: if canAccessConversation()
+          && resource.data.senderId == request.auth.uid
+          && latestMessageDeletionIsConsistent(conversationId, messageId);
+      }
+
+      // Per-participant state is private to the authenticated conversation
+      // member. Nicknames, read markers, and hides never enter the shared
+      // conversation document or another participant's view.
+      match /memberState/{userId} {
+        function canAccessOwnMemberState() {
+          return isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+        }
+
+        function isValidMemberReadMessageId(messageId) {
+          return messageId is string
+            && messageId.size() >= 1
+            && messageId.size() <= 128
+            && messageId.matches('^[A-Za-z0-9_-]+$');
+        }
+
+        function isValidMemberStateBase(data) {
+          return data.keys().hasAll([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+                'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'muted',
+                  'locked', 'deletedAt', 'lockSalt', 'lockVerifier', 'updatedAt'
+            ])
+            && data.userId is string
+            && data.userId == userId
+            && data.conversationId is string
+            && data.conversationId == conversationId
+            && (!('muted' in data.keys()) || data.muted is bool)
+            && (!('locked' in data.keys()) || data.locked is bool)
+            && (!('deletedAt' in data.keys()) || data.deletedAt == null || data.deletedAt is timestamp)
+            && ((!('lockSalt' in data.keys()) && !('lockVerifier' in data.keys()))
+              || (data.get('lockSalt', null) is string
+                && data.lockSalt.matches('^[a-fA-F0-9]{32}$')
+                && data.get('lockVerifier', null) is string
+                && data.lockVerifier.matches('^[a-fA-F0-9]{64}$')))
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
+        allow get: if canAccessOwnMemberState();
+        allow list: if false;
+        allow create: if canAccessOwnMemberState()
+          && isValidMemberStateBase(request.resource.data)
+          && ((request.resource.data.lastReadMessageId == null
+                && request.resource.data.lastReadAt == null
+                && 'muted' in request.resource.data.keys())
+              || (isValidMemberReadMessageId(request.resource.data.lastReadMessageId)
+                && request.resource.data.lastReadAt == request.time));
+        allow update: if canAccessOwnMemberState()
+          && isValidMemberStateBase(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.conversationId == conversationId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.conversationId == resource.data.conversationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastReadMessageId', 'lastReadAt', 'muted', 'locked', 'deletedAt',
+            'lockSalt', 'lockVerifier', 'updatedAt'
+          ])
+          && ((request.resource.data.lastReadMessageId == null
+                && request.resource.data.lastReadAt == null)
+              || (isValidMemberReadMessageId(request.resource.data.lastReadMessageId)
+                && (request.resource.data.lastReadAt == request.time
+                  || (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReadMessageId', 'lastReadAt'])
+                    && resource.data.lastReadAt is timestamp))));
+        allow delete: if false;
+
+        match /nicknames/{otherUserId} {
+          function canAccessNickname() {
+            return isEligible(request.auth.uid)
+              && request.auth.uid == userId
+              && isConversationMember(conversationId)
+              && otherUserId != userId
+              && get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds.hasAny([otherUserId]);
+          }
+
+          allow get: if canAccessNickname();
+          allow list: if isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+          allow create, update: if canAccessNickname()
+            && request.resource.data.keys().hasOnly([
+              'userId', 'conversationId', 'otherUserId', 'nickname', 'updatedAt'
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.conversationId == conversationId
+            && request.resource.data.otherUserId == otherUserId
+            && request.resource.data.nickname is string
+            && request.resource.data.nickname.size() >= 1
+            && request.resource.data.nickname.size() <= 100
+            && request.resource.data.nickname.matches('(?s).*\\S.*')
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if canAccessNickname()
+            && resource.data.userId == userId
+            && resource.data.conversationId == conversationId
+            && resource.data.otherUserId == otherUserId;
+        }
+
+        match /hiddenMessages/{messageId} {
+          function canAccessHiddenMessages() {
+            return isEligible(request.auth.uid)
+              && request.auth.uid == userId
+              && isConversationMember(conversationId);
+          }
+
+          allow get: if canAccessHiddenMessages();
+          allow list: if isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+          allow create: if canAccessHiddenMessages()
+            && request.resource.data.keys().hasOnly([
+              'userId', 'conversationId', 'messageId', 'hiddenAt'
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.conversationId == conversationId
+            && request.resource.data.messageId == messageId
+            && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId))
+            && request.resource.data.hiddenAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      // Read-receipt cursor shared only with active members of the conversation
+      // so outgoing messages can indicate whether recipients have seen them.
+      // Assumed Data Model (conversations/{conversationId}/readReceipts/{userId}):
+      //   - userId: string (required, immutable, == userId)
+      //   - conversationId: string (required, immutable, == conversationId)
+      //   - lastReadMessageId: string (required, 1..128 chars, [A-Za-z0-9_-])
+      //   - lastReadAt: timestamp (required, == request.time)
+      //   - updatedAt: timestamp (required, == request.time)
+      match /readReceipts/{userId} {
+        function canReadConversationReceipts() {
+          return signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId);
+        }
+
+        function canWriteOwnReadReceipt() {
+          return signedIn()
+            && isEligible(request.auth.uid)
+            && request.auth.uid == userId
+            && isConversationMember(conversationId);
+        }
+
+        function isValidReadReceipt(data) {
+          return data.keys().hasOnly([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.keys().hasAll([
+              'userId', 'conversationId', 'lastReadMessageId', 'lastReadAt', 'updatedAt'
+            ])
+            && data.userId is string
+            && data.userId == userId
+            && data.conversationId is string
+            && data.conversationId == conversationId
+            && data.lastReadMessageId is string
+            && data.lastReadMessageId.size() >= 1
+            && data.lastReadMessageId.size() <= 128
+            && data.lastReadMessageId.matches('^[A-Za-z0-9_-]+$')
+            && data.lastReadAt is timestamp
+            && data.lastReadAt == request.time
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
+        allow get: if canReadConversationReceipts();
+        allow list: if canReadConversationReceipts()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 50;
+        allow create: if canWriteOwnReadReceipt()
+          && isValidReadReceipt(request.resource.data);
+        allow update: if canWriteOwnReadReceipt()
+          && isValidReadReceipt(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.conversationId == conversationId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.conversationId == resource.data.conversationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastReadMessageId', 'lastReadAt', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Cadux Media messages: shared non-E2EE MVP (`cadux-media-transport-v1`, `mediaMetadata`)
+      // and future E2EE (`cadux-media-e2ee-v1`, `encryptedMetadata`) media metadata.
+      // Only cadux-media-worker (via Service Account REST API) creates,
+      // transitions, or purges mediaMessages and updates conversation.lastMedia.
+      // Assumed Data Model (conversations/{conversationId}/mediaMessages/{mediaId}):
+      //   - mediaId: string (required, immutable)
+      //   - conversationId: string (required, immutable)
+      //   - senderId: string (required, immutable)
+      //   - mediaCategory: string (required, 'image' | 'video' | 'audio' | 'document')
+      //   - mimeType: optional string (set in transport MVP)
+      //   - mediaMetadata: map or optional ({ fileName, mimeType, caption?, durationMs?, width?, height? })
+      //   - encryptedMetadata: map or null ({ ivB64: string, ciphertextB64: string })
+      //   - plaintextSizeBytes: int (required)
+      //   - encryptedSizeBytes: int (required)
+      //   - chunkSizeBytes: int (required)
+      //   - partCount: int (required)
+      //   - ciphertextSha256: string (required)
+      //   - plaintextSha256: string (required)
+      //   - encryptionHeader: map ({ version, payloadCipher, keyWrapAlg, baseNonceB64 })
+      //   - targetUids: list<string> (required)
+      //   - pendingDeviceCount: int (required)
+      //   - status: string (required, 'uploading' | 'available' | 'purging' | 'deleted_by_sender' | 'purged' | 'expired' | 'aborted')
+      //   - createdAt: timestamp (required, immutable)
+      //   - expiresAt: timestamp (required)
+      //   - purgedAt: timestamp or null
+      match /mediaMessages/{mediaId} {
+        allow get: if signedIn()
+          && isEligible(request.auth.uid)
+          && isConversationMember(conversationId);
+        allow list: if signedIn()
+          && isEligible(request.auth.uid)
+          && isConversationMember(conversationId)
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create, update, delete: if false;
+
+        // Per-device / recovery / awaiting-key wrapped FEK delivery records.
+        // Strictly scoped to the recipient UID so conversation members cannot
+        // read peers' wrapped keys or probe whether a peer has a specific deviceId.
+        // Assumed Data Model (conversations/{conversationId}/mediaMessages/{mediaId}/deviceDeliveries/{targetKey}):
+        //   - targetKey: string (required, immutable, '<uid>:<deviceIdOrMarker>')
+        //   - targetHandle: string or null
+        //   - uid: string (required, immutable)
+        //   - deviceId: string (required, immutable)
+        //   - platform: string (required)
+        //   - isSenderSyncCopy: bool (required)
+        //   - isRecoveryTarget: bool (required)
+        //   - status: string (required)
+        //   - wrappedKey: map or null (cleared to null on ack/purge/expiry)
+        //   - createdAt: timestamp (required, immutable)
+        //   - ackedAt: timestamp or null
+        //   - prunedReason: string or null
+        //   - updatedAt: timestamp (required)
+        match /deviceDeliveries/{targetKey} {
+          allow get: if signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId)
+            && ((resource != null && resource.data.uid == request.auth.uid)
+              || (resource == null
+                && targetKey.size() > request.auth.uid.size()
+                && targetKey[0:request.auth.uid.size() + 1] == request.auth.uid + ':'));
+          allow list: if signedIn()
+            && isEligible(request.auth.uid)
+            && isConversationMember(conversationId)
+            && resource.data.uid == request.auth.uid
+            && request.query.limit is int
+            && request.query.limit > 0
+            && request.query.limit <= 100;
+          allow create, update, delete: if false;
+        }
+      }
+    }
+
+    // Collection-group read for authenticated offline-sync startup queries
+    // across conversations. Scoped strictly to documents owned by request.auth.uid.
+    match /{path=**}/deviceDeliveries/{targetKey} {
+      allow get: if false;
+      allow list: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.uid == request.auth.uid
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 100;
+      allow write: if false;
+    }
+
+    // Cadux Notes: short status notes readable by authenticated accounts while
+    // expired notes remain inaccessible in both direct reads and listeners.
+    // Assumed Data Model (notes/{userId}):
+    //   - id: string (required, immutable, == userId)
+    //   - userId: string (required, immutable, == userId)
+    //   - text: string (required, trimmed non-empty, <= 120 chars)
+    //   - color: string (required, enum of supported note themes)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time)
+    match /notes/{userId} {
+      function noteExpiresAt(data) {
+        return data.get('expiresAt', null) is timestamp
+          ? data.get('expiresAt', null)
+          : data.createdAt + duration.value(16, 'h');
+      }
+
+      function noteIsVisible(data) {
+        return data.get('expiresAt', null) is timestamp
+          ? data.get('expiresAt', null) > request.time
+          : (data.get('status', 'legacy') == 'legacy'
+            && noteExpiresAt(data) > request.time);
+      }
+
+      function isValidNoteColor(color) {
+        return color is string
+          && color in ['obsidian', 'terracotta', 'cream', 'sage', 'cobalt', 'plum', 'amber'];
+      }
+
+      function isValidNote(data) {
+        return data.keys().hasAll([
+            'id', 'userId', 'text', 'color', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'userId', 'text', 'color', 'createdAt', 'expiresAt', 'status', 'updatedAt'
+          ])
+          && data.id is string
+          && data.id == userId
+          && data.userId is string
+          && data.userId == userId
+          && data.text is string
+          && data.text.trim().size() > 0
+          && data.text.size() <= 120
+          && isValidNoteColor(data.color)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && (data.get('status', 'legacy') == 'legacy'
+            || (data.get('status', 'legacy') == 'initializing'
+              ? data.get('expiresAt', null) == null
+              : (data.get('status', 'legacy') == 'active'
+                && data.get('expiresAt', null) is timestamp
+                && data.get('expiresAt', null) == data.createdAt + duration.value(16, 'h'))))
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if signedIn()
+        && (resource == null
+          || noteIsVisible(resource.data)
+          || (request.auth.uid == userId
+            && resource.data.get('status', 'legacy') == 'initializing'
+            && noteExpiresAt(resource.data) > request.time));
+      allow list: if false;
+      allow create: if isEligible(userId)
+        && isValidNote(request.resource.data)
+        && request.resource.data.get('status', 'legacy') == 'initializing'
+        && request.resource.data.get('expiresAt', null) == null
+        && request.resource.data.createdAt == request.time;
+      allow update: if isEligible(userId)
+        && isValidNote(request.resource.data)
+        && resource.data.id == userId
+        && resource.data.userId == userId
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.userId == resource.data.userId
+        && (
+          (request.resource.data.createdAt == resource.data.createdAt
+            && noteExpiresAt(resource.data) > request.time
+            && request.resource.data.get('status', 'legacy') == resource.data.get('status', 'legacy')
+            && request.resource.data.get('expiresAt', null) == resource.data.get('expiresAt', null)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text', 'color', 'updatedAt'
+            ]))
+          || (resource.data.get('status', 'legacy') == 'initializing'
+            && request.resource.data.get('status', 'legacy') == 'active'
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.expiresAt == resource.data.createdAt + duration.value(16, 'h')
+            && request.resource.data.expiresAt > request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'expiresAt', 'status', 'updatedAt'
+            ]))
+          || (noteExpiresAt(resource.data) <= request.time
+            && request.resource.data.get('status', 'legacy') == 'initializing'
+            && request.resource.data.get('expiresAt', null) == null
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text', 'color', 'createdAt', 'expiresAt', 'status', 'updatedAt'
+            ]))
+        );
+      allow delete: if signedIn() && request.auth.uid == userId;
+
+      // Per-peer note access records maintained by the author for direct and
+      // group conversations, and discoverable by the viewer via collectionGroup.
+      // Assumed Data Model (notes/{userId}/connections/{viewerId}):
+      //   - authorId: string (required, immutable, == userId)
+      //   - viewerId: string (required, immutable, == viewerId, != userId)
+      //   - conversationId: string (required, 1..128 chars, [A-Za-z0-9_-], active shared conversation)
+      //   - updatedAt: timestamp (required, == request.time)
+      match /connections/{viewerId} {
+        function isValidNoteConnection(data) {
+          return data.keys().hasAll([
+              'authorId', 'viewerId', 'conversationId', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'authorId', 'viewerId', 'conversationId', 'updatedAt'
+            ])
+            && data.authorId is string
+            && data.authorId == userId
+            && data.viewerId is string
+            && data.viewerId == viewerId
+            && viewerId != userId
+            && isValidNoteConversationId(data.conversationId)
+            && data.updatedAt is timestamp
+            && data.updatedAt == request.time;
+        }
+
+        allow get: if signedIn()
+          && isEligible(request.auth.uid)
+          && (request.auth.uid == userId
+            || (request.auth.uid == viewerId
+              && resource != null
+              && resource.data.authorId == userId
+              && resource.data.viewerId == viewerId
+              && isConversationMemberPair(resource.data.conversationId, userId, viewerId)));
+        allow list: if isEligible(userId);
+        allow create: if isEligible(userId)
+          && isValidNoteConnection(request.resource.data)
+          && isConversationMemberPair(request.resource.data.conversationId, userId, viewerId);
+        allow update: if isEligible(userId)
+          && isValidNoteConnection(request.resource.data)
+          && resource.data.authorId == userId
+          && resource.data.viewerId == viewerId
+          && request.resource.data.authorId == resource.data.authorId
+          && request.resource.data.viewerId == resource.data.viewerId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'conversationId', 'updatedAt'
+          ])
+          && isConversationMemberPair(request.resource.data.conversationId, userId, viewerId);
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+    }
+
+    // Collection-group read for a viewer discovering group note authors where
+    // they are listed as viewerId. Writes remain restricted to /notes/{userId}/connections/{viewerId}.
+    match /{path=**}/connections/{connectionId} {
+      allow get: if false;
+      allow list: if signedIn()
+        && resource.data.viewerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Per-user device push notification tokens, strictly isolated to the token owner.
+    // Assumed Data Model (users/{userId}/notificationTokens/{tokenId}):
+    //   - token: string (required, 16..512 chars)
+    //   - platform: string (required, 'web' | 'android')
+    //   - updatedAt: timestamp (required, == request.time)
+    match /users/{userId}/notificationTokens/{tokenId} {
+      function isValidNotificationToken(data) {
+        return data.keys().hasAll(['token', 'platform', 'updatedAt'])
+          && data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && data.token is string
+          && data.token.size() >= 16
+          && data.token.size() <= 512
+          && data.platform in ['web', 'android']
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if isEligible(userId);
+      allow list: if isEligible(userId)
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 20;
+      allow create, update: if isEligible(userId)
+        && tokenId.matches('^[a-f0-9]{16,64}$')
+        && isValidNotificationToken(request.resource.data);
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Per-user registered media E2EE devices, strictly managed by cadux-media-worker.
+    // Assumed Data Model (users/{userId}/devices/{deviceId}):
+    //   - deviceId, targetHandle, uid, platform, deviceLabel, fcmTokenHash,
+    //     publicKeyAlgorithm, publicKeySpkiB64, identityKeyAlgorithm,
+    //     identityKeySpkiB64, identityKeyFingerprint, peerCertificate,
+    //     keySignatureB64, keyVersion, status, createdAt, lastActiveAt, updatedAt
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if signedIn()
+        && isEligible(userId)
+        && !deviceId.matches('(?s)^__.*__$');
+      allow list: if signedIn()
+        && isEligible(userId)
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 50;
+      allow create, update, delete: if false;
+    }
+
+    // Per-user media recovery public key metadata, strictly managed by cadux-media-worker.
+    // Assumed Data Model (users/{userId}/mediaRecovery/{docId}):
+    //   - uid, keyVersion, recoveryPublicKeySpkiB64, identityKeySpkiB64,
+    //     identityKeyFingerprint, peerCertificate, keySignatureB64,
+    //     authorizingDeviceId, updatedAt
+    match /users/{userId}/mediaRecovery/{docId} {
+      allow get: if signedIn()
+        && isEligible(userId)
+        && docId == 'current';
+      allow list, create, update, delete: if false;
+    }
+
+    // Ephemeral cryptographic registration/recovery challenges; strictly Worker-only.
+    match /users/{userId}/mediaChallenges/{challengeId} {
+      allow read, write: if false;
+    }
+
+    // 1:1 WebRTC calling signalling and immutable call-history records.
+    // Assumed Data Model (calls/{callId}):
+    //   - conversationId: string (required, immutable, == directConversationIdFor(callerId, calleeId))
+    //   - callerId: string (required, immutable, == creator uid)
+    //   - calleeId: string (required, immutable, != callerId)
+    //   - participantIds: list (required, immutable, size == 2, [callerId, calleeId])
+    //   - callType: string (required, immutable, 'audio' | 'video')
+    //   - status: string (required, 'ringing' | 'accepted' | 'rejected' | 'cancelled' | 'missed' | 'ended' | 'failed')
+    //   - offer: map (required, { type: 'offer', sdp: string (10..32768) }, immutable except ICE-restart while 'accepted')
+    //   - answer: null on create, or map ({ type: 'answer', sdp: string (10..32768) }) on 'accepted'
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - answeredAt: null on create, == request.time on 'ringing' -> 'accepted' (immutable once set)
+    //   - endedAt: null while active, == request.time on terminal status
+    //   - durationSec: int (required, 0 while active / ringing->terminal, 0..86400 on accepted->terminal)
+    //   - endReason: null or string (size <= 48)
+    //   - updatedAt: timestamp (required, == request.time)
+    //
+    // Assumed Data Model (calls/{callId}/callerCandidates/{candidateId} & calleeCandidates/{candidateId}):
+    //   - senderId: string (required, immutable, == callerId or calleeId matching subcollection)
+    //   - candidate: string (required, 1..2048 chars)
+    //   - sdpMid: optional null or string (1..64 chars)
+    //   - sdpMLineIndex: optional null or int (0..32)
+    //   - usernameFragment: optional null or string (1..256 chars)
+    //   - createdAt: timestamp (required, == request.time)
+    match /calls/{callId} {
+      function isValidSdpPayload(payload, expectedType) {
+        return payload is map
+          && payload.keys().hasAll(['type', 'sdp'])
+          && payload.keys().hasOnly(['type', 'sdp'])
+          && payload.type is string
+          && payload.type == expectedType
+          && payload.sdp is string
+          && payload.sdp.size() >= 10
+          && payload.sdp.size() <= 32768;
+      }
+
+      function isValidCall(data) {
+        return data.keys().hasAll([
+            'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType',
+            'status', 'offer', 'answer', 'createdAt', 'answeredAt', 'endedAt',
+            'durationSec', 'endReason', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType',
+            'status', 'offer', 'answer', 'createdAt', 'answeredAt', 'endedAt',
+            'durationSec', 'endReason', 'updatedAt'
+          ])
+          && data.callerId is string
+          && data.callerId.size() >= 1
+          && data.callerId.size() <= 128
+          && data.calleeId is string
+          && data.calleeId.size() >= 1
+          && data.calleeId.size() <= 128
+          && data.calleeId != data.callerId
+          && data.participantIds is list
+          && data.participantIds.size() == 2
+          && data.participantIds[0] == data.callerId
+          && data.participantIds[1] == data.calleeId
+          && data.conversationId is string
+          && data.conversationId == directConversationIdFor(data.callerId, data.calleeId)
+          && data.callType is string
+          && data.callType in ['audio', 'video']
+          && data.status is string
+          && data.status in ['ringing', 'accepted', 'rejected', 'cancelled', 'missed', 'ended', 'failed']
+          && isValidSdpPayload(data.offer, 'offer')
+          && (data.answer == null || isValidSdpPayload(data.answer, 'answer'))
+          && data.createdAt is timestamp
+          && (data.answeredAt == null || data.answeredAt is timestamp)
+          && (data.endedAt == null || data.endedAt is timestamp)
+          && data.durationSec is int
+          && data.durationSec >= 0
+          && data.durationSec <= 86400
+          && (data.endReason == null || (data.endReason is string && data.endReason.size() <= 48))
+          && data.updatedAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      function isValidDirectCallConversation(conversationId, callerId, calleeId) {
+        let conversation = get(/databases/$(database)/documents/conversations/$(conversationId));
+        let calleeProfile = get(profilePath(calleeId));
+        return conversationId == directConversationIdFor(callerId, calleeId)
+          && conversation != null
+          && conversation.data.kind == 'direct'
+          && conversation.data.memberIds is list
+          && conversation.data.memberIds.size() == 2
+          && conversation.data.memberIds.hasAll([callerId, calleeId])
+          && directParticipantIsEligible(callerId)
+          && calleeProfile != null
+          && (!('accountStatus' in calleeProfile.data.keys())
+            || calleeProfile.data.accountStatus == 'active')
+          && !exists(accountDeletionJobPath(calleeId));
+      }
+
+      function isValidCallTransition() {
+        let prev = resource.data;
+        let next = request.resource.data;
+        let prevStatus = prev.status;
+        let nextStatus = next.status;
+        let immutableFields = [
+          'conversationId', 'callerId', 'calleeId', 'participantIds', 'callType', 'createdAt'
+        ];
+
+        return !next.diff(prev).affectedKeys().hasAny(immutableFields)
+          && next.conversationId == prev.conversationId
+          && next.callerId == prev.callerId
+          && next.calleeId == prev.calleeId
+          && next.participantIds == prev.participantIds
+          && next.callType == prev.callType
+          && next.createdAt == prev.createdAt
+          && (
+            (prevStatus == 'ringing'
+              && (
+                (nextStatus == 'accepted'
+                  && request.auth.uid == prev.calleeId
+                  && next.offer == prev.offer
+                  && isValidSdpPayload(next.answer, 'answer')
+                  && next.answeredAt == request.time
+                  && next.endedAt == null
+                  && next.durationSec == 0
+                  && next.endReason == null)
+                || (nextStatus in ['rejected', 'cancelled', 'missed', 'failed']
+                  && next.offer == prev.offer
+                  && next.answer == prev.answer
+                  && next.answer == null
+                  && next.answeredAt == prev.answeredAt
+                  && next.answeredAt == null
+                  && next.endedAt == request.time
+                  && next.durationSec == 0
+                  && ((nextStatus == 'rejected' && request.auth.uid == prev.calleeId)
+                    || (nextStatus in ['cancelled', 'missed'] && request.auth.uid == prev.callerId)
+                    || nextStatus == 'failed'))
+              ))
+            || (prevStatus == 'accepted'
+              && next.answeredAt == prev.answeredAt
+              && next.answeredAt is timestamp
+              && (
+                (nextStatus == 'accepted'
+                  && next.endedAt == null
+                  && next.durationSec == 0
+                  && next.endReason == null
+                  && isValidSdpPayload(next.offer, 'offer')
+                  && (next.answer == null || isValidSdpPayload(next.answer, 'answer')))
+                || (nextStatus in ['ended', 'failed']
+                  && next.offer == prev.offer
+                  && next.answer == prev.answer
+                  && next.endedAt == request.time
+                  && next.durationSec is int
+                  && next.durationSec >= 0
+                  && next.durationSec <= 86400)
+              ))
+          );
+      }
+
+      function isCallParticipant() {
+        return signedIn()
+          && isEligible(request.auth.uid)
+          && exists(/databases/$(database)/documents/calls/$(callId))
+          && request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantIds;
+      }
+
+      function isValidIceCandidate(data, expectedSender) {
+        return data.keys().hasAll(['senderId', 'candidate', 'createdAt'])
+          && data.keys().hasOnly([
+            'senderId', 'candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment', 'createdAt'
+          ])
+          && data.senderId is string
+          && data.senderId == expectedSender
+          && data.candidate is string
+          && data.candidate.size() >= 1
+          && data.candidate.size() <= 2048
+          && (!('sdpMid' in data.keys())
+            || data.sdpMid == null
+            || (data.sdpMid is string && data.sdpMid.size() >= 1 && data.sdpMid.size() <= 64))
+          && (!('sdpMLineIndex' in data.keys())
+            || data.sdpMLineIndex == null
+            || (data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32))
+          && (!('usernameFragment' in data.keys())
+            || data.usernameFragment == null
+            || (data.usernameFragment is string && data.usernameFragment.size() >= 1 && data.usernameFragment.size() <= 256))
+          && data.createdAt is timestamp
+          && data.createdAt == request.time;
+      }
+
+      allow get: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource != null
+        && resource.data.participantIds is list
+        && (request.auth.uid in resource.data.participantIds);
+      allow list: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.participantIds.hasAny([request.auth.uid])
+        && request.query.limit is int
+        && request.query.limit > 0
+        && request.query.limit <= 50;
+      allow create: if isEligible(request.auth.uid)
+        && callId.matches('^[A-Za-z0-9_-]{8,96}$')
+        && isValidCall(request.resource.data)
+        && request.resource.data.callerId == request.auth.uid
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.answer == null
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.answeredAt == null
+        && request.resource.data.endedAt == null
+        && request.resource.data.durationSec == 0
+        && request.resource.data.endReason == null
+        && isValidDirectCallConversation(
+          request.resource.data.conversationId,
+          request.resource.data.callerId,
+          request.resource.data.calleeId
+        );
+      allow update: if signedIn()
+        && isEligible(request.auth.uid)
+        && resource.data.participantIds is list
+        && (request.auth.uid in resource.data.participantIds)
+        && (request.auth.uid == resource.data.callerId || request.auth.uid == resource.data.calleeId)
+        && isValidCall(request.resource.data)
+        && isValidCallTransition();
+      allow delete: if false;
+
+      match /callerCandidates/{candidateId} {
+        allow get: if isCallParticipant();
+        allow list: if isCallParticipant()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create: if isCallParticipant()
+          && candidateId.matches('^[A-Za-z0-9_-]{8,96}$')
+          && get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid
+          && get(/databases/$(database)/documents/calls/$(callId)).data.status in ['ringing', 'accepted']
+          && isValidIceCandidate(request.resource.data, request.auth.uid);
+        allow update, delete: if false;
+      }
+
+      match /calleeCandidates/{candidateId} {
+        allow get: if isCallParticipant();
+        allow list: if isCallParticipant()
+          && request.query.limit is int
+          && request.query.limit > 0
+          && request.query.limit <= 100;
+        allow create: if isCallParticipant()
+          && candidateId.matches('^[A-Za-z0-9_-]{8,96}$')
+          && get(/databases/$(database)/documents/calls/$(callId)).data.calleeId == request.auth.uid
+          && get(/databases/$(database)/documents/calls/$(callId)).data.status in ['ringing', 'accepted']
+          && isValidIceCandidate(request.resource.data, request.auth.uid);
+        allow update, delete: if false;
+      }
+    }
+
+    match /call_history_state/{userId} {
+      function canAccessOwnCallHistoryState() {
+        return isEligible(userId) && request.auth.uid == userId;
+      }
+
+      function isValidCallHistoryState(data) {
+        return data.keys().hasAll(['userId', 'clearedAt', 'updatedAt'])
+          && data.keys().hasOnly(['userId', 'clearedAt', 'updatedAt'])
+          && data.userId == userId
+          && (data.clearedAt == null || data.clearedAt is timestamp)
+          && data.updatedAt == request.time;
+      }
+
+      allow get: if canAccessOwnCallHistoryState();
+      allow list: if false;
+      allow create: if canAccessOwnCallHistoryState()
+        && isValidCallHistoryState(request.resource.data);
+      allow update: if canAccessOwnCallHistoryState()
+        && isValidCallHistoryState(request.resource.data)
+        && resource.data.userId == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clearedAt', 'updatedAt']);
+      allow delete: if false;
+
+      match /hiddenCalls/{callId} {
+        function isValidHiddenCall(data) {
+          return data.keys().hasAll(['userId', 'callId', 'hiddenAt'])
+            && data.keys().hasOnly(['userId', 'callId', 'hiddenAt'])
+            && data.userId == userId
+            && data.callId == callId
+            && data.hiddenAt == request.time;
+        }
+
+        allow get, list: if canAccessOwnCallHistoryState();
+        allow create: if canAccessOwnCallHistoryState()
+          && callId.matches('^[A-Za-z0-9_-]{1,128}$')
+          && isValidHiddenCall(request.resource.data);
+        allow update: if canAccessOwnCallHistoryState()
+          && isValidHiddenCall(request.resource.data)
+          && resource.data.userId == userId
+          && resource.data.callId == callId;
+        allow delete: if false;
+      }
+    }
+
+    // Internal Worker-only media state, target-handle lookup, lifecycle queues,
+    // dead-letter diagnostics, cron checkpoints, and account-deletion jobs.
+    // Direct client access is strictly denied; accessed only via Service Account REST API.
+    match /media_internal_state/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_target_handles/{targetHandle} {
+      allow read, write: if false;
+    }
+
+    match /media_expiry_queue/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_upload_timeouts/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_purge_jobs/{queueDocId} {
+      allow read, write: if false;
+    }
+
+    match /media_dead_letter/{docId} {
+      allow read, write: if false;
+    }
+
+    match /media_cron_checkpoints/{docId} {
+      allow read, write: if false;
+    }
+
+    match /account_deletion_jobs/{userId} {
+      allow read, write: if false;
+    }
+
+    // Storage uploads and account-deletion requests require services that have
+    // not been enabled. All unmatched paths remain denied by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

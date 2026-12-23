@@ -59,6 +59,7 @@ jobs:
           VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
           VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
           VITE_PUSH_WORKER_URL: ${{ vars.VITE_PUSH_WORKER_URL }}
+          VITE_MEDIA_WORKER_URL: ${{ vars.VITE_MEDIA_WORKER_URL || 'https://cadux-media-worker.cadenceaofficial-ai.workers.dev' }}
 
       - name: Inspect Pages artifact
         run: find dist -type f | sort

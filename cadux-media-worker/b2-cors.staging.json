@@ -1,0 +1,31 @@
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": [
+        "https://cadux-staging.web.app",
+        "https://cadux-staging.firebaseapp.com",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://localhost"
+      ],
+      "AllowedMethods": ["GET", "HEAD", "PUT"],
+      "AllowedHeaders": [
+        "content-type",
+        "content-length",
+        "x-amz-server-side-encryption",
+        "x-amz-date",
+        "x-amz-content-sha256",
+        "authorization"
+      ],
+      "ExposeHeaders": [
+        "ETag",
+        "Content-Length",
+        "Content-Range",
+        "x-amz-version-id",
+        "x-amz-server-side-encryption",
+        "x-amz-request-id"
+      ],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}
