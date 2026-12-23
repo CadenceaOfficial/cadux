@@ -7,8 +7,10 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Shader;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,7 +23,10 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
@@ -196,10 +201,30 @@ public class IncomingCallActivity extends AppCompatActivity {
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         controller.setAppearanceLightStatusBars(false);
         controller.setAppearanceLightNavigationBars(false);
+
+        View contentContainer = findViewById(R.id.incoming_call_content);
+        if (contentContainer != null) {
+            final int baseLeft = contentContainer.getPaddingLeft();
+            final int baseTop = contentContainer.getPaddingTop();
+            final int baseRight = contentContainer.getPaddingRight();
+            final int baseBottom = contentContainer.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(contentContainer, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPadding(
+                    baseLeft + bars.left,
+                    baseTop + bars.top,
+                    baseRight + bars.right,
+                    baseBottom + bars.bottom
+                );
+                return insets;
+            });
+        }
     }
 
     private void bindFromIntent(Intent intent) {
@@ -237,9 +262,9 @@ public class IncomingCallActivity extends AppCompatActivity {
                 if (callId.equals(activeDisplayedCallId) && !isFinishing() && !isDestroyed()) {
                     onActionSelected(
                         "message",
-                        findViewById(R.id.incoming_call_btn_accept),
+                        findViewById(R.id.incoming_call_slider_answer),
                         findViewById(R.id.incoming_call_btn_message),
-                        findViewById(R.id.incoming_call_btn_decline)
+                        findViewById(R.id.incoming_call_slider_reject)
                     );
                 }
             });
@@ -247,56 +272,138 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void renderUi() {
+        CaduxCallBackdropView backdropView = findViewById(R.id.incoming_call_backdrop);
+        CaduxArchMarkView archMarkView = findViewById(R.id.incoming_call_arch_mark);
+        CaduxCallAvatarHaloView avatarHaloView = findViewById(R.id.incoming_call_avatar_halo);
         TextView typeView = findViewById(R.id.incoming_call_type);
         TextView nameView = findViewById(R.id.incoming_call_caller_name);
         TextView emojiView = findViewById(R.id.incoming_call_avatar_emoji);
         ImageView photoView = findViewById(R.id.incoming_call_avatar_image);
-        ImageButton acceptBtn = findViewById(R.id.incoming_call_btn_accept);
+        CaduxSlidePillView answerSlider = findViewById(R.id.incoming_call_slider_answer);
+        CaduxSlidePillView rejectSlider = findViewById(R.id.incoming_call_slider_reject);
         ImageButton messageBtn = findViewById(R.id.incoming_call_btn_message);
-        ImageButton declineBtn = findViewById(R.id.incoming_call_btn_decline);
 
-        typeView.setText("video".equals(callType) ? "Incoming video call" : "Incoming voice call");
+        boolean isVideo = "video".equals(callType);
+        typeView.setText(isVideo ? "Video call" : "Incoming voice call");
+        typeView.setVisibility(isVideo ? View.VISIBLE : View.GONE);
+        View rootView = findViewById(R.id.incoming_call_root);
+        if (rootView != null) {
+            rootView.setContentDescription((isVideo ? "Incoming video call from " : "Incoming voice call from ") + callerName);
+        }
+
         nameView.setText(callerName);
         emojiView.setText(callerAvatarEmoji);
         emojiView.setVisibility(View.VISIBLE);
         photoView.setVisibility(View.GONE);
         photoView.setImageDrawable(null);
 
+        String fallbackSeed = !callerAvatarEmoji.isEmpty() ? callerAvatarEmoji : (!callId.isEmpty() ? callId : callerName);
+        CaduxCallPaletteExtractor.Palette initialPalette = CaduxCallPaletteExtractor.fallbackForSeed(fallbackSeed);
+        applyCallPalette(initialPalette, false, backdropView, archMarkView, avatarHaloView, typeView, nameView, emojiView, answerSlider, rejectSlider, messageBtn);
+
         if (!callerAvatarUrl.isEmpty()) {
             final String requestedCallId = callId;
             final String avatarUrl = callerAvatarUrl;
             AVATAR_EXECUTOR.execute(() -> {
-                Bitmap circular = downloadCircularAvatar(avatarUrl);
-                if (circular == null) {
+                DownloadedAvatar downloaded = downloadCircularAvatar(avatarUrl);
+                if (downloaded == null) {
                     return;
+                }
+                CaduxCallPaletteExtractor.Palette extractedPalette =
+                    CaduxCallPaletteExtractor.extractFromBitmap(downloaded.squareBitmap, avatarUrl);
+                if (downloaded.squareBitmap != null && !downloaded.squareBitmap.isRecycled()) {
+                    downloaded.squareBitmap.recycle();
                 }
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed() || !requestedCallId.equals(callId)) {
                         return;
                     }
-                    photoView.setImageBitmap(circular);
+                    photoView.setImageBitmap(downloaded.circularBitmap);
                     photoView.setVisibility(View.VISIBLE);
                     emojiView.setVisibility(View.GONE);
+                    applyCallPalette(extractedPalette, true, backdropView, archMarkView, avatarHaloView, typeView, nameView, emojiView, answerSlider, rejectSlider, messageBtn);
                 });
             });
         }
 
-        acceptBtn.setEnabled(true);
+        answerSlider.configure(CaduxSlidePillView.MODE_ANSWER, "Slide to answer", "Accept call");
+        rejectSlider.configure(CaduxSlidePillView.MODE_REJECT, "Slide to reject", "Decline call");
         messageBtn.setEnabled(true);
-        declineBtn.setEnabled(true);
 
-        acceptBtn.setOnClickListener(v -> onActionSelected("accept", acceptBtn, messageBtn, declineBtn));
-        messageBtn.setOnClickListener(v -> onActionSelected("message", acceptBtn, messageBtn, declineBtn));
-        declineBtn.setOnClickListener(v -> onActionSelected("reject", acceptBtn, messageBtn, declineBtn));
+        answerSlider.setOnSlideCompleteListener(() -> onActionSelected("accept", answerSlider, messageBtn, rejectSlider));
+        rejectSlider.setOnSlideCompleteListener(() -> onActionSelected("reject", answerSlider, messageBtn, rejectSlider));
+        messageBtn.setOnClickListener(v -> onActionSelected("message", answerSlider, messageBtn, rejectSlider));
     }
 
-    private void onActionSelected(String action, ImageButton acceptBtn, ImageButton messageBtn, ImageButton declineBtn) {
+    private void applyCallPalette(
+        CaduxCallPaletteExtractor.Palette palette,
+        boolean animate,
+        CaduxCallBackdropView backdropView,
+        CaduxArchMarkView archMarkView,
+        CaduxCallAvatarHaloView avatarHaloView,
+        TextView typeView,
+        TextView nameView,
+        TextView emojiView,
+        CaduxSlidePillView answerSlider,
+        CaduxSlidePillView rejectSlider,
+        ImageButton messageBtn
+    ) {
+        if (backdropView != null) {
+            backdropView.setPalette(palette, animate);
+        }
+        if (archMarkView != null) {
+            archMarkView.setArchColors(palette.archGradientStart, palette.archGradientEnd, palette.archPearlColor);
+        }
+        if (avatarHaloView != null) {
+            avatarHaloView.setHaloColors(palette.avatarRingColor, palette.avatarGlowColor, palette.avatarGlowSoft, palette.bgBase);
+        }
+        nameView.setTextColor(palette.textPrimary);
+        emojiView.setTextColor(palette.textPrimary);
+        typeView.setTextColor(palette.textSecondary);
+
+        GradientDrawable chipBg = new GradientDrawable();
+        chipBg.setShape(GradientDrawable.RECTANGLE);
+        chipBg.setCornerRadius(999f);
+        chipBg.setColor(palette.messageBtnBg);
+        chipBg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), palette.messageBtnBorder);
+        typeView.setBackground(chipBg);
+
+        answerSlider.applyThemeColors(
+            palette.answerTrackBg,
+            palette.answerTrackBorder,
+            palette.answerThumbBg,
+            palette.answerThumbGlow,
+            palette.answerThumbIcon,
+            palette.answerLabelColor
+        );
+        rejectSlider.applyThemeColors(
+            palette.rejectTrackBg,
+            palette.rejectTrackBorder,
+            palette.rejectThumbBg,
+            0,
+            palette.rejectThumbIcon,
+            palette.rejectLabelColor
+        );
+
+        GradientDrawable msgBg = new GradientDrawable();
+        msgBg.setShape(GradientDrawable.OVAL);
+        msgBg.setColor(palette.messageBtnBg);
+        msgBg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), palette.messageBtnBorder);
+        messageBtn.setBackground(msgBg);
+        messageBtn.setColorFilter(palette.messageBtnIcon);
+
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(palette.isLight);
+        controller.setAppearanceLightNavigationBars(palette.isLight);
+    }
+
+    private void onActionSelected(String action, View acceptControl, ImageButton messageBtn, View declineControl) {
         if (!actionTaken.compareAndSet(false, true)) {
             return;
         }
-        acceptBtn.setEnabled(false);
-        messageBtn.setEnabled(false);
-        declineBtn.setEnabled(false);
+        if (acceptControl != null) acceptControl.setEnabled(false);
+        if (messageBtn != null) messageBtn.setEnabled(false);
+        if (declineControl != null) declineControl.setEnabled(false);
 
         String handoffToken = CaduxCallCoordinator.tryClaimCallActionForHandoff(this, callId, action);
         if (handoffToken == null || handoffToken.isEmpty()) {
@@ -388,7 +495,17 @@ public class IncomingCallActivity extends AppCompatActivity {
         return value != null ? value.trim() : "";
     }
 
-    private static Bitmap downloadCircularAvatar(String avatarUrl) {
+    private static final class DownloadedAvatar {
+        final Bitmap circularBitmap;
+        final Bitmap squareBitmap;
+
+        DownloadedAvatar(Bitmap circularBitmap, Bitmap squareBitmap) {
+            this.circularBitmap = circularBitmap;
+            this.squareBitmap = squareBitmap;
+        }
+    }
+
+    private static DownloadedAvatar downloadCircularAvatar(String avatarUrl) {
         try {
             HttpURLConnection conn = (HttpURLConnection) new URL(avatarUrl).openConnection();
             conn.setConnectTimeout(3500);
@@ -406,13 +523,16 @@ public class IncomingCallActivity extends AppCompatActivity {
                     size,
                     size
                 );
+                if (raw != squared) {
+                    raw.recycle();
+                }
                 Bitmap output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(output);
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 paint.setShader(new BitmapShader(squared, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
                 float radius = size / 2f;
                 canvas.drawCircle(radius, radius, radius, paint);
-                return output;
+                return new DownloadedAvatar(output, squared);
             } finally {
                 conn.disconnect();
             }

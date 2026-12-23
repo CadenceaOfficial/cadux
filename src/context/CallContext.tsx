@@ -12,6 +12,7 @@ import {
   mapMediaPermissionError,
 } from "../domain/calls";
 import { findProfileById } from "../firebase/firestore";
+import * as firestoreMod from "../firebase/firestore";
 import { recordConnectionDiagnostic } from "../firebase/connection";
 import {
   acceptCallRecord,
@@ -82,6 +83,7 @@ export interface StartOneToOneCallInput {
 export interface CallPeerInfo {
   uid: string;
   name: string;
+  customNickname?: string;
   profile: UserProfile | null;
 }
 
@@ -402,6 +404,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }>({ clearedAtMs: null, hiddenCallIds: new Set(), loaded: false });
   const [callHistoryError, setCallHistoryError] = useState("");
   const [peerProfiles, setPeerProfiles] = useState<Record<string, UserProfile>>({});
+  const [peerNicknames, setPeerNicknames] = useState<Record<string, string>>({});
   const [activeCall, setActiveCall] = useState<CallSessionUi | null>(null);
   const [incomingError, setIncomingError] = useState("");
   const [acceptingCallId, setAcceptingCallId] = useState<string | null>(null);
@@ -445,6 +448,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const lastAppliedAnswerSdpRef = useRef<string>("");
   const notifiedCallIdsRef = useRef<Set<string>>(new Set());
   const requestedProfilesRef = useRef<Set<string>>(new Set());
+  const requestedNicknamesRef = useRef<Set<string>>(new Set());
   const webNotificationRef = useRef<Notification | null>(null);
   const remoteAudioElementRef = useRef<HTMLAudioElement | null>(null);
   const pendingRetryInputRef = useRef<{ mode: "start"; input: StartOneToOneCallInput } | { mode: "accept"; call: CallRecord } | null>(null);
@@ -608,6 +612,35 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
   }, [user?.uid]);
 
+  const ensurePeerNickname = useCallback((conversationId: string, peerId: string) => {
+    if (!conversationId || !peerId || !user?.uid || peerId === user.uid) return;
+    let lookupFn: ((cid: string, uid: string, peerUid: string) => Promise<string>) | undefined;
+    try {
+      const candidate = (firestoreMod as Record<string, unknown>).findConversationNickname;
+      if (typeof candidate === "function") {
+        lookupFn = candidate as (cid: string, uid: string, peerUid: string) => Promise<string>;
+      }
+    } catch {
+      return;
+    }
+    if (!lookupFn) return;
+    const cacheKey = `${conversationId}:${peerId}`;
+    if (requestedNicknamesRef.current.has(cacheKey)) return;
+    requestedNicknamesRef.current.add(cacheKey);
+    void lookupFn(conversationId, user.uid, peerId).then((nickname) => {
+      const cleaned = nickname.trim();
+      if (!cleaned) return;
+      setPeerNicknames((current) => (current[cacheKey] === cleaned ? current : { ...current, [cacheKey]: cleaned }));
+      setActiveCallSynced((prev) => {
+        if (!prev || prev.conversationId !== conversationId || prev.peer.uid !== peerId) return prev;
+        if (prev.peer.customNickname === cleaned && prev.peer.name === cleaned) return prev;
+        return { ...prev, peer: { ...prev.peer, name: cleaned, customNickname: cleaned } };
+      });
+    }).catch(() => {
+      requestedNicknamesRef.current.delete(cacheKey);
+    });
+  }, [setActiveCallSynced, user?.uid]);
+
   useEffect(() => {
     if (!user || accountStatus !== "active") {
       setCallHistory([]);
@@ -668,6 +701,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
           }
           const peerId = call.callerId === user.uid ? call.calleeId : call.callerId;
           ensurePeerProfile(peerId);
+          if (call.conversationId) {
+            ensurePeerNickname(call.conversationId, peerId);
+          }
         }
         for (const trackedId of incomingFirstSeenMsRef.current.keys()) {
           if (!activeRingingIds.has(trackedId)) {
@@ -736,12 +772,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const incomingCaller = useMemo<CallPeerInfo | null>(() => {
     if (!incomingCall) return null;
     const profile = peerProfiles[incomingCall.callerId] ?? null;
+    const nicknameKey = incomingCall.conversationId ? `${incomingCall.conversationId}:${incomingCall.callerId}` : "";
+    const customNickname = nicknameKey ? (peerNicknames[nicknameKey]?.trim() || undefined) : undefined;
     return {
       uid: incomingCall.callerId,
-      name: formatPeerLabel(profile, incomingCall.callerId),
+      name: customNickname || formatPeerLabel(profile, incomingCall.callerId),
+      customNickname,
       profile,
     };
-  }, [incomingCall, peerProfiles]);
+  }, [incomingCall, peerProfiles, peerNicknames]);
 
   const latestIncomingSnapshotRef = useRef<{
     call: CallRecord | null;
@@ -830,7 +869,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     }
 
     const caller = latestIncomingSnapshotRef.current.caller;
-    const callerName = caller?.name ?? "Cadux member";
+    const callerName = caller?.customNickname?.trim() || caller?.profile?.displayName?.trim() || caller?.name || "Cadux member";
     const callerAvatarEmoji = caller?.profile?.profileAvatar ?? "🙂";
     const callerAvatarUrl = caller?.profile?.googlePhotoUrl ?? "";
     const createdAtMs = getCallCreatedMs(call);
@@ -1148,6 +1187,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
     } else {
       ensurePeerProfile(input.peerId);
     }
+    ensurePeerNickname(input.conversationId, input.peerId);
+    const cachedNickname = peerNicknames[`${input.conversationId}:${input.peerId}`]?.trim() || "";
+    const profileDisplayName = input.peerProfile?.displayName?.trim() || "";
+    const profileHandle = input.peerProfile?.username ? `@${input.peerProfile.username}` : "";
+    const passedTrimmed = input.peerName.trim();
+    const inferredCustomNickname = cachedNickname
+      || (passedTrimmed && passedTrimmed !== profileDisplayName && passedTrimmed !== profileHandle && passedTrimmed !== "Cadux member" && input.peerProfile
+        ? passedTrimmed
+        : "");
 
     const callId = allocateCallId();
     const callPressedWallMs = Date.now();
@@ -1158,7 +1206,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
       conversationId: input.conversationId,
       callType: input.callType,
       role: "caller",
-      peer: { uid: input.peerId, name: input.peerName, profile: input.peerProfile },
+      peer: {
+        uid: input.peerId,
+        name: inferredCustomNickname || input.peerName,
+        ...(inferredCustomNickname ? { customNickname: inferredCustomNickname } : {}),
+        profile: input.peerProfile,
+      },
       uiState: "calling",
       durationSec: 0,
       micMuted: false,
@@ -1467,7 +1520,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
     pendingRetryInputRef.current = { mode: "accept", call: target };
 
     const profile = peerProfiles[target.callerId] ?? null;
-    const peerName = formatPeerLabel(profile, target.callerId);
+    const nicknameKey = target.conversationId ? `${target.conversationId}:${target.callerId}` : "";
+    const customNickname = nicknameKey ? (peerNicknames[nicknameKey]?.trim() || undefined) : undefined;
+    const peerName = customNickname || formatPeerLabel(profile, target.callerId);
     const defaultSpeaker = !isAndroidNative() || target.callType === "video";
 
     setActiveCallSynced({
@@ -1475,7 +1530,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       conversationId: target.conversationId,
       callType: target.callType,
       role: "callee",
-      peer: { uid: target.callerId, name: peerName, profile },
+      peer: { uid: target.callerId, name: peerName, customNickname, profile },
       uiState: "connecting",
       durationSec: 0,
       micMuted: false,

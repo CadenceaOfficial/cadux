@@ -2956,62 +2956,240 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
 
 .call-incoming-banner {
   position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  right: 14px;
-  z-index: 120;
-  display: grid;
-  gap: 14px;
-  width: min(372px, calc(100vw - 24px));
-  padding: 16px 18px 18px;
-  border: 1px solid var(--line-strong);
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--brand-coral-orange) 14%, transparent), transparent 68%),
-    var(--surface);
-  color: var(--text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.36);
-  animation: message-arrive 0.2s ease both;
-}
-.call-incoming-head {
+  inset: 0;
+  z-index: 125;
+  box-sizing: border-box;
   display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+  padding: max(22px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: var(--call-dyn-deep, #19120a);
+  color: var(--call-dyn-text-primary, #ffffff);
+  font-family: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  transition: background-color 0.45s ease, color 0.32s ease;
+  animation: cadux-call-screen-enter 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.call-incoming-banner *,
+.call-stage.is-audio * {
+  box-sizing: border-box;
+}
+
+@keyframes cadux-call-screen-enter {
+  from {
+    opacity: 0;
+    transform: scale(1.018);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.cadux-call-backdrop-layers {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--call-dyn-deep, #18100a);
+  transition: background-color 0.48s ease;
+}
+
+.cadux-call-bg-base {
+  position: absolute;
+  inset: -8%;
+  background:
+    radial-gradient(110% 85% at 15% 18%, var(--call-dyn-base, #362208) 0%, transparent 62%),
+    radial-gradient(95% 80% at 88% 82%, var(--call-dyn-base, #362208) 0%, transparent 58%),
+    linear-gradient(155deg, var(--call-dyn-deep, #140e06) 0%, var(--call-dyn-base, #2a1b08) 54%, var(--call-dyn-deep, #120c05) 100%);
+  transition: background 0.5s ease;
+}
+
+.cadux-call-bg-silk {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(52px);
+  will-change: transform, opacity;
+  transition: background 0.5s ease, opacity 0.4s ease;
+}
+
+.cadux-call-bg-silk.is-one {
+  top: -16%;
+  right: -24%;
+  width: min(760px, 128vw);
+  height: min(620px, 78vh);
+  background:
+    radial-gradient(ellipse at 38% 48%, var(--call-dyn-ambient-bright, var(--call-dyn-edge, rgba(235, 168, 42, 0.8))) 0%, var(--call-dyn-silk-1, rgba(212, 146, 30, 0.65)) 42%, transparent 74%);
+  opacity: 0.78;
+  transform: rotate(-16deg);
+  animation: cadux-silk-float-one 15s ease-in-out infinite alternate;
+}
+
+.cadux-call-bg-silk.is-two {
+  top: 28%;
+  left: -32%;
+  width: min(920px, 155vw);
+  height: min(520px, 60vh);
+  background:
+    radial-gradient(ellipse at 52% 46%, var(--call-dyn-silk-2, rgba(188, 122, 24, 0.72)) 0%, var(--call-dyn-silk-1, rgba(212, 146, 30, 0.48)) 48%, transparent 76%);
+  opacity: 0.74;
+  transform: rotate(-11deg);
+  animation: cadux-silk-float-two 18s ease-in-out infinite alternate;
+}
+
+.cadux-call-bg-silk.is-three {
+  bottom: -20%;
+  right: -18%;
+  width: min(860px, 140vw);
+  height: min(540px, 66vh);
+  background:
+    radial-gradient(ellipse at 48% 44%, var(--call-dyn-edge, rgba(235, 168, 42, 0.82)) 0%, var(--call-dyn-silk-2, rgba(164, 96, 20, 0.56)) 50%, transparent 78%);
+  opacity: 0.82;
+  transform: rotate(9deg);
+  animation: cadux-silk-float-one 17s ease-in-out 1.4s infinite alternate-reverse;
+}
+
+.cadux-call-bg-edge {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(64% 48% at 88% 8%, var(--call-dyn-corner, rgba(255, 206, 98, 0.42)) 0%, transparent 70%),
+    radial-gradient(68% 46% at 14% 72%, var(--call-dyn-corner, rgba(255, 206, 98, 0.34)) 0%, transparent 68%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.08) 0%, transparent 32%, rgba(0, 0, 0, 0.14) 100%);
+}
+
+.is-light-palette .cadux-call-bg-edge {
+  background:
+    radial-gradient(64% 48% at 88% 8%, var(--call-dyn-corner, rgba(255, 255, 255, 0.88)) 0%, transparent 70%),
+    radial-gradient(68% 46% at 14% 72%, var(--call-dyn-silk-1, rgba(255, 255, 255, 0.72)) 0%, transparent 68%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, transparent 38%, rgba(15, 23, 42, 0.06) 100%);
+}
+
+@keyframes cadux-silk-float-one {
+  0% { transform: translate3d(0, 0, 0) rotate(-15deg) scale(1); }
+  100% { transform: translate3d(-18px, 14px, 0) rotate(-11deg) scale(1.06); }
+}
+
+@keyframes cadux-silk-float-two {
+  0% { transform: translate3d(0, 0, 0) rotate(-11deg) scale(1); }
+  100% { transform: translate3d(20px, -12px, 0) rotate(-8deg) scale(1.05); }
+}
+
+.cadux-incoming-shell,
+.cadux-outgoing-shell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  width: min(440px, 100%);
+  height: 100%;
+  margin: 0 auto;
+  padding-block: clamp(8px, 2.2vh, 22px) clamp(12px, 2.8vh, 26px);
+  text-align: center;
 }
-.call-incoming-brand {
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+
+.cadux-incoming-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-top: clamp(4px, 1.5vh, 14px);
 }
-.call-incoming-type {
+
+.cadux-call-arch-mark {
+  width: clamp(44px, 11vw, 56px);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.16));
+  transition: filter 0.35s ease;
+}
+
+.cadux-incoming-type-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--accent-text);
-  font-size: 0.78rem;
-  font-weight: 640;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--call-dyn-glass-border, rgba(255, 255, 255, 0.22));
+  background: var(--call-dyn-glass-bg, rgba(255, 255, 255, 0.12));
+  backdrop-filter: blur(12px);
+  color: var(--call-dyn-text-secondary, rgba(255, 255, 255, 0.88));
+  font-size: 0.75rem;
+  font-weight: 560;
 }
-.call-incoming-type .icon { width: 14px; height: 14px; }
-.call-incoming-peer { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.call-incoming-avatar-stage {
+.cadux-incoming-type-chip .icon { width: 13px; height: 13px; }
+
+.cadux-call-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 3vh, 24px);
+  width: 100%;
+  margin-block: auto;
+  padding-block: 8px;
+}
+
+.cadux-call-avatar-stage {
   position: relative;
   display: grid;
   place-items: center;
+  width: clamp(134px, 35vw, 174px);
+  height: clamp(134px, 35vw, 174px);
   flex-shrink: 0;
-  width: 56px;
-  height: 56px;
+  animation: cadux-avatar-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.call-incoming-avatar-stage .call-voice-ring-outer {
-  inset: -7px;
-  animation: call-voice-pulse 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+
+.cadux-call-avatar-stage.is-active-voice {
+  width: clamp(128px, 30vw, 172px);
+  height: clamp(128px, 30vw, 172px);
 }
-.call-incoming-avatar-stage .call-voice-ring-inner {
-  inset: -3px;
-  animation: call-voice-pulse 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) 0.7s infinite;
+
+@keyframes cadux-avatar-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
-.call-incoming-avatar {
+
+.cadux-call-avatar-halo {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--call-dyn-avatar-glow, rgba(255, 194, 58, 0.65)) 0%, var(--call-dyn-avatar-glow-soft, rgba(255, 194, 58, 0.25)) 48%, transparent 74%);
+  filter: blur(12px);
+  opacity: 0.85;
+  pointer-events: none;
+  animation: cadux-avatar-glow-breathe 3.6s ease-in-out infinite;
+  transition: background 0.45s ease;
+}
+
+.cadux-call-avatar-stage.is-pulsing .cadux-call-avatar-halo {
+  animation: cadux-avatar-glow-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes cadux-avatar-glow-breathe {
+  0%, 100% { transform: scale(0.98); opacity: 0.78; }
+  50% { transform: scale(1.05); opacity: 0.96; }
+}
+
+@keyframes cadux-avatar-glow-pulse {
+  0%, 100% { transform: scale(0.97); opacity: 0.76; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+
+.cadux-call-avatar {
   position: relative;
   z-index: 2;
   display: grid;
@@ -3019,72 +3197,308 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   overflow: hidden;
   width: 100%;
   height: 100%;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--line-strong));
+  border: 2px solid var(--call-dyn-avatar-ring, rgba(255, 232, 174, 0.92));
   border-radius: 50%;
-  background: var(--surface-3);
-  font-size: 1.55rem;
+  background: var(--call-dyn-base, #2a1d12);
+  color: var(--call-dyn-text-primary, #ffffff);
+  font-size: clamp(3rem, 11vw, 4.2rem);
   line-height: 1;
+  box-shadow: var(--call-dyn-avatar-halo, 0 0 28px rgba(255, 190, 56, 0.65));
+  transition: border-color 0.45s ease, box-shadow 0.45s ease, background-color 0.45s ease;
 }
-.call-incoming-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.call-incoming-copy strong {
-  overflow: hidden;
-  font-size: 1rem;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+.cadux-call-avatar .cadux-avatar-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
-.call-incoming-handle {
-  overflow: hidden;
-  color: var(--muted-strong);
-  font-size: 0.78rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.call-incoming-status { color: var(--muted); font-size: 0.74rem; }
-.call-inline-error { color: #e06b57; font-size: 0.74rem; margin-top: 4px; }
-.call-incoming-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  padding-top: 4px;
-}
-.call-action-btn {
+
+.cadux-call-identity {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 4px 2px;
-  border-radius: 14px;
-  color: var(--text);
-  transition: transform 0.14s ease, opacity 0.14s ease;
+  gap: 8px;
+  max-width: min(360px, 90vw);
 }
-.call-action-btn:hover:not(:disabled) { transform: translateY(-1px); }
-.call-action-btn:active:not(:disabled) { transform: scale(0.96); }
-.call-action-btn:disabled { opacity: 0.52; cursor: not-allowed; }
-.call-action-circle {
+
+.cadux-call-name {
+  margin: 0;
+  color: var(--call-dyn-text-primary, #ffffff);
+  font-family: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: clamp(1.8rem, 6.2vw, 2.25rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  word-break: break-word;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.16);
+}
+
+.is-light-palette .cadux-call-name {
+  text-shadow: none;
+}
+
+.cadux-call-status {
+  margin: 0;
+  color: var(--call-dyn-text-status, rgba(255, 255, 255, 0.8));
+  font-size: clamp(0.95rem, 3.4vw, 1.08rem);
+  font-weight: 440;
+  letter-spacing: 0.01em;
+}
+
+.cadux-call-error,
+.cadux-call-error-banner {
+  margin-top: 6px;
+}
+
+.cadux-incoming-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(18px, 3vh, 26px);
+  width: 100%;
+  padding-top: 8px;
+}
+
+.cadux-incoming-sliders {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 2.2vh, 18px);
+  width: min(318px, 100%);
+}
+
+/* Pill glassmorphism slider (Slide to answer / Slide to reject) */
+.cadux-call-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: clamp(60px, 8vh, 70px);
+  padding: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 12px 28px rgba(0, 0, 0, 0.2);
+  transition: transform 0.22s ease, opacity 0.22s ease, box-shadow 0.28s ease;
+}
+
+.cadux-call-slider.is-dragging {
+  cursor: grabbing;
+}
+
+.cadux-call-slider.is-disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.cadux-call-slider.is-answer {
+  border: 1px solid var(--call-dyn-answer-track-border, rgba(255, 232, 168, 0.36));
+  background: var(--call-dyn-answer-track-bg, rgba(246, 174, 42, 0.22));
+}
+
+.cadux-call-slider.is-reject {
+  border: 1px solid var(--call-dyn-reject-track-border, rgba(255, 255, 255, 0.2));
+  background: var(--call-dyn-reject-track-bg, rgba(255, 255, 255, 0.1));
+}
+
+.cadux-call-slider-fill {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(0.18 + var(--slide-progress, 0) * 0.72);
+  transition: opacity 0.18s ease;
+}
+
+.cadux-call-slider.is-answer .cadux-call-slider-fill {
+  background: radial-gradient(circle at calc(34px + var(--slide-offset, 0px)) 50%, var(--call-dyn-answer-thumb-glow, rgba(255, 192, 48, 0.75)) 0%, transparent 62%);
+}
+
+.cadux-call-slider.is-reject .cadux-call-slider-fill {
+  background: radial-gradient(circle at calc(34px + var(--slide-offset, 0px)) 50%, var(--call-dyn-reject-thumb-glow, rgba(255, 255, 255, 0.26)) 0%, transparent 60%);
+}
+
+.cadux-call-slider-thumb {
+  position: relative;
+  z-index: 2;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  flex-shrink: 0;
+  width: clamp(50px, 6.7vh, 60px);
+  height: clamp(50px, 6.7vh, 60px);
+  border: 1px solid rgba(255, 255, 255, 0.34);
   border-radius: 50%;
-  color: #fff;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+  transform: translate3d(var(--slide-offset, 0px), 0, 0);
+  transition: transform 0.34s cubic-bezier(0.22, 1.32, 0.36, 1), box-shadow 0.22s ease;
+  touch-action: none;
+  cursor: inherit;
 }
-.call-action-circle .icon { width: 20px; height: 20px; }
-.call-action-btn.is-accept .call-action-circle { background: #1e8e4e; }
-.call-action-btn.is-reject .call-action-circle { background: #c43627; }
-.call-action-btn.is-message .call-action-circle {
-  border: 1px solid color-mix(in srgb, var(--brand-coral-orange) 24%, var(--line-strong));
-  background: var(--surface-3, #261815);
-  color: var(--text);
+
+.cadux-call-slider.is-dragging .cadux-call-slider-thumb {
+  transition: none;
+  transform: translate3d(var(--slide-offset, 0px), 0, 0) scale(1.04);
 }
-.call-action-label {
-  font-size: 0.74rem;
-  font-weight: 640;
+
+.cadux-call-slider.is-completed .cadux-call-slider-thumb {
+  transform: translate3d(var(--slide-offset, 0px), 0, 0) scale(1.07);
+}
+
+.cadux-call-slider.is-answer .cadux-call-slider-thumb {
+  background: var(--call-dyn-answer-thumb-bg, #ffab18);
+  color: var(--call-dyn-answer-thumb-icon, #ffffff);
+  box-shadow:
+    0 0 22px var(--call-dyn-answer-thumb-glow, rgba(255, 180, 36, 0.72)),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+
+.cadux-call-slider.is-reject .cadux-call-slider-thumb {
+  background: var(--call-dyn-reject-thumb-bg, rgba(255, 255, 255, 0.2));
+  color: var(--call-dyn-reject-thumb-icon, #ffffff);
+  backdrop-filter: blur(10px);
+  box-shadow:
+    0 6px 18px var(--call-dyn-reject-thumb-glow, rgba(0, 0, 0, 0.2)),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.cadux-call-slider-arrow {
+  width: 22px;
+  height: 22px;
+}
+
+.cadux-call-slider-label {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  padding-inline: 14px 20px;
+  font-size: clamp(0.94rem, 3.6vw, 1.02rem);
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  text-align: center;
+  opacity: calc(1 - var(--slide-progress, 0) * 0.65);
+  transition: opacity 0.2s ease;
+  pointer-events: none;
   white-space: nowrap;
 }
+
+.cadux-call-slider.is-answer .cadux-call-slider-label {
+  color: var(--call-dyn-answer-label, rgba(255, 255, 255, 0.96));
+}
+
+.cadux-call-slider.is-reject .cadux-call-slider-label {
+  color: var(--call-dyn-reject-label, rgba(255, 255, 255, 0.92));
+}
+
+/* Circular End Call & Message buttons */
+.cadux-outgoing-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(18px, 3vh, 26px);
+  width: 100%;
+  padding-top: 8px;
+}
+
+.cadux-outgoing-action-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.cadux-call-end-circle {
+  display: grid;
+  place-items: center;
+  width: clamp(72px, 9.6vh, 84px);
+  height: clamp(72px, 9.6vh, 84px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 50%;
+  background: var(--call-dyn-end-bg, #dc3545);
+  color: #ffffff;
+  box-shadow:
+    0 12px 32px var(--call-dyn-end-glow, rgba(220, 53, 69, 0.45)),
+    inset 0 1px 1px rgba(255, 255, 255, 0.34);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, filter 0.16s ease;
+}
+
+.cadux-call-end-circle:hover {
+  transform: translateY(-2px) scale(1.03);
+  filter: brightness(1.06);
+}
+
+.cadux-call-end-circle:active {
+  transform: scale(0.94);
+}
+
+.cadux-call-hangup-svg {
+  width: clamp(32px, 4.4vh, 38px);
+  height: clamp(32px, 4.4vh, 38px);
+}
+
+.cadux-outgoing-action-label {
+  color: var(--call-dyn-msg-label, rgba(255, 255, 255, 0.9));
+  font-size: 0.86rem;
+  font-weight: 480;
+}
+
+.cadux-outgoing-action-label.is-end {
+  color: var(--call-dyn-end-label, #ffffff);
+  font-size: 0.94rem;
+  font-weight: 500;
+}
+
+.cadux-call-msg-circle {
+  display: grid;
+  place-items: center;
+  width: clamp(48px, 6.4vh, 56px);
+  height: clamp(48px, 6.4vh, 56px);
+  border: 1px solid var(--call-dyn-msg-border, rgba(255, 255, 255, 0.24));
+  border-radius: 50%;
+  background: var(--call-dyn-msg-bg, rgba(255, 255, 255, 0.14));
+  color: var(--call-dyn-msg-icon, #ffffff);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 10px 24px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.cadux-call-msg-circle.is-incoming {
+  width: clamp(54px, 7vh, 62px);
+  height: clamp(54px, 7vh, 62px);
+}
+
+.cadux-call-msg-circle:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.04);
+}
+
+.cadux-call-msg-circle:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cadux-call-msg-circle:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.cadux-call-msg-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.is-light-palette .cadux-call-msg-svg {
+  --call-dyn-msg-dots: rgba(255, 255, 255, 0.92);
+}
+
+.call-inline-error { color: #ffdad4; font-size: 0.82rem; font-weight: 540; margin-top: 6px; }
+.is-light-palette .call-inline-error { color: #b91c1c; }
 
 .call-modal-backdrop {
   position: fixed;
@@ -3128,10 +3542,44 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   box-shadow: none;
 }
 .call-stage.is-audio {
-  background:
-    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--brand-coral-orange) 16%, transparent) 0%, transparent 56%),
-    radial-gradient(circle at 18% 82%, color-mix(in srgb, var(--brand-rust-red) 14%, transparent) 0%, transparent 48%),
-    linear-gradient(180deg, var(--surface) 0%, var(--bg) 62%, var(--surface-2) 100%);
+  background: var(--call-dyn-deep, #140f0c);
+  color: var(--call-dyn-text-primary, #ffffff);
+  font-family: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  transition: background-color 0.45s ease, color 0.32s ease;
+}
+.call-stage.is-outgoing-immersive {
+  padding: max(22px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+.call-stage.is-voice-immersive .cadux-voice-active-top,
+.call-stage.is-voice-immersive .call-voice-center,
+.call-stage.is-voice-immersive .call-dock-wrap,
+.call-stage.is-voice-immersive .call-controls-dock,
+.call-stage.is-voice-immersive .call-feedback-banner {
+  position: relative;
+  z-index: 2;
+}
+.call-stage.is-voice-immersive .call-stage-status,
+.call-stage.is-voice-immersive .call-voice-handle {
+  color: var(--call-dyn-text-secondary, rgba(255, 255, 255, 0.78));
+}
+.call-stage.is-voice-immersive .call-stage-status.is-timer {
+  color: var(--call-dyn-text-primary, #ffffff);
+}
+.call-stage.is-voice-immersive .call-minimize-btn {
+  background: var(--call-dyn-glass-bg, rgba(255, 255, 255, 0.14));
+  border: 1px solid var(--call-dyn-glass-border, rgba(255, 255, 255, 0.22));
+  color: var(--call-dyn-text-primary, #ffffff);
+}
+.call-stage.is-voice-immersive .cadux-voice-route-glass {
+  border-color: var(--call-dyn-glass-border, rgba(255, 255, 255, 0.22));
+  background: var(--call-dyn-glass-bg, rgba(255, 255, 255, 0.14));
+  color: var(--call-dyn-text-primary, #ffffff);
+  backdrop-filter: blur(14px);
+}
+.call-stage.is-voice-immersive .call-controls-dock.is-voice {
+  border-color: var(--call-dyn-glass-border, rgba(255, 255, 255, 0.22));
+  background: var(--call-dyn-glass-bg, rgba(255, 255, 255, 0.12));
+  color: var(--call-dyn-text-primary, #ffffff);
 }
 .call-stage.is-video {
   background: #0d0b0a;
@@ -3744,67 +4192,6 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
     border-radius: 0;
   }
   .call-local-pip { width: 108px; top: calc(max(14px, env(safe-area-inset-top)) + 54px); right: 12px; }
-  .call-incoming-banner {
-    inset: 0;
-    width: 100%;
-    max-width: none;
-    height: 100dvh;
-    border: 0;
-    border-radius: 0;
-    padding: max(40px, env(safe-area-inset-top)) 24px max(36px, env(safe-area-inset-bottom));
-    background:
-      radial-gradient(circle at 50% 42%, rgba(242, 97, 63, 0.14), transparent 56%),
-      #0c0c0c;
-    color: #f5f0ec;
-    grid-template-rows: auto 1fr auto;
-    justify-items: center;
-    align-items: center;
-    text-align: center;
-  }
-  .call-incoming-head {
-    flex-direction: column;
-    justify-content: center;
-    gap: 10px;
-  }
-  .call-incoming-brand { color: #a89a94; font-size: 0.75rem; }
-  .call-incoming-type { color: #f2613f; font-size: 0.94rem; }
-  .call-incoming-peer {
-    flex-direction: column;
-    justify-content: center;
-    gap: 22px;
-    width: 100%;
-  }
-  .call-incoming-avatar-stage { width: 124px; height: 124px; }
-  .call-incoming-avatar {
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border-width: 2px;
-    border-color: #3d2b24;
-    border-radius: 50%;
-    background: #1c1614;
-    color: #f5f0ec;
-    font-size: 3rem;
-    line-height: 1;
-  }
-  .call-incoming-copy { width: 100%; align-items: center; gap: 6px; }
-  .call-incoming-copy strong { font-size: clamp(1.45rem, 6.5vw, 1.78rem); white-space: normal; }
-  .call-incoming-handle { color: #c2b5af; font-size: 0.88rem; }
-  .call-incoming-status { color: #c2b5af; font-size: 0.88rem; }
-  .call-incoming-actions {
-    width: min(360px, 100%);
-    gap: 12px;
-    padding-top: 8px;
-  }
-  .call-action-btn { color: #f5f0ec; }
-  .call-action-circle { width: 68px; height: 68px; }
-  .call-action-circle .icon { width: 26px; height: 26px; }
-  .call-action-btn.is-message .call-action-circle {
-    border-color: #4a2c23;
-    background: #261815;
-    color: #f5f0ec;
-  }
-  .call-action-label { font-size: 0.82rem; }
   .call-ctrl-btn { min-width: 52px; padding: 7px 8px; }
   .call-dock-wrap.is-voice,
   .call-controls-dock.is-terminal.is-voice,
@@ -3824,7 +4211,26 @@ button.app-user-avatar:hover { border-color: var(--accent); transform: scale(1.0
   .call-stage.is-video .call-controls-dock.is-video-dock .call-ctrl-btn { min-width: 44px; min-height: 50px; padding: 6px; font-size: 0.66rem; }
 }
 
+@media (max-height: 680px) {
+  .cadux-incoming-shell,
+  .cadux-outgoing-shell { padding-block: 4px 12px; }
+  .cadux-incoming-top { padding-top: 2px; min-height: 28px; }
+  .cadux-call-hero { gap: 10px; }
+  .cadux-call-avatar-stage { width: 110px; height: 110px; }
+  .cadux-call-name { font-size: 1.56rem; }
+  .cadux-incoming-controls,
+  .cadux-outgoing-actions { gap: 12px; }
+  .cadux-incoming-sliders { gap: 10px; }
+  .cadux-call-slider { height: 54px; }
+  .cadux-call-slider-thumb { width: 44px; height: 44px; }
+  .cadux-call-msg-circle.is-incoming { width: 48px; height: 48px; }
+  .cadux-call-end-circle { width: 64px; height: 64px; }
+}
+
 @media (max-height: 560px) {
+  .cadux-call-avatar-stage { width: 88px; height: 88px; }
+  .cadux-call-avatar { font-size: 2.1rem; }
+  .cadux-call-arch-mark { width: 38px; }
   .call-voice-top { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: 4px; }
   .call-voice-center { gap: 8px; padding-block: 4px; }
   .call-voice-avatar-stage { width: 88px; height: 88px; }
@@ -3860,7 +4266,9 @@ body.cadux-lockscreen-call-only .message-context-menu {
   .composer-field, .message-row, .details-overlay, .chat-details,
   .message-context-menu, .chat-action-toast, .conversation-create-panel,
   .conversation-create-panel.is-closing, .note-tile, .note-cloud, .note-modal,
-  .call-incoming-banner, .call-incoming-avatar-stage .call-voice-ring, .call-action-btn, .call-action-circle,
+  .call-incoming-banner, .cadux-call-bg-silk, .cadux-call-avatar-stage, .cadux-call-avatar-halo,
+  .cadux-call-slider, .cadux-call-slider-fill, .cadux-call-slider-thumb, .cadux-call-slider-label,
+  .cadux-call-end-circle, .cadux-call-msg-circle,
   .call-ctrl-btn, .call-remote-video, .call-voice-ring, .call-stage-head, .call-secondary-ctrl,
   .sidebar-footer-btn, .conversation-search-clear, .details-media-grid-btn .details-media-tile,
   .google-sign-in, .app-rail-brand, .media-attachment-frame, .media-glass-core, .media-glass-wave, .media-download-icon-btn { animation: none !important; transition: none !important; transform: none !important; }

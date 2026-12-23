@@ -510,4 +510,52 @@ public class CaduxCallsPluginTest {
         assertFalse(CaduxCallsPlugin.isCallChannelImportanceAlertable(NotificationManager.IMPORTANCE_DEFAULT));
         assertFalse(CaduxCallsPlugin.isCallChannelImportanceAlertable(NotificationManager.IMPORTANCE_LOW));
     }
+
+    @Test
+    public void extractsDynamicPalettesForBlackWhiteGrayscaleAndChromaticAvatars() {
+        int[] black = makeArgbPixels(0xFF07080A, 16);
+        CaduxCallPaletteExtractor.Palette blackPalette = CaduxCallPaletteExtractor.extractFromArgbPixels(black, 4, 4, "black");
+        assertFalse(blackPalette.isLight);
+        assertEquals(0xFFFFFFFF, blackPalette.textPrimary);
+
+        int[] white = makeArgbPixels(0xFFFAFAFC, 16);
+        CaduxCallPaletteExtractor.Palette whitePalette = CaduxCallPaletteExtractor.extractFromArgbPixels(white, 4, 4, "white");
+        assertTrue(whitePalette.isLight);
+        assertEquals(0xFF14171C, whitePalette.textPrimary);
+
+        int[] gray = makeArgbPixels(0xFF848484, 16);
+        CaduxCallPaletteExtractor.Palette grayPalette = CaduxCallPaletteExtractor.extractFromArgbPixels(gray, 4, 4, "gray");
+        assertFalse(grayPalette.isLight);
+        assertEquals(0xFFFFFFFF, grayPalette.textPrimary);
+
+        int[] pink = makeArgbPixels(0xFFEC78A4, 16);
+        CaduxCallPaletteExtractor.Palette pinkPalette = CaduxCallPaletteExtractor.extractFromArgbPixels(pink, 4, 4, "pink");
+        double[] pinkHsl = CaduxCallPaletteExtractor.rgbToHsl(
+            (pinkPalette.accentRgb >> 16) & 0xFF,
+            (pinkPalette.accentRgb >> 8) & 0xFF,
+            pinkPalette.accentRgb & 0xFF
+        );
+        assertFalse(pinkPalette.isLight);
+        assertTrue(pinkHsl[0] >= 310.0);
+
+        int[] blue = makeArgbPixels(0xFF2878E0, 16);
+        CaduxCallPaletteExtractor.Palette bluePalette = CaduxCallPaletteExtractor.extractFromArgbPixels(blue, 4, 4, "blue");
+        double[] blueHsl = CaduxCallPaletteExtractor.rgbToHsl(
+            (bluePalette.accentRgb >> 16) & 0xFF,
+            (bluePalette.accentRgb >> 8) & 0xFF,
+            bluePalette.accentRgb & 0xFF
+        );
+        assertFalse(bluePalette.isLight);
+        assertTrue(blueHsl[0] >= 195.0 && blueHsl[0] <= 240.0);
+
+        CaduxCallPaletteExtractor.Palette emptyFallback = CaduxCallPaletteExtractor.extractFromArgbPixels(new int[0], 0, 0, "deleted");
+        assertFalse(emptyFallback.isLight);
+        assertEquals(0xFFFFFFFF, emptyFallback.textPrimary);
+    }
+
+    private static int[] makeArgbPixels(int argb, int count) {
+        int[] out = new int[count];
+        Arrays.fill(out, argb);
+        return out;
+    }
 }

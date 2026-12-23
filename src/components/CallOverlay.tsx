@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { createPortal } from "react-dom";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { AvatarBadge } from "./AvatarBadge";
+import { CaduxArchMark } from "./CaduxArchMark";
+import { CallSlideControl } from "./CallSlideControl";
 import { Icon } from "./Icon";
 import { useCall } from "../context/CallContext";
 import { formatCallDuration } from "../domain/calls";
+import { toCallPaletteCssVars, useCallThemePalette } from "../domain/callTheme";
 import { isAndroidNative, type AndroidAudioRouteKind, type AndroidAudioRouteOption } from "../native/android";
 import { ROUTES } from "../routes";
 
@@ -151,6 +154,43 @@ function RouterBackButton({
     >
       {children}
     </button>
+  );
+}
+
+function CaduxCallBackdrop() {
+  return (
+    <div className="cadux-call-backdrop-layers" aria-hidden="true">
+      <div className="cadux-call-bg-base" />
+      <div className="cadux-call-bg-silk is-one" />
+      <div className="cadux-call-bg-silk is-two" />
+      <div className="cadux-call-bg-silk is-three" />
+      <div className="cadux-call-bg-edge" />
+    </div>
+  );
+}
+
+function HangupHandsetIcon() {
+  return (
+    <svg className="cadux-call-hangup-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M5.4 20.6c-.8-.9-.7-2.2.2-3 3.4-2.9 7.8-4.5 12.4-4.5s9 1.6 12.4 4.5c.9.8 1 2.1.2 3l-2.3 2.5c-.7.8-1.9.9-2.8.3l-2.5-1.7a2 2 0 0 1-.9-1.7v-1.9a13.2 13.2 0 0 0-8.2 0V20c0 .7-.3 1.3-.9 1.7l-2.5 1.7c-.9.6-2.1.5-2.8-.3l-2.3-2.5Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function CallMessageBubbleIcon() {
+  return (
+    <svg className="cadux-call-msg-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M12 3.5c-4.97 0-9 3.49-9 7.8 0 2.02.9 3.87 2.38 5.26-.16 1.35-.73 2.59-1.45 3.45-.2.24-.03.61.28.57 1.68-.22 3.31-.82 4.46-1.56 1.03.33 2.15.52 3.33.52 4.97 0 9-3.49 9-7.8 0-4.31-4.03-7.8-9-7.8Z"
+        fill="currentColor"
+      />
+      <circle cx="8.5" cy="11.3" r="1.15" fill="var(--call-dyn-msg-dots, rgba(28, 22, 18, 0.72))" />
+      <circle cx="12" cy="11.3" r="1.15" fill="var(--call-dyn-msg-dots, rgba(28, 22, 18, 0.72))" />
+      <circle cx="15.5" cy="11.3" r="1.15" fill="var(--call-dyn-msg-dots, rgba(28, 22, 18, 0.72))" />
+    </svg>
   );
 }
 
@@ -431,10 +471,15 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
     };
   }, [pipInteracting, hudVisible]);
 
+  const incomingPalette = useCallThemePalette(incomingCaller?.profile, incomingCaller?.uid || incomingCall?.callerId || "incoming");
+  const activePalette = useCallThemePalette(activeCall?.peer.profile, activeCall?.peer.uid || activeCall?.callId || "active");
+  const incomingPaletteStyle = toCallPaletteCssVars(incomingPalette);
+  const activePaletteStyle = toCallPaletteCssVars(activePalette);
+
   if (typeof document === "undefined") return null;
 
   const incomingDisplayName = incomingCaller
-    ? (incomingCaller.profile?.displayName?.trim() || incomingCaller.name)
+    ? (incomingCaller.customNickname?.trim() || incomingCaller.profile?.displayName?.trim() || incomingCaller.name)
     : "";
   const incomingHandle = incomingCaller?.profile?.username
     && `@${incomingCaller.profile.username}` !== incomingDisplayName
@@ -444,58 +489,72 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
         : "");
 
   const incomingBanner = !publicRoute && !activeCall && incomingCall && incomingCaller ? (
-    <div className="call-incoming-banner" role="alertdialog" aria-label="Incoming call" aria-live="assertive">
-      <div className="call-incoming-head">
-        <span className="call-incoming-brand">CADUX</span>
-        <span className="call-incoming-type">
-          <Icon name={incomingCall.callType === "video" ? "video" : "phone"} />
-          <span>{incomingCall.callType === "video" ? "Incoming video call" : "Incoming voice call"}</span>
-        </span>
-      </div>
-      <div className="call-incoming-peer">
-        <div className="call-incoming-avatar-stage">
-          <span className="call-voice-ring call-voice-ring-outer" aria-hidden="true" />
-          <span className="call-voice-ring call-voice-ring-inner" aria-hidden="true" />
-          <AvatarBadge className="call-incoming-avatar" profile={incomingCaller.profile} />
+    <div
+      className={`call-incoming-banner is-immersive${incomingPalette.isLight ? " is-light-palette" : ""}`}
+      role="alertdialog"
+      aria-label="Incoming call"
+      aria-live="assertive"
+      style={incomingPaletteStyle}
+      data-palette-light={incomingPalette.isLight ? "true" : "false"}
+    >
+      <CaduxCallBackdrop />
+      <div className="cadux-incoming-shell">
+        <div className="cadux-incoming-top">
+          <CaduxArchMark />
+          {incomingCall.callType === "video" && (
+            <span className="cadux-incoming-type-chip">
+              <Icon name="video" />
+              <span>Video call</span>
+            </span>
+          )}
+          <span className="sr-only">
+            {incomingCall.callType === "video" ? "Incoming video call" : "Incoming voice call"}
+          </span>
         </div>
-        <div className="call-incoming-copy">
-          <strong>{incomingDisplayName}</strong>
-          {incomingHandle && <span className="call-incoming-handle">{incomingHandle}</span>}
-          <span className="call-incoming-status">Ringing…</span>
-          {incomingError && <p className="call-inline-error" role="alert">{incomingError}</p>}
+
+        <div className="cadux-call-hero">
+          <div className="cadux-call-avatar-stage">
+            <span className="cadux-call-avatar-halo" aria-hidden="true" />
+            <AvatarBadge className="cadux-call-avatar" profile={incomingCaller.profile} />
+          </div>
+          <div className="cadux-call-identity">
+            <h2 className="cadux-call-name">{incomingDisplayName}</h2>
+            {incomingHandle && !incomingCaller.customNickname && (
+              <span className="cadux-call-handle-sr sr-only">{incomingHandle}</span>
+            )}
+            {incomingError && <p className="call-inline-error cadux-call-error" role="alert">{incomingError}</p>}
+          </div>
         </div>
-      </div>
-      <div className="call-incoming-actions">
-        <button
-          type="button"
-          className="call-action-btn is-message"
-          onClick={() => void messageIncomingCall(incomingCall.id, incomingCall.conversationId)}
-          aria-label="Message caller"
-          disabled={acceptingCallId === incomingCall.id}
-        >
-          <span className="call-action-circle"><Icon name="message" /></span>
-          <span className="call-action-label">Message</span>
-        </button>
-        <button
-          type="button"
-          className="call-action-btn is-reject"
-          onClick={() => void rejectIncomingCall(incomingCall.id)}
-          aria-label="Decline call"
-          disabled={acceptingCallId === incomingCall.id}
-        >
-          <span className="call-action-circle"><Icon name="phone-off" /></span>
-          <span className="call-action-label">Decline</span>
-        </button>
-        <button
-          type="button"
-          className="call-action-btn is-accept"
-          onClick={() => void acceptIncomingCall(incomingCall)}
-          aria-label="Accept call"
-          disabled={acceptingCallId === incomingCall.id}
-        >
-          <span className="call-action-circle"><Icon name={incomingCall.callType === "video" ? "video" : "phone"} /></span>
-          <span className="call-action-label">Accept</span>
-        </button>
+
+        <div className="cadux-incoming-controls">
+          <div className="cadux-incoming-sliders">
+            <CallSlideControl
+              key={`${incomingCall.id}-answer`}
+              variant="answer"
+              label="Slide to answer"
+              ariaLabel="Accept call"
+              disabled={acceptingCallId === incomingCall.id}
+              onTrigger={() => void acceptIncomingCall(incomingCall)}
+            />
+            <CallSlideControl
+              key={`${incomingCall.id}-reject`}
+              variant="reject"
+              label="Slide to reject"
+              ariaLabel="Decline call"
+              disabled={acceptingCallId === incomingCall.id}
+              onTrigger={() => void rejectIncomingCall(incomingCall.id)}
+            />
+          </div>
+          <button
+            type="button"
+            className="cadux-call-msg-circle is-incoming"
+            onClick={() => void messageIncomingCall(incomingCall.id, incomingCall.conversationId)}
+            aria-label="Message caller"
+            disabled={acceptingCallId === incomingCall.id}
+          >
+            <CallMessageBubbleIcon />
+          </button>
+        </div>
       </div>
     </div>
   ) : null;
@@ -511,6 +570,9 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
     || activeCall.uiState === "connecting"
     || activeCall.uiState === "reconnecting"
   );
+  const isOutgoingVoicePreConnect = !isVideo
+    && activeCall.role === "caller"
+    && (activeCall.uiState === "calling" || activeCall.uiState === "ringing");
 
   const statusText = activeCall.uiState === "calling"
     ? "Calling…"
@@ -524,9 +586,12 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
             ? formatCallDuration(activeCall.durationSec)
             : activeCall.errorMessage || (activeCall.uiState === "ended" ? "Ended" : "Call failed");
 
-  const displayName = activeCall.peer.profile?.displayName?.trim() || activeCall.peer.name;
+  const displayName = activeCall.peer.customNickname?.trim()
+    || activeCall.peer.profile?.displayName?.trim()
+    || activeCall.peer.name;
   const secondaryHandle = activeCall.peer.profile?.username
     && `@${activeCall.peer.profile.username}` !== displayName
+    && !activeCall.peer.customNickname
     ? `@${activeCall.peer.profile.username}`
     : "";
 
@@ -820,10 +885,12 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
         </div>
       ) : (
         <div
-          className={`call-modal-backdrop${isVideo ? " is-video" : " is-audio"}${inAndroidPip ? " is-android-pip" : ""}`}
+          className={`call-modal-backdrop${isVideo ? " is-video" : " is-audio"}${inAndroidPip ? " is-android-pip" : ""}${!isVideo && activePalette.isLight ? " is-light-palette" : ""}`}
           role="dialog"
           aria-modal="true"
-          aria-label={isVideo ? `Video call with ${activeCall.peer.name}` : `Voice call with ${activeCall.peer.name}`}
+          aria-label={isVideo ? `Video call with ${displayName}` : `Voice call with ${displayName}`}
+          style={!isVideo ? activePaletteStyle : undefined}
+          data-palette-light={!isVideo ? (activePalette.isLight ? "true" : "false") : undefined}
           onClick={() => {
             if (activeMenu) setActiveMenu(null);
             bumpHudActivity();
@@ -831,7 +898,7 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
         >
           <div
             ref={stageRef}
-            className={`call-stage${isVideo ? " is-video" : " is-audio"}${isVideo && !hudVisible ? " is-hud-hidden" : ""}${inAndroidPip ? " is-android-pip" : ""}`}
+            className={`call-stage${isVideo ? " is-video" : " is-audio"}${isOutgoingVoicePreConnect ? " is-outgoing-immersive" : ""}${!isVideo && !isOutgoingVoicePreConnect ? " is-voice-immersive" : ""}${isVideo && !hudVisible ? " is-hud-hidden" : ""}${inAndroidPip ? " is-android-pip" : ""}`}
             data-testid="call-stage"
             onPointerDown={() => bumpHudActivity()}
             onKeyDown={() => bumpHudActivity()}
@@ -843,6 +910,7 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
               bumpHudActivity();
             }}
           >
+            {!isVideo && <CaduxCallBackdrop />}
             {isVideo ? (
               <>
                 {!inAndroidPip && (
@@ -962,9 +1030,69 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
                   )}
                 </div>
               </>
+            ) : isOutgoingVoicePreConnect ? (
+              <div className="cadux-outgoing-shell">
+                <div className="cadux-incoming-top">
+                  <CaduxArchMark />
+                </div>
+
+                <div className="cadux-call-hero is-outgoing">
+                  <div className={`cadux-call-avatar-stage${isPulsing ? " is-pulsing" : ""}`}>
+                    <span className="cadux-call-avatar-halo" aria-hidden="true" />
+                    <AvatarBadge className="cadux-call-avatar" profile={activeCall.peer.profile} />
+                  </div>
+                  <div className="cadux-call-identity">
+                    <h2 className="cadux-call-name">{displayName}</h2>
+                    {secondaryHandle && <span className="sr-only">{secondaryHandle}</span>}
+                    <p className="cadux-call-status" data-testid="call-status-text">{statusText}</p>
+                  </div>
+                </div>
+
+                {(activeCall.errorMessage || pipNotice) && (
+                  <div className="call-feedback-banner cadux-call-error-banner" role="alert">
+                    <p>{activeCall.errorMessage || pipNotice}</p>
+                    {showPermissionRetry && (
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => void retryCallPermissions()}>
+                        Try again
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="cadux-outgoing-actions">
+                  <div className="cadux-outgoing-action-unit">
+                    <button
+                      type="button"
+                      className="cadux-call-end-circle is-end-persistent"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        void endActiveCall();
+                      }}
+                      aria-label="End call"
+                    >
+                      <HangupHandsetIcon />
+                    </button>
+                    <span className="cadux-outgoing-action-label is-end">End call</span>
+                  </div>
+
+                  {activeCall.conversationId && (
+                    <div className="cadux-outgoing-action-unit">
+                      <button
+                        type="button"
+                        className="cadux-call-msg-circle is-outgoing"
+                        onClick={openPeerConversation}
+                        aria-label="Message caller"
+                      >
+                        <CallMessageBubbleIcon />
+                      </button>
+                      <span className="cadux-outgoing-action-label">Message</span>
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : (
               <>
-                <header className="call-voice-top">
+                <header className="call-voice-top cadux-voice-active-top">
                   <div className="call-stage-peer">
                     <AvatarBadge className="call-stage-avatar-sm" profile={activeCall.peer.profile} />
                     <div className="call-stage-peer-copy">
@@ -1005,12 +1133,11 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
                 </header>
 
                 <main className="call-voice-center">
-                  <div className={`call-voice-avatar-stage${isPulsing ? " is-pulsing" : ""}`}>
-                    <span className="call-voice-ring call-voice-ring-outer" aria-hidden="true" />
-                    <span className="call-voice-ring call-voice-ring-inner" aria-hidden="true" />
-                    <AvatarBadge className="call-hero-avatar is-voice" profile={activeCall.peer.profile} />
+                  <div className={`cadux-call-avatar-stage is-active-voice${isPulsing ? " is-pulsing" : ""}`}>
+                    <span className="cadux-call-avatar-halo" aria-hidden="true" />
+                    <AvatarBadge className="cadux-call-avatar" profile={activeCall.peer.profile} />
                   </div>
-                  <div className="call-voice-route-pill" data-testid="call-audio-route-badge">
+                  <div className="call-voice-route-pill cadux-voice-route-glass" data-testid="call-audio-route-badge">
                     <Icon name={routeIconName} />
                     <span>Audio: {routeSummaryText}</span>
                   </div>
@@ -1021,7 +1148,7 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
               </>
             )}
 
-            {!inAndroidPip && (activeCall.errorMessage || pipNotice) && (
+            {!inAndroidPip && !isOutgoingVoicePreConnect && (activeCall.errorMessage || pipNotice) && (
               <div className="call-feedback-banner" role="alert">
                 <p>{activeCall.errorMessage || pipNotice}</p>
                 {showPermissionRetry && (
@@ -1032,7 +1159,7 @@ export function CallOverlay({ publicRoute = false }: CallOverlayProps) {
               </div>
             )}
 
-            {!inAndroidPip && (isTerminal ? (
+            {!inAndroidPip && !isOutgoingVoicePreConnect && (isTerminal ? (
               <div className={`call-controls-dock is-terminal${isVideo ? " is-video-terminal" : " is-voice"}`}>
                 {activeCall.uiState === "failed" && !showPermissionRetry && activeCall.conversationId && (
                   <button type="button" className="btn btn--primary" onClick={() => void retryCallPermissions()}>

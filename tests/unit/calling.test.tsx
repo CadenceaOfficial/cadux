@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
     createdAt: { toMillis: () => 1000 },
     updatedAt: { toMillis: () => 1000 },
   })),
+  findConversationNickname: vi.fn(async (_cid: string, _uid: string, _peerId: string) => ""),
   playCallTone: vi.fn((..._args: unknown[]) => vi.fn()),
   androidNative: false,
   ensureAndroidCallMediaPermissions: vi.fn(async (_video?: boolean) => ({ audioGranted: true, videoGranted: true, granted: true })),
@@ -105,6 +106,7 @@ vi.mock("../../src/context/AuthContext", () => ({
 
 vi.mock("../../src/firebase/firestore", () => ({
   findProfileById: (...args: unknown[]) => mocks.findProfileById(args[0] as string),
+  findConversationNickname: (...args: unknown[]) => mocks.findConversationNickname(args[0] as string, args[1] as string, args[2] as string),
 }));
 
 vi.mock("../../src/calls/callSignaling", () => ({
@@ -331,6 +333,8 @@ beforeEach(() => {
     createdAt: { toMillis: () => 1000 },
     updatedAt: { toMillis: () => 1000 },
   }));
+  mocks.findConversationNickname.mockReset();
+  mocks.findConversationNickname.mockResolvedValue("");
   mocks.ensureAndroidCallMediaPermissions.mockReset();
   mocks.ensureAndroidCallMediaPermissions.mockResolvedValue({ audioGranted: true, videoGranted: true, granted: true });
   mocks.showIncomingCallNotification.mockClear();
@@ -1014,11 +1018,8 @@ describe("Calling UI, permissions, controls, and history", () => {
     expect(stage.parentElement).toHaveClass("call-modal-backdrop", "is-audio");
     expect(stage).toHaveTextContent("Callee Member");
     expect(screen.getByTestId("call-status-text")).toHaveTextContent("Ringing…");
-
-    // Unsupported browser exposes an honest disabled System default output rather than fake mute toggling.
-    const defaultOutputBtn = screen.getByRole("button", { name: "Audio output: System default" });
-    expect(defaultOutputBtn).toBeDisabled();
-    expect(screen.getByTestId("call-audio-route-badge")).toHaveTextContent("Audio: System default");
+    expect(screen.getByRole("button", { name: "End call" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Message caller" })).toBeInTheDocument();
 
     const remoteStream = createFakeStream(false);
     act(() => {
@@ -1028,6 +1029,11 @@ describe("Calling UI, permissions, controls, and history", () => {
 
     await waitFor(() => expect(screen.getByTestId("call-status-text")).toHaveTextContent("0:00"));
     expect(stage).toHaveTextContent("Connected");
+
+    // Unsupported browser exposes an honest disabled System default output rather than fake mute toggling.
+    const defaultOutputBtn = screen.getByRole("button", { name: "Audio output: System default" });
+    expect(defaultOutputBtn).toBeDisabled();
+    expect(screen.getByTestId("call-audio-route-badge")).toHaveTextContent("Audio: System default");
 
     const audioElsBeforeMinimize = screen.getAllByTestId("call-remote-audio") as HTMLAudioElement[];
     expect(audioElsBeforeMinimize).toHaveLength(1);
@@ -1137,6 +1143,9 @@ describe("Calling UI, permissions, controls, and history", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Start Voice" }));
       await waitFor(() => expect(mocks.createCallRecord).toHaveBeenCalledTimes(1));
+      act(() => {
+        mocks.phaseCallback?.("connected");
+      });
 
       const chooseBtn = await screen.findByRole("button", { name: "Choose audio output" });
       fireEvent.click(chooseBtn);
@@ -1218,6 +1227,9 @@ describe("Calling UI, permissions, controls, and history", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start Voice" }));
     await waitFor(() => expect(mocks.createCallRecord).toHaveBeenCalledTimes(1));
+    act(() => {
+      mocks.phaseCallback?.("connected");
+    });
     await waitFor(() => expect(screen.getByTestId("call-audio-route-badge")).toHaveTextContent("Audio: Earpiece"));
 
     // Denied Bluetooth permission must refuse to pretend Bluetooth is selected.

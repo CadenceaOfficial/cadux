@@ -928,6 +928,22 @@ export async function removeConversationNickname(conversationId: string, userId:
   await deleteDoc(doc(requireFirestore(), "conversations", conversationId, "memberState", userId, "nicknames", otherUserId));
 }
 
+export async function findConversationNickname(
+  conversationId: string,
+  userId: string,
+  otherUserId: string,
+): Promise<string> {
+  if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/")
+    || !otherUserId || otherUserId.includes("/") || otherUserId === userId) {
+    return "";
+  }
+  const reference = doc(requireFirestore(), "conversations", conversationId, "memberState", userId, "nicknames", otherUserId);
+  const snapshot = await getDoc(reference);
+  if (!snapshot.exists()) return "";
+  const raw = snapshot.data().nickname;
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
 export async function hideMessageForMe(conversationId: string, userId: string, messageId: string): Promise<boolean> {
   if (!conversationId || conversationId.includes("/") || !userId || userId.includes("/") || !messageId || messageId.includes("/")) {
     throw new Error("A valid conversation, account, and message are required.");
