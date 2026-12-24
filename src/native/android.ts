@@ -18,12 +18,6 @@ export interface AndroidUpdateInfo {
   assetSize: number;
 }
 
-export interface AndroidUpdateProgress {
-  progress: number;
-  bytesDownloaded: number;
-  totalBytes: number;
-}
-
 interface CaduxAuthPlugin {
   signInWithGoogle(options: {
     apiKey: string;
@@ -42,8 +36,7 @@ interface CaduxNativePlugin {
 interface CaduxUpdaterPlugin {
   getAppInfo(): Promise<AndroidAppInfo>;
   checkForUpdate(): Promise<AndroidUpdateInfo>;
-  downloadAndInstall(options: { url: string }): Promise<{ status: "installer_opened" | "permission_requested" }>;
-  addListener(eventName: "updateProgress", listenerFunc: (data: AndroidUpdateProgress) => void): Promise<PluginListenerHandle>;
+  openReleasePage(options?: { url?: string }): Promise<{ opened: boolean; url: string }>;
 }
 
 interface CaduxNotificationsPlugin {
@@ -93,6 +86,9 @@ export interface AndroidCallIntentPayload {
   callId: string;
   conversationId?: string;
   action?: "view" | "accept" | "reject" | "message";
+  callerName?: string;
+  callerAvatarEmoji?: string;
+  callerAvatarUrl?: string;
 }
 
 export interface AndroidIncomingCallPermissionStatus {
@@ -375,22 +371,11 @@ export async function checkAndroidUpdate(): Promise<AndroidUpdateInfo | null> {
   return CaduxUpdater.checkForUpdate();
 }
 
-export async function downloadAndInstallAndroidUpdate(
-  url: string,
-  onProgress?: (progress: AndroidUpdateProgress) => void,
-): Promise<"installer_opened" | "permission_requested"> {
-  let listener: PluginListenerHandle | null = null;
-  if (onProgress) {
-    listener = await CaduxUpdater.addListener("updateProgress", onProgress);
+export async function openAndroidReleasePage(url?: string): Promise<{ opened: boolean; url: string }> {
+  if (!isAndroidNative()) {
+    return { opened: false, url: "" };
   }
-  try {
-    const result = await CaduxUpdater.downloadAndInstall({ url });
-    return result.status;
-  } finally {
-    if (listener) {
-      await listener.remove().catch(() => undefined);
-    }
-  }
+  return CaduxUpdater.openReleasePage(url ? { url } : {});
 }
 
 export async function signInWithAndroidBridge(config: {

@@ -6,23 +6,22 @@ const mocks = vi.hoisted(() => ({
   getPlatform: vi.fn(() => "web"),
   pluginSignIn: vi.fn(async () => ({ idToken: "test-id-token", accessToken: "test-access-token" })),
   pluginSetTheme: vi.fn(async () => undefined),
-  pluginGetAppInfo: vi.fn(async () => ({ versionName: "V0.3", versionCode: 3 })),
+  pluginGetAppInfo: vi.fn(async () => ({ versionName: "1.10", versionCode: 21 })),
   pluginCheckForUpdate: vi.fn(async () => ({
     updateAvailable: true,
-    currentVersion: "V0.3",
-    latestVersion: "V0.4",
-    releaseName: "Cadux V0.4",
-    notes: "Bug fixes",
-    htmlUrl: "https://github.com/CadenceaOfficial/cadux/releases/tag/V0.4",
-    downloadUrl: "https://github.com/CadenceaOfficial/cadux/releases/download/V0.4/Cadux-V0.4.apk",
-    assetName: "Cadux-V0.4.apk",
-    assetSize: 4500000,
+    currentVersion: "1.10",
+    latestVersion: "v1.11",
+    releaseName: "Cadux v1.11",
+    notes: "Security hardening",
+    htmlUrl: "https://github.com/CadenceaOfficial/cadux/releases/tag/v1.11",
+    downloadUrl: "https://github.com/CadenceaOfficial/cadux/releases/download/v1.11/Cadux-v1.11.apk",
+    assetName: "Cadux-v1.11.apk",
+    assetSize: 6300000,
   })),
-  pluginDownloadAndInstall: vi.fn(async () => ({ status: "installer_opened" as const })),
-  pluginAddListener: vi.fn(async (_event: string, cb: (data: { progress: number; bytesDownloaded: number; totalBytes: number }) => void) => {
-    cb({ progress: 50, bytesDownloaded: 2250000, totalBytes: 4500000 });
-    return { remove: vi.fn(async () => undefined) };
-  }),
+  pluginOpenReleasePage: vi.fn(async (opts?: { url?: string }) => ({
+    opened: true,
+    url: opts?.url || "https://github.com/CadenceaOfficial/cadux/releases/latest",
+  })),
   pluginRequestNotificationPermission: vi.fn(async () => ({ granted: true })),
   pluginShowMessageNotification: vi.fn(async () => undefined),
   pluginMarkLastNotifiedMessage: vi.fn(async () => undefined),
@@ -98,8 +97,7 @@ vi.mock("@capacitor/core", () => ({
       return {
         getAppInfo: mocks.pluginGetAppInfo,
         checkForUpdate: mocks.pluginCheckForUpdate,
-        downloadAndInstall: mocks.pluginDownloadAndInstall,
-        addListener: mocks.pluginAddListener,
+        openReleasePage: mocks.pluginOpenReleasePage,
       };
     }
     if (name === "CaduxNotifications") {
@@ -181,7 +179,6 @@ import {
   clearAndroidBackgroundCredentials,
   clearAndroidConversationNotification,
   consumePendingAndroidCallAction,
-  downloadAndInstallAndroidUpdate,
   ensureAndroidCallMediaPermissions,
   enterAndroidCallPictureInPicture,
   getAndroidAppInfo,
@@ -192,6 +189,7 @@ import {
   markAndroidLastNotifiedMessage,
   openAndroidFullScreenIntentSettings,
   openAndroidNotificationSettings,
+  openAndroidReleasePage,
   registerAndroidBackHandler,
   registerAndroidFcmToken,
   requestAndroidCallBluetoothPermission,
@@ -287,22 +285,27 @@ describe("Android native bridge", () => {
     expect(window.__caduxHandleBack?.()).toBe(false);
   });
 
-  it("checks and installs Android app updates only on native Android", async () => {
+  it("checks GitHub updates and opens the external release page only on native Android", async () => {
     expect(await getAndroidAppInfo()).toBeNull();
     expect(await checkAndroidUpdate()).toBeNull();
+    expect(await openAndroidReleasePage("https://github.com/CadenceaOfficial/cadux/releases/latest")).toEqual({
+      opened: false,
+      url: "",
+    });
 
     mocks.isNativePlatform.mockReturnValue(true);
     mocks.getPlatform.mockReturnValue("android");
 
-    expect(await getAndroidAppInfo()).toEqual({ versionName: "V0.3", versionCode: 3 });
+    expect(await getAndroidAppInfo()).toEqual({ versionName: "1.10", versionCode: 21 });
     const update = await checkAndroidUpdate();
     expect(update?.updateAvailable).toBe(true);
-    expect(update?.latestVersion).toBe("V0.4");
+    expect(update?.latestVersion).toBe("v1.11");
 
-    const progressEvents: number[] = [];
-    const status = await downloadAndInstallAndroidUpdate(update!.downloadUrl, (p) => progressEvents.push(p.progress));
-    expect(status).toBe("installer_opened");
-    expect(progressEvents).toEqual([50]);
+    const opened = await openAndroidReleasePage(update!.htmlUrl);
+    expect(opened).toEqual({
+      opened: true,
+      url: "https://github.com/CadenceaOfficial/cadux/releases/tag/v1.11",
+    });
   });
 
   it("gates Android message notification helpers on native platform and forwards payloads", async () => {

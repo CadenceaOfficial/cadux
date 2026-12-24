@@ -43,6 +43,9 @@ public final class CaduxCallCoordinator {
     static final String EXTRA_CALL_ID = "caduxCallId";
     static final String EXTRA_CONVERSATION_ID = "caduxConversationId";
     static final String EXTRA_CALL_ACTION = "caduxCallAction";
+    static final String EXTRA_CALLER_NAME = "caduxCallerName";
+    static final String EXTRA_CALLER_AVATAR_EMOJI = "caduxCallerAvatarEmoji";
+    static final String EXTRA_CALLER_AVATAR_URL = "caduxCallerAvatarUrl";
     private static final String ACTION_CLAIMS_KEY = "claimed_call_ids";
     private static final String ONGOING_MUTE_CLAIMS_KEY = "ongoing_mute_claims";
     private static final String ONGOING_END_CLAIMS_KEY = "ongoing_end_claims";
@@ -455,6 +458,19 @@ public final class CaduxCallCoordinator {
         String action,
         String handoffToken
     ) {
+        return buildLaunchMainIntent(context, callId, conversationId, action, handoffToken, "", "", "");
+    }
+
+    public static Intent buildLaunchMainIntent(
+        Context context,
+        String callId,
+        String conversationId,
+        String action,
+        String handoffToken,
+        String callerName,
+        String callerAvatarEmoji,
+        String callerAvatarUrl
+    ) {
         // Keep call identifiers in explicit, package-scoped extras. A custom URI in Intent data
         // is interpreted as a launch URL by several WebView/Capacitor integrations and can make
         // the WebView try to load `cadux://open-call/...` as a page on cold start.
@@ -464,6 +480,16 @@ public final class CaduxCallCoordinator {
         intent.putExtra(EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
         intent.putExtra(EXTRA_CALL_ACTION, action != null ? action : "view");
         intent.putExtra(CaduxCallsPlugin.EXTRA_FROM_INCOMING_UI, true);
+        if (callerName != null && !callerName.trim().isEmpty()) {
+            intent.putExtra(EXTRA_CALLER_NAME, callerName.trim());
+        }
+        if (callerAvatarEmoji != null && !callerAvatarEmoji.trim().isEmpty()) {
+            intent.putExtra(EXTRA_CALLER_AVATAR_EMOJI, callerAvatarEmoji.trim());
+        }
+        String cleanUrl = sanitizeCallerAvatarUrl(callerAvatarUrl);
+        if (!cleanUrl.isEmpty()) {
+            intent.putExtra(EXTRA_CALLER_AVATAR_URL, cleanUrl);
+        }
         if (handoffToken != null && !handoffToken.isEmpty()) {
             intent.putExtra(EXTRA_HANDOFF_TOKEN, handoffToken);
         }
@@ -482,10 +508,32 @@ public final class CaduxCallCoordinator {
         String action,
         String handoffToken
     ) {
+        launchMainWithCallAction(context, callId, conversationId, action, handoffToken, "", "", "");
+    }
+
+    public static void launchMainWithCallAction(
+        Context context,
+        String callId,
+        String conversationId,
+        String action,
+        String handoffToken,
+        String callerName,
+        String callerAvatarEmoji,
+        String callerAvatarUrl
+    ) {
         if (context == null || callId == null || callId.isEmpty()) {
             return;
         }
-        Intent intent = buildLaunchMainIntent(context, callId, conversationId, action, handoffToken);
+        Intent intent = buildLaunchMainIntent(
+            context,
+            callId,
+            conversationId,
+            action,
+            handoffToken,
+            callerName,
+            callerAvatarEmoji,
+            callerAvatarUrl
+        );
         context.getApplicationContext().startActivity(intent);
     }
 

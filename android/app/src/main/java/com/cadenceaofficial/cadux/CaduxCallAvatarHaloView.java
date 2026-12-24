@@ -61,11 +61,11 @@ public class CaduxCallAvatarHaloView extends View {
         if (w <= 0 || h <= 0) return;
         float cx = w * 0.5f;
         float cy = h * 0.5f;
-        float maxR = Math.min(w, h) * 0.5f;
+        float maxR = Math.max(1f, Math.min(w, h) * 0.5f - dp(1f));
         haloPaint.setShader(new RadialGradient(
             cx, cy, maxR,
             new int[]{glowColor, glowSoftColor, 0x00000000},
-            new float[]{0.56f, 0.78f, 1.0f},
+            new float[]{0.54f, 0.76f, 0.96f},
             Shader.TileMode.CLAMP
         ));
     }
@@ -78,8 +78,8 @@ public class CaduxCallAvatarHaloView extends View {
 
         float cx = w * 0.5f;
         float cy = h * 0.5f;
-        float fullR = Math.min(w, h) * 0.5f;
-        float innerAvatarR = fullR * 0.80f;
+        float fullR = Math.max(1f, Math.min(w, h) * 0.5f - dp(1f));
+        float innerAvatarR = fullR * 0.79f;
 
         canvas.drawCircle(cx, cy, fullR, haloPaint);
 

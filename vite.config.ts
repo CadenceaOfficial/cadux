@@ -89,7 +89,7 @@ function copyAndroidAssets() {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const isAndroidBuild = env.VITE_BUILD_TARGET === "android";
+  const isAndroidBuild = env.VITE_CAPACITOR_PLATFORM === "android" || env.VITE_BUILD_TARGET === "android";
   const base = isAndroidBuild ? "/" : env.VITE_BASE_PATH?.trim() || "/";
   const buildInput: Record<string, string> = isAndroidBuild
     ? {

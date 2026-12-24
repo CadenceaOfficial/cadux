@@ -47,8 +47,20 @@ public class CaduxCallActionReceiver extends BroadcastReceiver {
             }
             String handoffToken = CaduxCallCoordinator.tryClaimCallActionForHandoff(context, cleanCallId, "accept");
             if (handoffToken == null || handoffToken.isEmpty()) return;
+            String callerName = intent.getStringExtra(IncomingCallActivity.EXTRA_CALLER_NAME);
+            String callerAvatarEmoji = intent.getStringExtra(IncomingCallActivity.EXTRA_CALLER_AVATAR_EMOJI);
+            String callerAvatarUrl = intent.getStringExtra(IncomingCallActivity.EXTRA_CALLER_AVATAR_URL);
             CaduxCallCoordinator.dismissIncomingCallUi(context, cleanCallId);
-            CaduxCallCoordinator.launchMainWithCallAction(context, cleanCallId, cleanConvId, "accept", handoffToken);
+            CaduxCallCoordinator.launchMainWithCallAction(
+                context,
+                cleanCallId,
+                cleanConvId,
+                "accept",
+                handoffToken,
+                callerName,
+                callerAvatarEmoji,
+                callerAvatarUrl
+            );
             return;
         }
 

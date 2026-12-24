@@ -532,7 +532,32 @@ public class MainActivity extends BridgeActivity {
             setCallOnlyLockScreen(true);
         }
 
-        Runnable dispatch = () -> dispatchCallActionToWebView(callId, safeConvId, decision.action);
+        final String callerNameExtra = firstNonEmptyExtra(
+            intent,
+            CaduxCallCoordinator.EXTRA_CALLER_NAME,
+            IncomingCallActivity.EXTRA_CALLER_NAME
+        );
+        final String callerEmojiExtra = firstNonEmptyExtra(
+            intent,
+            CaduxCallCoordinator.EXTRA_CALLER_AVATAR_EMOJI,
+            IncomingCallActivity.EXTRA_CALLER_AVATAR_EMOJI
+        );
+        final String callerAvatarUrlExtra = CaduxCallCoordinator.sanitizeCallerAvatarUrl(
+            firstNonEmptyExtra(
+                intent,
+                CaduxCallCoordinator.EXTRA_CALLER_AVATAR_URL,
+                IncomingCallActivity.EXTRA_CALLER_AVATAR_URL
+            )
+        );
+
+        Runnable dispatch = () -> dispatchCallActionToWebView(
+            callId,
+            safeConvId,
+            decision.action,
+            callerNameExtra,
+            callerEmojiExtra,
+            callerAvatarUrlExtra
+        );
         if ("message".equals(decision.action)) {
             // A message action is private. Do not navigate or dispatch its conversation until
             // Keyguard confirms that the user authenticated successfully.
@@ -542,7 +567,24 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void dispatchCallActionToWebView(String callId, String conversationId, String action) {
+    private static String firstNonEmptyExtra(Intent intent, String primaryKey, String secondaryKey) {
+        if (intent == null) return "";
+        String primary = intent.getStringExtra(primaryKey);
+        if (primary != null && !primary.trim().isEmpty()) {
+            return primary.trim();
+        }
+        String secondary = intent.getStringExtra(secondaryKey);
+        return secondary != null ? secondary.trim() : "";
+    }
+
+    private void dispatchCallActionToWebView(
+        String callId,
+        String conversationId,
+        String action,
+        String callerName,
+        String callerAvatarEmoji,
+        String callerAvatarUrl
+    ) {
         if ("accept".equals(action) || "message".equals(action)) {
             ensureMessagingAppRouteLoaded();
         }
@@ -555,6 +597,15 @@ public class MainActivity extends BridgeActivity {
             payload.put("action", action);
             payload.put("conversationId", conversationId);
             payload.put("lockScreenOnly", callOnlyLockScreen && isKeyguardLockedCompat());
+            if (callerName != null && !callerName.isEmpty()) {
+                payload.put("callerName", callerName);
+            }
+            if (callerAvatarEmoji != null && !callerAvatarEmoji.isEmpty()) {
+                payload.put("callerAvatarEmoji", callerAvatarEmoji);
+            }
+            if (callerAvatarUrl != null && !callerAvatarUrl.isEmpty()) {
+                payload.put("callerAvatarUrl", callerAvatarUrl);
+            }
             String serialized = payload.toString();
             synchronized (this) {
                 pendingOpenCallPayloadJson = serialized;

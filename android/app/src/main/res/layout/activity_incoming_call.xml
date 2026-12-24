@@ -3,7 +3,9 @@
     android:id="@+id/incoming_call_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#140E06">
+    android:background="#140E06"
+    android:clipChildren="false"
+    android:clipToPadding="false">
 
     <com.cadenceaofficial.cadux.CaduxCallBackdropView
         android:id="@+id/incoming_call_backdrop"
@@ -14,11 +16,13 @@
         android:id="@+id/incoming_call_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingLeft="24dp"
+        android:paddingLeft="20dp"
         android:paddingTop="24dp"
-        android:paddingRight="24dp"
+        android:paddingRight="20dp"
         android:paddingBottom="28dp">
 
         <com.cadenceaofficial.cadux.CaduxArchMarkView
@@ -60,6 +64,7 @@
                 android:layout_height="match_parent" />
 
             <FrameLayout
+                android:id="@+id/incoming_call_avatar_frame"
                 android:layout_width="152dp"
                 android:layout_height="152dp"
                 android:layout_gravity="center">
@@ -103,14 +108,14 @@
 
         <com.cadenceaofficial.cadux.CaduxSlidePillView
             android:id="@+id/incoming_call_slider_answer"
-            android:layout_width="308dp"
-            android:layout_height="64dp" />
+            android:layout_width="match_parent"
+            android:layout_height="72dp" />
 
         <com.cadenceaofficial.cadux.CaduxSlidePillView
             android:id="@+id/incoming_call_slider_reject"
-            android:layout_width="308dp"
-            android:layout_height="64dp"
-            android:layout_marginTop="16dp" />
+            android:layout_width="match_parent"
+            android:layout_height="72dp"
+            android:layout_marginTop="8dp" />
 
         <ImageButton
             android:id="@+id/incoming_call_btn_message"

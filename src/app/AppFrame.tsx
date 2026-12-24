@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
@@ -44,9 +45,10 @@ import {
   unregisterCurrentDevicePushToken,
   type NotificationPreferences,
 } from "../notifications/messageNotifications";
+import { computeAccountMenuPosition, type AccountMenuPosition } from "../domain/accountMenuPosition";
 import caduxLogo from "../../assets/cadux-logo.png";
 
-export type RailSection = "messages" | "calls" | "contacts";
+export type RailSection = "messages" | "calls" | "contacts" | "story";
 
 interface InAppNotificationBanner {
   id: string;
@@ -105,6 +107,9 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [storyNotice, setStoryNotice] = useState(false);
   const storyNoticeTimer = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuPopoverRef = useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = useState<AccountMenuPosition | null>(null);
   const switchingFromUid = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -514,10 +519,60 @@ export function AppFrame({ children }: { children: ReactNode }) {
     return subscribeUserProfile(user.uid, setProfile, () => undefined);
   }, [user?.uid]);
 
+  const updateMenuPosition = useCallback(() => {
+    if (!menuOpen || !menuTriggerRef.current || typeof window === "undefined") return;
+    const anchor = menuTriggerRef.current.getBoundingClientRect();
+    const popoverRect = menuPopoverRef.current?.getBoundingClientRect();
+    const measuredWidth = popoverRect && popoverRect.width > 0 ? popoverRect.width : (isCompactViewport ? 276 : 290);
+    const measuredHeight = popoverRect && popoverRect.height > 0 ? popoverRect.height : 320;
+    const computed = computeAccountMenuPosition({
+      anchor: {
+        left: anchor.left,
+        top: anchor.top,
+        right: anchor.right,
+        bottom: anchor.bottom,
+        width: anchor.width,
+        height: anchor.height,
+      },
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      menuWidth: measuredWidth,
+      menuHeight: measuredHeight,
+      compactViewport: isCompactViewport,
+    });
+    setMenuPosition(computed);
+  }, [isCompactViewport, menuOpen]);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setMenuPosition(null);
+      return;
+    }
+    updateMenuPosition();
+    const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(updateMenuPosition) : 0;
+    const onResizeOrScroll = () => updateMenuPosition();
+    window.addEventListener("resize", onResizeOrScroll);
+    window.addEventListener("scroll", onResizeOrScroll, true);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && menuPopoverRef.current) {
+      observer = new ResizeObserver(onResizeOrScroll);
+      observer.observe(menuPopoverRef.current);
+    }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResizeOrScroll);
+      window.removeEventListener("scroll", onResizeOrScroll, true);
+      observer?.disconnect();
+    };
+  }, [menuOpen, updateMenuPosition]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const closeOnPointer = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      const target = event.target as Node;
+      if (!menuRef.current?.contains(target) && !menuPopoverRef.current?.contains(target)) {
+        setMenuOpen(false);
+      }
     };
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenuOpen(false); };
     document.addEventListener("pointerdown", closeOnPointer);
@@ -564,6 +619,9 @@ export function AppFrame({ children }: { children: ReactNode }) {
 
   function selectRailSection(section: RailSection) {
     setRailSection(section);
+    if (section === "story") {
+      showStoryComingSoon();
+    }
     if (!isChatRoute) navigate(ROUTES.chat);
   }
 
@@ -585,9 +643,41 @@ export function AppFrame({ children }: { children: ReactNode }) {
     : extractGoogleProfileInfo(user).photoUrl ?? "";
   const preferGoogleHeaderPhoto = Boolean(googlePhotoUrl) && profile?.accountStatus !== "deleted";
 
+  const accountPopover = menuOpen ? (
+    <div
+      ref={menuPopoverRef}
+      className="account-menu-popover is-fixed-portal"
+      role="menu"
+      aria-label="Account menu"
+      style={menuPosition ? {
+        left: `${menuPosition.left}px`,
+        top: `${menuPosition.top}px`,
+        width: `${menuPosition.width}px`,
+        maxHeight: `${menuPosition.maxHeight}px`,
+      } as CSSProperties : undefined}
+    >
+      <div className="account-menu-identity">
+        <AvatarBadge className="account-menu-avatar" profile={profile} emoji={avatar} />
+        <span className="account-menu-identity-copy">
+          <strong>{username}</strong>
+          <span>Cadux account</span>
+        </span>
+      </div>
+      <div className="account-menu-route-links">
+        <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
+        <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
+      </div>
+      <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
+      <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
+      <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
+      {menuError && <p className="account-menu-error" role="alert">{menuError}</p>}
+    </div>
+  ) : null;
+
   const renderAccountMenu = () => (
     <div className="account-control" ref={menuRef}>
       <button
+        ref={menuTriggerRef}
         className="app-user-avatar"
         type="button"
         onClick={() => { setMenuError(""); setMenuOpen((value) => !value); }}
@@ -603,25 +693,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
           emoji={avatar}
         />
       </button>
-      {menuOpen && (
-        <div className="account-menu-popover" role="menu" aria-label="Account menu">
-          <div className="account-menu-identity">
-            <AvatarBadge className="account-menu-avatar" profile={profile} emoji={avatar} />
-            <span className="account-menu-identity-copy">
-              <strong>{username}</strong>
-              <span>Cadux account</span>
-            </span>
-          </div>
-          <div className="account-menu-route-links">
-            <NavLink className="account-menu-item" role="menuitem" to={ROUTES.profile} onClick={() => setMenuOpen(false)}><Icon name="users" />Profile</NavLink>
-            <NavLink className="account-menu-item" role="menuitem" to={ROUTES.settings} onClick={() => setMenuOpen(false)}><Icon name="settings" />Settings</NavLink>
-          </div>
-          <button className="account-menu-item" type="button" role="menuitem" onClick={() => void switchAccount()} disabled={switching}><Icon name="users" />{switching ? "Switching account…" : "Switch account"}</button>
-          <Link className="account-menu-item" role="menuitem" to="/support/help" onClick={() => setMenuOpen(false)}><Icon name="info" />Help</Link>
-          <button className="account-menu-item" type="button" role="menuitem" onClick={() => void leaveAccount()}><Icon name="arrow-left" />Sign out</button>
-          {menuError && <p className="account-menu-error" role="alert">{menuError}</p>}
-        </div>
-      )}
+      {accountPopover && (typeof document !== "undefined" ? createPortal(accountPopover, document.body) : accountPopover)}
     </div>
   );
 
@@ -686,9 +758,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
               </button>
               <button
                 type="button"
-                className="app-rail-link"
-                onClick={showStoryComingSoon}
+                className={`app-rail-link${isChatRoute && railSection === "story" ? " is-active" : ""}`}
+                onClick={() => selectRailSection("story")}
                 aria-label="Story"
+                aria-current={isChatRoute && railSection === "story" ? "page" : undefined}
                 title="Story"
                 data-tooltip="Story"
               >

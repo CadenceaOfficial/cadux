@@ -17,6 +17,7 @@ public class CaduxUpdaterTest {
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.4", "1.3") > 0);
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.8", "1.7") > 0);
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.10", "1.9") > 0);
+        assertTrue(CaduxUpdaterPlugin.compareVersions("v1.11", "1.10") > 0);
         assertTrue(CaduxUpdaterPlugin.compareVersions("v1.8", "V0.9") > 0);
         assertEquals(0, CaduxUpdaterPlugin.compareVersions("v1.0", "1.0"));
         assertEquals(0, CaduxUpdaterPlugin.compareVersions("V0.5", "v0.5"));
@@ -24,12 +25,31 @@ public class CaduxUpdaterTest {
     }
 
     @Test
-    public void validatesTrustedGitHubReleaseUrls() {
-        assertTrue(CaduxUpdaterPlugin.isAllowedDownloadUrl("https://api.github.com/repos/CadenceaOfficial/cadux/releases/latest"));
-        assertTrue(CaduxUpdaterPlugin.isAllowedDownloadUrl("https://github.com/CadenceaOfficial/cadux/releases/download/V0.5/Cadux-V0.5.apk"));
-        assertTrue(CaduxUpdaterPlugin.isAllowedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/example.apk"));
-        assertFalse(CaduxUpdaterPlugin.isAllowedDownloadUrl("http://github.com/CadenceaOfficial/cadux/releases/download/V0.5/Cadux-V0.5.apk"));
-        assertFalse(CaduxUpdaterPlugin.isAllowedDownloadUrl("https://evil.example.com/Cadux.apk"));
+    public void validatesTrustedGitHubReleaseUrlsForBrowserLaunch() {
+        assertTrue(CaduxUpdaterPlugin.isAllowedReleasePageUrl("https://github.com/CadenceaOfficial/cadux/releases/latest"));
+        assertTrue(CaduxUpdaterPlugin.isAllowedReleasePageUrl("https://github.com/CadenceaOfficial/cadux/releases/tag/v1.11"));
+        assertTrue(CaduxUpdaterPlugin.isAllowedReleasePageUrl("https://github.com/CadenceaOfficial/cadux/releases/download/v1.11/Cadux-v1.11.apk"));
+        assertFalse(CaduxUpdaterPlugin.isAllowedReleasePageUrl("http://github.com/CadenceaOfficial/cadux/releases/tag/v1.11"));
+        assertFalse(CaduxUpdaterPlugin.isAllowedReleasePageUrl("https://github.com/other/repo/releases/latest"));
+        assertFalse(CaduxUpdaterPlugin.isAllowedReleasePageUrl("https://evil.example.com/Cadux.apk"));
+
+        assertEquals(
+            "https://github.com/CadenceaOfficial/cadux/releases/latest",
+            CaduxUpdaterPlugin.resolveReleaseBrowserUrl("")
+        );
+        assertEquals(
+            "https://github.com/CadenceaOfficial/cadux/releases/tag/v1.11",
+            CaduxUpdaterPlugin.resolveReleaseBrowserUrl("https://github.com/CadenceaOfficial/cadux/releases/tag/v1.11")
+        );
+        assertEquals("", CaduxUpdaterPlugin.resolveReleaseBrowserUrl("https://evil.example.com/Cadux.apk"));
+    }
+
+    @Test
+    public void validatesGitHubMetadataHostsOnly() {
+        assertTrue(CaduxUpdaterPlugin.isAllowedMetadataUrl("https://api.github.com/repos/CadenceaOfficial/cadux/releases/latest"));
+        assertTrue(CaduxUpdaterPlugin.isAllowedMetadataUrl("https://github.com/CadenceaOfficial/cadux/releases/latest"));
+        assertFalse(CaduxUpdaterPlugin.isAllowedMetadataUrl("http://api.github.com/repos/CadenceaOfficial/cadux/releases/latest"));
+        assertFalse(CaduxUpdaterPlugin.isAllowedMetadataUrl("https://evil.example.com/latest"));
     }
 
     @Test

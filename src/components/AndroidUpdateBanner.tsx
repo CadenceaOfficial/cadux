@@ -11,7 +11,7 @@ export { formatMegabytes };
 export function AndroidUpdateBanner() {
   const [update, setUpdate] = useState<AndroidUpdateInfo | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const { downloading, progressPercent, statusMessage, error, installUpdate } = useAndroidUpdateInstaller();
+  const { opening, statusMessage, error, openUpdatePage } = useAndroidUpdateInstaller();
 
   useEffect(() => {
     if (!isAndroidNative()) return;
@@ -32,6 +32,7 @@ export function AndroidUpdateBanner() {
   if (!isAndroidNative() || !update || dismissed) return null;
 
   const sizeLabel = formatMegabytes(update.assetSize);
+  const releaseTargetUrl = update.htmlUrl || update.downloadUrl;
 
   return (
     <aside className="android-update-banner" role="region" aria-label="App update available">
@@ -42,21 +43,13 @@ export function AndroidUpdateBanner() {
           {sizeLabel ? ` · ${sizeLabel}` : ""}
         </span>
       </div>
-      {downloading && (
-        <div className="android-update-progress-wrap" aria-live="polite">
-          <div className="android-update-progress-track">
-            <div className="android-update-progress-fill" style={{ width: `${progressPercent ?? 100}%` }} />
-          </div>
-          <span className="small-note">{progressPercent !== null ? `Downloading… ${progressPercent}%` : "Downloading update…"}</span>
-        </div>
-      )}
       {statusMessage && <p className="small-note" role="status">{statusMessage}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="android-update-actions">
-        <button className="btn btn--primary btn--sm" type="button" onClick={() => void installUpdate(update.downloadUrl, update.assetSize)} disabled={downloading}>
-          {downloading ? "Downloading…" : "Update now"}
+        <button className="btn btn--primary btn--sm" type="button" onClick={() => void openUpdatePage(releaseTargetUrl)} disabled={opening}>
+          {opening ? "Opening…" : "Download"}
         </button>
-        <button className="btn btn--ghost btn--sm" type="button" onClick={() => setDismissed(true)} disabled={downloading}>
+        <button className="btn btn--ghost btn--sm" type="button" onClick={() => setDismissed(true)} disabled={opening}>
           Later
         </button>
       </div>

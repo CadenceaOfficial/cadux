@@ -809,6 +809,12 @@ public class CaduxCallsPlugin extends Plugin {
                 data.put("callId", payload.optString("callId", ""));
                 data.put("action", payload.optString("action", "accept"));
                 data.put("conversationId", payload.optString("conversationId", ""));
+                String callerName = payload.optString("callerName", "");
+                if (!callerName.isEmpty()) data.put("callerName", callerName);
+                String callerAvatarEmoji = payload.optString("callerAvatarEmoji", "");
+                if (!callerAvatarEmoji.isEmpty()) data.put("callerAvatarEmoji", callerAvatarEmoji);
+                String callerAvatarUrl = payload.optString("callerAvatarUrl", "");
+                if (!callerAvatarUrl.isEmpty()) data.put("callerAvatarUrl", callerAvatarUrl);
                 JSObject res = new JSObject();
                 res.put("pending", data);
                 call.resolve(res);
@@ -1172,6 +1178,9 @@ public class CaduxCallsPlugin extends Plugin {
             acceptIntent.putExtra(CaduxCallActionReceiver.EXTRA_CALL_ID, callId);
             acceptIntent.putExtra(CaduxCallActionReceiver.EXTRA_CONVERSATION_ID, conversationId != null ? conversationId : "");
             acceptIntent.putExtra(EXTRA_CALL_EXPIRES_AT_MS, resolvedExpiresAt);
+            acceptIntent.putExtra(IncomingCallActivity.EXTRA_CALLER_NAME, callerName != null ? callerName : "");
+            acceptIntent.putExtra(IncomingCallActivity.EXTRA_CALLER_AVATAR_EMOJI, callerAvatarEmoji != null ? callerAvatarEmoji : "");
+            acceptIntent.putExtra(IncomingCallActivity.EXTRA_CALLER_AVATAR_URL, callerAvatarUrl != null ? callerAvatarUrl : "");
             PendingIntent acceptPending = PendingIntent.getBroadcast(context, notifId + 1, acceptIntent, flags);
 
             Intent messageIntent = IncomingCallActivity.createMessageLaunchIntent(

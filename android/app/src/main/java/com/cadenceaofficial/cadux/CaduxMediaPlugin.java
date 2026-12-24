@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
@@ -39,6 +40,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
@@ -372,6 +374,10 @@ public class CaduxMediaPlugin extends Plugin {
             call.reject("Invalid parameters for presigned upload part.");
             return;
         }
+        if (!isSafeTransferUrl(context, targetUrl)) {
+            call.reject("Refusing insecure upload transfer URL.");
+            return;
+        }
 
         executor.execute(() -> {
             ActiveTransfer transfer = new ActiveTransfer();
@@ -476,6 +482,10 @@ public class CaduxMediaPlugin extends Plugin {
 
         if (context == null || transferId.isEmpty() || uid.isEmpty() || conversationId.isEmpty() || mediaId.isEmpty() || url.isEmpty()) {
             call.reject("Invalid download parameters.");
+            return;
+        }
+        if (!isSafeTransferUrl(context, url)) {
+            call.reject("Refusing insecure download transfer URL.");
             return;
         }
 
@@ -837,6 +847,26 @@ public class CaduxMediaPlugin extends Plugin {
             return out.toString(StandardCharsets.UTF_8.name()).trim().toLowerCase(Locale.US);
         } catch (Exception ignored) {
             return "";
+        }
+    }
+
+    private static boolean isSafeTransferUrl(Context context, String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.trim().isEmpty()) return false;
+            if ("https".equalsIgnoreCase(scheme)) return true;
+            boolean isDebuggable = context != null
+                && (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+            if (isDebuggable && "http".equalsIgnoreCase(scheme)) {
+                String lower = host.toLowerCase(Locale.US);
+                return "127.0.0.1".equals(lower) || "localhost".equals(lower) || "10.0.2.2".equals(lower);
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 }

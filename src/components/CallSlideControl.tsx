@@ -183,7 +183,9 @@ export function CallSlideControl({
       onPointerCancel={(event) => finishDrag(event, true)}
       data-testid={`call-slider-${variant}`}
     >
-      <span className="cadux-call-slider-fill" aria-hidden="true" />
+      <span className="cadux-call-slider-surface" aria-hidden="true">
+        <span className="cadux-call-slider-fill" />
+      </span>
       <button
         ref={thumbRef}
         type="button"

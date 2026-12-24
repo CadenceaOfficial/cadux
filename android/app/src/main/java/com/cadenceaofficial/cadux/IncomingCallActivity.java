@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
@@ -17,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -279,6 +281,19 @@ public class IncomingCallActivity extends AppCompatActivity {
         TextView nameView = findViewById(R.id.incoming_call_caller_name);
         TextView emojiView = findViewById(R.id.incoming_call_avatar_emoji);
         ImageView photoView = findViewById(R.id.incoming_call_avatar_image);
+        View avatarFrame = findViewById(R.id.incoming_call_avatar_frame);
+        ViewOutlineProvider ovalOutline = new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        };
+        if (avatarFrame != null) {
+            avatarFrame.setOutlineProvider(ovalOutline);
+            avatarFrame.setClipToOutline(true);
+        }
+        photoView.setOutlineProvider(ovalOutline);
+        photoView.setClipToOutline(true);
         CaduxSlidePillView answerSlider = findViewById(R.id.incoming_call_slider_answer);
         CaduxSlidePillView rejectSlider = findViewById(R.id.incoming_call_slider_reject);
         ImageButton messageBtn = findViewById(R.id.incoming_call_btn_message);
@@ -429,7 +444,16 @@ public class IncomingCallActivity extends AppCompatActivity {
 
         // Accepting a call must not dismiss or bypass Keyguard. MainActivity enters its
         // lock-screen call-only presentation and keeps the rest of the app hidden.
-        CaduxCallCoordinator.launchMainWithCallAction(this, callId, conversationId, "accept", handoffToken);
+        CaduxCallCoordinator.launchMainWithCallAction(
+            this,
+            callId,
+            conversationId,
+            "accept",
+            handoffToken,
+            callerName,
+            callerAvatarEmoji,
+            callerAvatarUrl
+        );
         finishCleanly();
     }
 
@@ -440,7 +464,16 @@ public class IncomingCallActivity extends AppCompatActivity {
                 km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
                     @Override
                     public void onDismissSucceeded() {
-                        CaduxCallCoordinator.launchMainWithCallAction(IncomingCallActivity.this, callId, conversationId, action, handoffToken);
+                        CaduxCallCoordinator.launchMainWithCallAction(
+                            IncomingCallActivity.this,
+                            callId,
+                            conversationId,
+                            action,
+                            handoffToken,
+                            callerName,
+                            callerAvatarEmoji,
+                            callerAvatarUrl
+                        );
                         finishCleanly();
                     }
 
@@ -457,7 +490,16 @@ public class IncomingCallActivity extends AppCompatActivity {
                 return;
             }
         }
-        CaduxCallCoordinator.launchMainWithCallAction(this, callId, conversationId, action, handoffToken);
+        CaduxCallCoordinator.launchMainWithCallAction(
+            this,
+            callId,
+            conversationId,
+            action,
+            handoffToken,
+            callerName,
+            callerAvatarEmoji,
+            callerAvatarUrl
+        );
         finishCleanly();
     }
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AvatarBadge } from "./AvatarBadge";
 import { Icon } from "./Icon";
 import { CaduxLoader } from "./CaduxLoader";
-import { useCall } from "../context/CallContext";
+import { useOptionalCall } from "../context/CallContext";
 import { classifyCallHistoryStatus, formatCallDuration } from "../domain/calls";
 import type { CallType, UserProfile } from "../domain/models";
 
@@ -31,7 +31,14 @@ export function CallHistoryPanel({
   onOpenConversation,
   onBackToMessages,
 }: CallHistoryPanelProps) {
-  const { visibleCallHistory, callHistoryVisibilityLoaded, callHistoryError, peerProfiles, startCall, deleteCallHistoryEntry, clearCallHistory } = useCall();
+  const callContext = useOptionalCall();
+  const visibleCallHistory = callContext?.visibleCallHistory ?? [];
+  const callHistoryVisibilityLoaded = callContext?.callHistoryVisibilityLoaded ?? true;
+  const callHistoryError = callContext?.callHistoryError ?? "";
+  const peerProfiles = callContext?.peerProfiles ?? {};
+  const startCall = callContext?.startCall ?? (async () => undefined);
+  const deleteCallHistoryEntry = callContext?.deleteCallHistoryEntry ?? (async () => undefined);
+  const clearCallHistory = callContext?.clearCallHistory ?? (async () => undefined);
   const [historyActionError, setHistoryActionError] = useState("");
 
   async function runHistoryAction(action: () => Promise<void>) {

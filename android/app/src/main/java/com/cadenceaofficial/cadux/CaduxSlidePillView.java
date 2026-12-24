@@ -32,6 +32,8 @@ public class CaduxSlidePillView extends View {
     }
 
     private static final float TRIGGER_PROGRESS = 0.72f;
+    private static final float MAX_PILL_WIDTH_DP = 326f;
+    private static final float CANVAS_GLOW_PAD_DP = 4f;
 
     private final Paint trackBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -153,13 +155,26 @@ public class CaduxSlidePillView extends View {
     }
 
     @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int maxAllowedW = Math.round(dp(MAX_PILL_WIDTH_DP));
+        int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+        int widthSize = MeasureSpec.getSize(widthMeasureSpec);
+        int measuredW = widthMode == MeasureSpec.UNSPECIFIED ? maxAllowedW : Math.min(widthSize, maxAllowedW);
+        int defaultH = Math.round(dp(72f));
+        int measuredH = resolveSize(defaultH, heightMeasureSpec);
+        setMeasuredDimension(measuredW, measuredH);
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (!isEnabled() || triggered) {
             return false;
         }
+        float canvasPad = Math.min(dp(CANVAS_GLOW_PAD_DP), getHeight() * 0.1f);
+        float pillH = Math.max(dp(44f), getHeight() - canvasPad * 2f);
         float pad = dp(5f);
-        float thumbDia = Math.max(dp(42f), getHeight() - pad * 2f);
-        float maxTravel = Math.max(1f, getWidth() - thumbDia - pad * 2f);
+        float thumbDia = Math.max(dp(40f), pillH - pad * 2f);
+        float maxTravel = Math.max(1f, getWidth() - canvasPad * 2f - thumbDia - pad * 2f);
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
@@ -168,7 +183,7 @@ public class CaduxSlidePillView extends View {
                     resetAnimator = null;
                 }
                 // Only grab gesture when touch begins inside the left half/thumb zone so stray edge grazes don't jump
-                if (event.getX() > thumbDia + pad * 5f) {
+                if (event.getX() > canvasPad + thumbDia + pad * 5f) {
                     return false;
                 }
                 ViewParent parent = getParent();
@@ -265,18 +280,23 @@ public class CaduxSlidePillView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        float radius = h * 0.5f;
-        trackRect.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
+        // Inset the pill rect so border strokes and subtle thumb glow stay safely within canvas bounds
+        // and never get shaved flat at top/bottom/side edges on narrow displays.
+        float canvasPad = Math.min(dp(CANVAS_GLOW_PAD_DP), Math.min(w, h) * 0.12f);
+        trackRect.set(canvasPad, canvasPad, w - canvasPad, h - canvasPad);
+        float pillW = trackRect.width();
+        float pillH = trackRect.height();
+        float radius = pillH * 0.5f;
 
         trackBgPaint.setColor(trackBgColor);
         canvas.drawRoundRect(trackRect, radius, radius, trackBgPaint);
 
         float pad = dp(5f);
-        float thumbDia = Math.max(dp(40f), h - pad * 2f);
+        float thumbDia = Math.max(dp(40f), pillH - pad * 2f);
         float thumbRadius = thumbDia * 0.5f;
-        float maxTravel = Math.max(0f, w - thumbDia - pad * 2f);
-        float cx = pad + thumbRadius + progress * maxTravel;
-        float cy = h * 0.5f;
+        float maxTravel = Math.max(0f, pillW - thumbDia - pad * 2f);
+        float cx = trackRect.left + pad + thumbRadius + progress * maxTravel;
+        float cy = trackRect.centerY();
 
         if (thumbGlowColor != 0) {
             trackSheenPaint.setShader(new RadialGradient(
@@ -301,15 +321,16 @@ public class CaduxSlidePillView extends View {
         textPaint.setColor(scaleAlpha(labelColor, textAlpha));
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float textY = cy - (fm.ascent + fm.descent) * 0.5f;
-        float labelX = (w + thumbDia * 0.5f) * 0.5f;
+        float labelX = trackRect.left + (pillW + thumbDia * 0.5f) * 0.5f;
         canvas.drawText(label, labelX, textY, textPaint);
 
-        // Soft glow behind thumb
+        // Soft glow behind thumb kept strictly within canvas height/width bounds so edges stay rounded
         if (thumbGlowColor != 0) {
-            float glowR = thumbRadius * (dragging ? 1.55f : 1.38f);
+            float maxEdgeGlow = Math.min(cy, h - cy);
+            float glowR = Math.min(maxEdgeGlow, thumbRadius * (dragging ? 1.38f : 1.28f));
             thumbGlowPaint.setShader(new RadialGradient(
                 cx, cy, glowR,
-                new int[]{scaleAlpha(thumbGlowColor, mode == MODE_ANSWER ? 0.72f : 0.35f), 0x00000000},
+                new int[]{scaleAlpha(thumbGlowColor, mode == MODE_ANSWER ? 0.70f : 0.35f), 0x00000000},
                 new float[]{0.2f, 1f},
                 Shader.TileMode.CLAMP
             ));

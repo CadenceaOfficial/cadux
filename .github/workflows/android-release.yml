@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag matching android/app/build.gradle versionName, with or without a leading v (e.g., v1.2)"
+        description: "Release tag matching android/app/build.gradle versionName, with or without a leading v (e.g., v1.11)"
         required: false
         type: string
       notes:
@@ -60,18 +60,19 @@ jobs:
           if [[ "$EVENT_NAME" == "push" ]]; then
             RELEASE_TAG="$REF_NAME"
           else
-            RELEASE_TAG="${INPUT_TAG:-$VERSION_NAME}"
+            RELEASE_TAG="${INPUT_TAG:-v$VERSION_NAME}"
           fi
           if [[ ! "$RELEASE_TAG" =~ ^[vV][0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
-            echo "::error::Release tag '$RELEASE_TAG' must match v<major>.<minor> (for example v1.2)."
+            echo "::error::Release tag '$RELEASE_TAG' must match v<major>.<minor> (for example v1.11)."
             exit 1
           fi
           RELEASE_VERSION="${RELEASE_TAG#[vV]}"
           if [[ "$VERSION_NAME" != "$RELEASE_VERSION" ]]; then
-            echo "::error::android/app/build.gradle versionName ($VERSION_NAME) must match the numeric release version ($RELEASE_VERSION) in tag ($RELEASE_TAG) so in-app updates work accurately."
+            echo "::error::android/app/build.gradle versionName ($VERSION_NAME) must match the numeric release version ($RELEASE_VERSION) in tag ($RELEASE_TAG) so in-app update checks work accurately."
             exit 1
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "asset_name=Cadux-${RELEASE_TAG}.apk" >> "$GITHUB_OUTPUT"
 
@@ -124,7 +125,7 @@ jobs:
           printf '%s' "$CADUX_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 -d > android/app/google-services.json
           node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("android/app/google-services.json","utf8")); if(c.project_info?.project_id!=="cadux-22a5d" || !c.client?.some(x=>x.client_info?.android_client_info?.package_name==="com.cadenceaofficial.cadux")){process.exit(2)}'
           npm run android:sync
-          if grep -rqE "demo-cadux-22a5d|cadux-emulator|cadux-staging\.firebaseapp\.com|cadux-staging\.web\.app|cadux-media-worker-staging|127\.0\.0\.1:9099|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
+          if grep -rqE "demo-cadux-22a5d|cadux-emulator|cadux-staging|cadux-media-worker-staging|127\.0\.0\.1:9099|127\.0\.0\.1:8787|Local Firebase Emulators \(|connectAuthEmulator" android/app/src/main/assets/public/assets/*.js; then
             echo "::error::Production APK bundle unexpectedly retained emulator or staging references."
             exit 1
           fi
@@ -149,6 +150,9 @@ jobs:
           VITE_TURN_BROKER_URL: ${{ vars.VITE_TURN_BROKER_URL }}
           VITE_PUSH_WORKER_URL: ${{ vars.VITE_PUSH_WORKER_URL }}
           VITE_MEDIA_WORKER_URL: ${{ vars.VITE_MEDIA_WORKER_URL || 'https://cadux-media-worker.cadenceaofficial-ai.workers.dev' }}
+          VITE_WEBRTC_STUN_URLS: ${{ vars.VITE_WEBRTC_STUN_URLS }}
+          VITE_GOOGLE_DRIVE_CLIENT_ID: ${{ vars.VITE_GOOGLE_DRIVE_CLIENT_ID }}
+          VITE_GOOGLE_DRIVE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_DRIVE_ANDROID_CLIENT_ID }}
           VITE_ACCOUNT_DELETION_ENABLED: ${{ vars.VITE_ACCOUNT_DELETION_ENABLED || 'false' }}
           CADUX_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.CADUX_GOOGLE_SERVICES_JSON_BASE64 }}
 
@@ -159,7 +163,7 @@ jobs:
           printf '%s' "$CADUX_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE"
           chmod 600 "$KEYSTORE_FILE"
           export CADUX_KEYSTORE_PATH="$KEYSTORE_FILE"
-          (cd android && ./gradlew assembleRelease --no-daemon)
+          (cd android && ./gradlew testDebugUnitTest assembleRelease --no-daemon)
           SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
           if [[ ! -f "$SIGNED_APK" ]]; then
             echo "::error::Signed release APK not found at $SIGNED_APK (check signing config)."
@@ -170,17 +174,27 @@ jobs:
           if [[ ! -x "$APKSIGNER" ]]; then
             APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n1)"
           fi
+          AAPT="$(dirname "$APKSIGNER")/aapt"
           CERT_INFO="$("$APKSIGNER" verify --print-certs "$SIGNED_APK")"
           echo "$CERT_INFO"
-          EXPECTED_SHA256="6a207d0ffba6ec4f14ef3fab5fcdfba6f1b297070e2bc5a874e8ad9ad2699a6c"
-          if ! printf '%s' "$CERT_INFO" | grep -qi "$EXPECTED_SHA256"; then
-            echo "::error::Release APK certificate SHA-256 does not match Cadux release signing key ($EXPECTED_SHA256)."
+          APP_SHA256="6a207d0ffba6ec4f14ef3fab5fcdfba6f1b297070e2bc5a874e8ad9ad2699a6c"
+          if ! printf '%s' "$CERT_INFO" | grep -qi "$APP_SHA256"; then
+            echo "::error::Release APK certificate SHA-256 does not match Cadux release signing key ($APP_SHA256)."
+            exit 1
+          fi
+          BADGING="$("$AAPT" dump badging "$SIGNED_APK")"
+          printf '%s\n' "$BADGING" | grep -q "package: name='com.cadenceaofficial.cadux' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'"
+          if printf '%s\n' "$BADGING" | grep -q "name='android.permission.REQUEST_INSTALL_PACKAGES'"; then
+            echo "::error::Release APK unexpectedly retained REQUEST_INSTALL_PACKAGES."
             exit 1
           fi
           mkdir -p release-artifacts
           cp "$SIGNED_APK" "release-artifacts/${ASSET_NAME}"
+          (cd release-artifacts && sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256")
         env:
           ASSET_NAME: ${{ steps.version.outputs.asset_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
           KEYSTORE_FILE: ${{ runner.temp }}/cadux-release.keystore
           CADUX_KEYSTORE_BASE64: ${{ secrets.CADUX_KEYSTORE_BASE64 }}
           CADUX_KEYSTORE_PASSWORD: ${{ secrets.CADUX_KEYSTORE_PASSWORD }}
@@ -200,18 +214,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
           ASSET: release-artifacts/${{ steps.version.outputs.asset_name }}
+          CHECKSUM: release-artifacts/${{ steps.version.outputs.asset_name }}.sha256
           INPUT_NOTES: ${{ inputs.notes }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" "$ASSET" "$CHECKSUM" --clobber
             gh release edit "$TAG" --latest
           else
             if [[ -n "$INPUT_NOTES" ]]; then
-              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --notes "$INPUT_NOTES" --latest
+              gh release create "$TAG" "$ASSET" "$CHECKSUM" --target "$TARGET_SHA" --title "Cadux ${TAG}" --notes "$INPUT_NOTES" --latest
             else
-              gh release create "$TAG" "$ASSET" --target "$TARGET_SHA" --title "Cadux ${TAG}" --generate-notes --latest
+              gh release create "$TAG" "$ASSET" "$CHECKSUM" --target "$TARGET_SHA" --title "Cadux ${TAG}" --generate-notes --latest
             fi
           fi
 
@@ -219,5 +234,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.asset_name }}
-          path: release-artifacts/${{ steps.version.outputs.asset_name }}
+          path: |
+            release-artifacts/${{ steps.version.outputs.asset_name }}
+            release-artifacts/${{ steps.version.outputs.asset_name }}.sha256
           retention-days: 14

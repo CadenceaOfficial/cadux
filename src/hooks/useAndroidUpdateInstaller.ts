@@ -1,8 +1,5 @@
 import { useState } from "react";
-import {
-  downloadAndInstallAndroidUpdate,
-  type AndroidUpdateProgress,
-} from "../native/android";
+import { openAndroidReleasePage } from "../native/android";
 
 export function formatMegabytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "";
@@ -10,40 +7,33 @@ export function formatMegabytes(bytes: number): string {
 }
 
 export function useAndroidUpdateInstaller() {
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<AndroidUpdateProgress | null>(null);
+  const [opening, setOpening] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
 
-  async function installUpdate(downloadUrl: string, assetSize: number) {
-    if (!downloadUrl || downloading) return;
-    setDownloading(true);
+  async function openUpdatePage(releaseUrl: string) {
+    if (opening) return;
+    setOpening(true);
     setError("");
     setStatusMessage("");
-    setProgress({ progress: 0, bytesDownloaded: 0, totalBytes: assetSize });
     try {
-      const outcome = await downloadAndInstallAndroidUpdate(downloadUrl, (next) => setProgress(next));
-      setStatusMessage(
-        outcome === "permission_requested"
-          ? "Allow Cadux to install app updates in Android settings; installation will resume automatically."
-          : "Android installer opened.",
-      );
+      const outcome = await openAndroidReleasePage(releaseUrl);
+      if (outcome.opened) {
+        setStatusMessage("Opened GitHub Releases in your browser. Download the APK there and install it to update Cadux.");
+      }
     } catch (caught) {
-      setError(caught instanceof Error && caught.message ? caught.message : "Could not download the update.");
+      setError(caught instanceof Error && caught.message ? caught.message : "Could not open GitHub Releases in your browser.");
     } finally {
-      setDownloading(false);
+      setOpening(false);
     }
   }
 
-  const progressPercent = progress && progress.progress >= 0 ? progress.progress : null;
-
   return {
-    downloading,
-    progressPercent,
+    opening,
     statusMessage,
     error,
     setStatusMessage,
     setError,
-    installUpdate,
+    openUpdatePage,
   };
 }

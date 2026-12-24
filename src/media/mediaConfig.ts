@@ -29,7 +29,11 @@ export function resolveMediaWorkerBaseUrl(): string {
   if (activeFirebaseProjectId === "cadux-22a5d") {
     return DEFAULT_PRODUCTION_MEDIA_WORKER_URL;
   }
-  if (activeFirebaseProjectId === "cadux-staging" && typeof window !== "undefined") {
+  if (
+    import.meta.env.VITE_BUILD_TARGET !== "production-release"
+    && activeFirebaseProjectId === "cadux-staging"
+    && typeof window !== "undefined"
+  ) {
     const host = window.location.hostname;
     if (host === "127.0.0.1" || host === "localhost") {
       return DEFAULT_STAGING_MEDIA_WORKER_URL;
